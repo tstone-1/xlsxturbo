@@ -22,6 +22,48 @@ This repo uses a project-local `.venv` (an exception to any central-venv convent
 
 To confirm a release on PyPI, query the version-specific endpoint `https://pypi.org/pypi/xlsxturbo/<version>/json` (authoritative within seconds). The aggregate `https://pypi.org/pypi/xlsxturbo/json` `info.version` field lags several minutes behind (CDN cache) and can still show the previous version; trust the publish job's green status over it.
 
+## CI resolves only releases at least 3 days old
+
+Every workflow sets `PIP_UPLOADED_PRIOR_TO: P3D` at the top level, the CI side of
+`[tool.uv] exclude-newer = "3 days"`. pip reads a duration there only from 26.1 on:
+26.0 rejects `P3D` with an error, and anything older ignores the variable without a
+word (measured with pip 25.0: under a 2024-01-01 cutoff it still resolved pip 26.3).
+The Python that `actions/setup-python` provides, and every venv made from it, ships
+such an older pip. So each job runs `python .github/scripts/pip_bootstrap.py` before
+its first `pip install`, and again after `python -m venv`. The script installs the
+hash-pinned pip from `requirements-bootstrap.txt` with the variable removed (the old
+pip would ignore or reject it, so the pin and hashes carry that one install), then
+proves the cutoff works: under `2024-01-01T00:00:00Z` pip must resolve itself to
+23.3.2, and the job's own value must parse.
+
+- A Windows step runs in pwsh, which fails a step only on its last command's exit
+  code: follow the bootstrap line with `if ($LASTEXITCODE) { exit $LASTEXITCODE }`
+  or set `shell: bash`.
+- Dependabot's `cooldown: default-days: 3` (pip and cargo) keeps its PRs outside the
+  window; without it a PR for a release from that day cannot resolve its own version
+  in CI. It also moves the pip pin, hashes included.
+- `TestCiResolvesOnlyAgedReleases` in `tests/test_ci_config.py` fails on a workflow
+  without the variable, a `pip install` before the bootstrap, an unguarded pwsh
+  bootstrap, a pip pin below 26.1 or without hashes, a pip-audit that resolves, and
+  a missing cooldown; `TestWorkflowMaturinFloorsMatchTheBuildBackend` fails on a
+  maturin pin outside the `[build-system]` range, an inline maturin spec in CI and a
+  maturin-action step without the pinned version.
+- maturin is the one build tool that does not come through pip in the release:
+  `PyO3/maturin-action` downloads a binary from GitHub, and without `maturin-version`
+  it takes the newest release in `pyproject.toml`'s range from a manifest it fetches
+  at run time from its own `main` branch, whatever SHA the action is pinned to. So
+  `requirements-build.txt` pins maturin exactly; the CI jobs install it with
+  `-r requirements-build.txt`, and `release-check` reads it and passes `vX.Y.Z` to
+  every maturin-action step. The release builds with the maturin CI tested, and
+  Dependabot moves the pin.
+- pip-audit runs with `--no-deps --disable-pip`. The frozen list is complete, and
+  without the flags pip-audit resolves it again in a venv of its own, whose pip
+  comes from the runner and ignores the variable.
+- A security fix that CI needs before it is 3 days old: pip has no per-package
+  exception, so set the workflow's variable to an ISO datetime just after that
+  release's upload time for that one change, and put `P3D` back once the release is
+  3 days old.
+
 ## Building against a crate release inside the 3-day window
 
 The project resolves only releases at least three days old: `pyproject.toml` sets

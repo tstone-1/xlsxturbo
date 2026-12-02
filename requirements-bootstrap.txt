@@ -1,0 +1,16 @@
+# The pip that every CI job installs before it installs anything else.
+#
+# The workflows set `PIP_UPLOADED_PRIOR_TO: P3D`, so pip resolves only releases
+# at least 3 days old -- the same rule `[tool.uv] exclude-newer` sets locally.
+# pip reads that variable only from 26.1 on; an older pip ignores it without a
+# word, and the Python a runner provides ships an older one. So this file comes
+# first, through .github/scripts/pip_bootstrap.py, which also proves the cutoff
+# takes effect.
+#
+# Exact version with hashes: this install runs under the old pip, which ignores
+# the cutoff, so the pin and the hashes are what keep a fresh release out.
+# Dependabot updates both; its `cooldown` keeps the new version 3 days old.
+# `tests/test_ci_config.py` checks the pin, the floor and the workflow wiring.
+pip==26.3 \
+    --hash=sha256:f3b60b20ffaadd4415ed7957212a38ac63fa4c5fa375bd0f4a797777940fad13 \
+    --hash=sha256:6c36ae7da8695be67e3cd9f7d87919667ced53f57ce2ede75d89b5912ed2bc4c

@@ -184,28 +184,44 @@ class TestWorkflowsUseTheSharedRequirements:
             )
 
 
-def _build_backend_maturin_floor() -> tuple[int, int]:
-    """The maturin floor `pyproject.toml`'s `[build-system]` requires."""
+BUILD_REQUIREMENTS = REPO_ROOT / "requirements-build.txt"
+MATURIN_ACTION = "PyO3/maturin-action@"
+MATURIN_VERSION_INPUT = "${{ needs.release-check.outputs.maturin-version }}"
+
+
+def _build_backend_maturin_range() -> tuple[tuple[int, int], tuple[int, int]]:
+    """The maturin floor and exclusive cap `pyproject.toml`'s `[build-system]` requires."""
     text = PYPROJECT.read_text(encoding="utf-8")
-    match = re.search(r'^requires = \["maturin>=(\d+)\.(\d+)', text, re.MULTILINE)
-    assert match, "pyproject.toml declares no maturin build requirement"
-    return int(match.group(1)), int(match.group(2))
+    match = re.search(
+        r'^requires = \["maturin>=(\d+)\.(\d+),<(\d+)\.(\d+)', text, re.MULTILINE
+    )
+    assert match, "pyproject.toml declares no `maturin>=X.Y,<A.B` build requirement"
+    numbers = [int(group) for group in match.groups()]
+    return (numbers[0], numbers[1]), (numbers[2], numbers[3])
 
 
-def _workflow_maturin_floors() -> list[tuple[str, int, tuple[int, int]]]:
-    """Every `maturin>=X.Y` spec a workflow installs, as (file, line, floor)."""
-    found: list[tuple[str, int, tuple[int, int]]] = []
-    for workflow in sorted(WORKFLOWS.glob("*.yml")):
-        for number, line in enumerate(workflow.read_text(encoding="utf-8").splitlines(), 1):
-            for match in re.finditer(r"maturin>=(\d+)\.(\d+)", line):
-                found.append(
-                    (workflow.name, number, (int(match.group(1)), int(match.group(2))))
-                )
-    return found
+def _pinned_maturin() -> tuple[int, int, int]:
+    """The exact maturin `requirements-build.txt` pins."""
+    pins = re.findall(
+        r"^maturin==(\d+)\.(\d+)\.(\d+)\s*$",
+        BUILD_REQUIREMENTS.read_text(encoding="utf-8"),
+        re.MULTILINE,
+    )
+    assert len(pins) == 1, f"{BUILD_REQUIREMENTS.name} must pin maturin exactly once, found {pins}"
+    major, minor, patch = (int(part) for part in pins[0])
+    return major, minor, patch
+
+
+def _maturin_read_script() -> str:
+    """The Python program `release-check` runs to read the pin, as written."""
+    steps = _release_jobs()[RELEASE_CHECK]["steps"]
+    scripts = [step["run"] for step in steps if step.get("id") == "maturin"]
+    assert len(scripts) == 1, f"expected one step with id `maturin` in `{RELEASE_CHECK}`"
+    return scripts[0].split("python - <<'EOF'\n", 1)[1].rsplit("EOF", 1)[0]
 
 
 class TestWorkflowMaturinFloorsMatchTheBuildBackend:
-    """A CI job that installs an older maturin than `pyproject.toml` requires.
+    """A CI job or a release build that uses a maturin `pyproject.toml` does not allow.
 
     `[build-system] requires = ["maturin>=1.9,<2.0"]` is load-bearing: PEP 639
     `license-files` is what puts `THIRD-PARTY-LICENSES.md` into the wheel, and
@@ -218,38 +234,91 @@ class TestWorkflowMaturinFloorsMatchTheBuildBackend:
     could not honour the declaration the release depends on. Nothing compared
     the two numbers, because they live in different files and neither is wrong
     on its own.
+
+    Since then one exact pin in `requirements-build.txt` serves both: the CI
+    jobs install it, and the release hands it to maturin-action, which would
+    otherwise take the newest maturin in the range at run time.
     """
 
-    def test_the_scan_finds_the_specs_it_audits(self) -> None:
-        """Control: a sweep matching nothing reads exactly like a clean result.
-
-        Every assertion below is a loop over what this scan returns, so an
-        empty scan -- a renamed workflow, a reworded install line, a regex that
-        stopped matching -- would pass them all while auditing nothing.
-        """
-        floors = _workflow_maturin_floors()
-        assert floors, (
-            "no 'maturin>=X.Y' spec was found in any workflow, so the floor comparison "
-            "below is vacuous; the scan, not the workflows, is what to fix"
-        )
-        assert any(name == "ci.yml" for name, _, _ in floors), (
-            "ci.yml declares no pinned maturin floor, but it is the workflow that "
-            f"builds the extension for every test job; found only {sorted({n for n, _, _ in floors})}"
+    def test_the_pin_is_inside_the_build_backend_range(self) -> None:
+        """The pin is at least the PEP 639 floor and below the cap."""
+        floor, cap = _build_backend_maturin_range()
+        pin = _pinned_maturin()
+        assert floor <= pin[:2] < cap, (
+            f"{BUILD_REQUIREMENTS.name} pins maturin {'.'.join(map(str, pin))}, outside "
+            f"pyproject.toml's maturin>={floor[0]}.{floor[1]},<{cap[0]}.{cap[1]}; the floor "
+            f"is what carries the PEP 639 license files into the wheel"
         )
 
-    def test_no_workflow_installs_an_older_maturin_than_the_backend_needs(self) -> None:
-        """Every workflow floor is at least the `[build-system]` floor."""
-        backend_floor = _build_backend_maturin_floor()
-        stale = [
-            f"{name}:{number} installs maturin>={floor[0]}.{floor[1]}"
-            for name, number, floor in _workflow_maturin_floors()
-            if floor < backend_floor
+    def test_every_job_that_builds_installs_the_pin(self) -> None:
+        """A job running `maturin develop` gets maturin from the pin, never inline."""
+        builders = 0
+        for name, workflow in _workflows().items():
+            for job_id, job in workflow["jobs"].items():
+                runs = "\n".join(str(step.get("run", "")) for step in job.get("steps", ()))
+                installs = [line for line in runs.splitlines() if PIP_INSTALL.search(line)]
+                assert not any(re.search(r"\bmaturin\b", line) for line in installs), (
+                    f"{name} {job_id} names a maturin version inline; install "
+                    f"`-r {BUILD_REQUIREMENTS.name}` instead"
+                )
+                if "maturin develop" in runs:
+                    builders += 1
+                    assert f"-r {BUILD_REQUIREMENTS.name}" in runs, (
+                        f"{name} {job_id} runs `maturin develop` without installing "
+                        f"{BUILD_REQUIREMENTS.name}"
+                    )
+        # The three python-test jobs; the coverage job builds inside its script.
+        assert builders >= 3, f"expected at least 3 jobs running `maturin develop`, found {builders}"
+
+    def test_every_release_build_uses_the_pin(self) -> None:
+        """Each maturin-action use names the version `release-check` read."""
+        jobs = _release_jobs()
+        uses = [
+            (job_id, step)
+            for job_id, job in jobs.items()
+            for step in job.get("steps", ())
+            if str(step.get("uses", "")).startswith(MATURIN_ACTION)
         ]
-        assert not stale, (
-            f"pyproject.toml's build backend requires maturin>="
-            f"{backend_floor[0]}.{backend_floor[1]}, which is what carries the PEP 639 "
-            f"license files into the wheel, but these lines allow an older one: {stale}"
+        assert len(uses) >= 4, f"expected at least 4 maturin-action steps, found {len(uses)}"
+        for job_id, step in uses:
+            assert (step.get("with") or {}).get("maturin-version") == MATURIN_VERSION_INPUT, (
+                f"release.yml {job_id}: maturin-action without `maturin-version: "
+                f"{MATURIN_VERSION_INPUT}` builds with the newest maturin in the range"
+            )
+            assert RELEASE_CHECK in _needs(jobs[job_id]), (
+                f"release.yml {job_id} reads `release-check`'s output but does not need it"
+            )
+        assert jobs[RELEASE_CHECK]["outputs"]["maturin-version"] == "${{ steps.maturin.outputs.version }}"
+
+    def test_the_release_check_reads_the_pin_as_written(self, tmp_path: Path) -> None:
+        """The step's own program turns the real pin into the action's `vX.Y.Z` tag."""
+        output = tmp_path / "github_output"
+        output.write_text("", encoding="utf-8")
+        result = subprocess.run(  # noqa: S603 - the interpreter running this suite, no shell
+            [sys.executable, "-c", _maturin_read_script()],
+            cwd=REPO_ROOT,
+            env={**os.environ, "GITHUB_OUTPUT": str(output)},
+            capture_output=True,
+            text=True,
+            check=False,
         )
+        assert result.returncode == 0, result.stdout + result.stderr
+        expected = "v" + ".".join(map(str, _pinned_maturin()))
+        assert output.read_text(encoding="utf-8") == f"version={expected}\n"
+
+    def test_the_release_check_refuses_a_range(self, tmp_path: Path) -> None:
+        """Control: the step fails when the file holds no exact pin."""
+        (tmp_path / BUILD_REQUIREMENTS.name).write_text("maturin>=1.9,<2.0\n", encoding="utf-8")
+        result = subprocess.run(  # noqa: S603 - the interpreter running this suite, no shell
+            [sys.executable, "-c", _maturin_read_script()],
+            cwd=tmp_path,
+            env={**os.environ, "GITHUB_OUTPUT": str(tmp_path / "out")},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert "must pin maturin exactly once" in result.stdout
 
 
 def _bounded_ranges() -> dict[str, tuple[int, int]]:
@@ -977,3 +1046,187 @@ class TestTheReleaseIsCheckedBeforeItIsUploaded:
         )
         assert result.returncode == 1, result.stdout + result.stderr
         assert named in result.stdout
+
+
+# ---------------------------------------------------------------------------
+# CI resolves only releases at least 3 days old
+# ---------------------------------------------------------------------------
+
+AGE_VARIABLE = "PIP_UPLOADED_PRIOR_TO"
+AGE_VALUE = "P3D"
+BOOTSTRAP_SCRIPT = ".github/scripts/pip_bootstrap.py"
+BOOTSTRAP_REQUIREMENTS = REPO_ROOT / "requirements-bootstrap.txt"
+# The first pip that reads a duration such as P3D. 26.0 knows the variable but
+# rejects a duration; anything older ignores the variable without a word.
+PIP_DURATION_FLOOR = (26, 1)
+PIP_INSTALL = re.compile(r"\bpip install\b")
+NEW_VENV = re.compile(r"-m venv\b")
+PWSH_EXIT_GUARD = "if ($LASTEXITCODE) { exit $LASTEXITCODE }"
+
+
+def _unguarded_pip_installs(job_id: str, job: dict) -> list[str]:
+    """`pip install` lines in a job that no bootstrap precedes.
+
+    Walks the job's `run` lines in order. The bootstrap counts from the line
+    that runs it on; creating a venv cancels it, because the new venv brings
+    the runner's own pip, which ignores the cutoff.
+    """
+    offenders: list[str] = []
+    bootstrapped = False
+    for step in job.get("steps", ()):
+        for line in str(step.get("run", "")).splitlines():
+            code = line.split("#", 1)[0]
+            if NEW_VENV.search(code):
+                bootstrapped = False
+            if BOOTSTRAP_SCRIPT in code:
+                bootstrapped = True
+            elif PIP_INSTALL.search(code) and not bootstrapped:
+                offenders.append(f"{job_id}: {code.strip()}")
+    return offenders
+
+
+def _pwsh_steps_hiding_a_failed_bootstrap(job_id: str, job: dict) -> list[str]:
+    """Bootstrap lines whose failure a later command in a pwsh step would hide.
+
+    GitHub fails a pwsh step on the exit code of its LAST command only. A step
+    runs under pwsh unless it says `shell: bash` or its runner is not Windows;
+    a runner given as an expression counts as possibly Windows.
+    """
+    runs_on = str(job.get("runs-on", ""))
+    if runs_on.startswith(("ubuntu", "macos")):
+        return []
+    offenders: list[str] = []
+    for step in job.get("steps", ()):
+        if step.get("shell") == "bash":
+            continue
+        lines = [line.strip() for line in str(step.get("run", "")).splitlines() if line.strip()]
+        for index, line in enumerate(lines):
+            if BOOTSTRAP_SCRIPT not in line or index == len(lines) - 1:
+                continue
+            if lines[index + 1] != PWSH_EXIT_GUARD:
+                offenders.append(f"{job_id}: {line}")
+    return offenders
+
+
+def _workflows() -> dict[str, dict]:
+    return {
+        path.name: yaml.safe_load(path.read_text(encoding="utf-8"))
+        for path in sorted(WORKFLOWS.glob("*.yml"))
+    }
+
+
+class TestCiResolvesOnlyAgedReleases:
+    """Every `pip install` in CI sees only releases at least 3 days old.
+
+    The workflows set `PIP_UPLOADED_PRIOR_TO: P3D`, but the pip a runner's
+    Python ships ignores that variable silently, so the variable alone protects
+    nothing. Each job therefore installs the pinned pip through
+    `.github/scripts/pip_bootstrap.py` first, which also proves the cutoff
+    resolves an old pip under an old date.
+    """
+
+    def test_the_scan_finds_the_installs_it_audits(self) -> None:
+        """A scan that finds no `pip install` would pass every check below."""
+        installs = [
+            line
+            for workflow in _workflows().values()
+            for job in workflow["jobs"].values()
+            for step in job.get("steps", ())
+            for line in str(step.get("run", "")).splitlines()
+            if PIP_INSTALL.search(line.split("#", 1)[0])
+        ]
+        assert len(installs) >= 10, f"expected at least 10 `pip install` lines, found {installs}"
+
+    def test_every_workflow_that_installs_sets_the_cutoff(self) -> None:
+        """The variable is set once per workflow, so no job can be left out."""
+        for name, workflow in _workflows().items():
+            if not PIP_INSTALL.search((WORKFLOWS / name).read_text(encoding="utf-8")):
+                continue
+            value = (workflow.get("env") or {}).get(AGE_VARIABLE)
+            assert value == AGE_VALUE, (
+                f"{name} installs with pip but its top-level env sets {AGE_VARIABLE}={value!r}, "
+                f"expected {AGE_VALUE!r}"
+            )
+
+    def test_every_pip_install_follows_the_bootstrap(self) -> None:
+        """No install runs under the runner's pip, which ignores the cutoff."""
+        offenders = [
+            f"{name} {offender}"
+            for name, workflow in _workflows().items()
+            for job_id, job in workflow["jobs"].items()
+            for offender in _unguarded_pip_installs(job_id, job)
+        ]
+        assert not offenders, (
+            f"these `pip install` lines run under a pip that ignores {AGE_VARIABLE}; "
+            f"run `python {BOOTSTRAP_SCRIPT}` first (again after `python -m venv`): {offenders}"
+        )
+
+    def test_the_scan_flags_an_install_before_the_bootstrap(self) -> None:
+        """Control: the order check can fail, and a new venv resets it."""
+        job = {
+            "steps": [
+                {"run": f"python {BOOTSTRAP_SCRIPT}\npip install a"},
+                {"run": "python -m venv .venv\npip install b"},
+            ]
+        }
+        assert _unguarded_pip_installs("control", job) == ["control: pip install b"]
+
+    def test_no_pwsh_step_hides_a_failed_bootstrap(self) -> None:
+        """A failed bootstrap on Windows fails its step."""
+        offenders = [
+            f"{name} {offender}"
+            for name, workflow in _workflows().items()
+            for job_id, job in workflow["jobs"].items()
+            for offender in _pwsh_steps_hiding_a_failed_bootstrap(job_id, job)
+        ]
+        assert not offenders, (
+            f"a pwsh step fails only on its last command; follow the bootstrap with "
+            f"`{PWSH_EXIT_GUARD}` or set `shell: bash`: {offenders}"
+        )
+
+    def test_the_pwsh_scan_flags_an_unguarded_bootstrap(self) -> None:
+        """Control: a Windows step without the guard is reported, bash is not."""
+        run = f"python {BOOTSTRAP_SCRIPT}\npip install a"
+        windows = {"runs-on": "windows-latest", "steps": [{"run": run}]}
+        assert _pwsh_steps_hiding_a_failed_bootstrap("w", windows) == [f"w: python {BOOTSTRAP_SCRIPT}"]
+        windows["steps"][0]["shell"] = "bash"
+        assert _pwsh_steps_hiding_a_failed_bootstrap("w", windows) == []
+
+    def test_the_bootstrap_pins_a_pip_that_reads_durations(self) -> None:
+        """An exact pin with hashes, because the runner's pip ignores the cutoff."""
+        text = BOOTSTRAP_REQUIREMENTS.read_text(encoding="utf-8")
+        match = re.search(r"^pip==(\d+)\.(\d+)(?:\.\d+)?\s", text, re.MULTILINE)
+        assert match, f"{BOOTSTRAP_REQUIREMENTS.name} must pin pip exactly (`pip==X.Y`)"
+        version = (int(match.group(1)), int(match.group(2)))
+        assert version >= PIP_DURATION_FLOOR, (
+            f"pip {version} cannot read {AGE_VARIABLE}={AGE_VALUE}; it needs {PIP_DURATION_FLOOR} or later"
+        )
+        hashes = re.findall(r"--hash=sha256:[0-9a-f]{64}\b", text)
+        assert len(hashes) >= 1, f"{BOOTSTRAP_REQUIREMENTS.name} pins pip without a hash"
+
+    def test_pip_audit_resolves_nothing(self) -> None:
+        """pip-audit's own venv would resolve with the runner's pip, without the cutoff."""
+        runs = [
+            line
+            for workflow in _workflows().values()
+            for job in workflow["jobs"].values()
+            for step in job.get("steps", ())
+            for line in str(step.get("run", "")).splitlines()
+            if line.strip().startswith("pip-audit ")
+        ]
+        assert runs, "no workflow runs pip-audit, so this check is vacuous"
+        for line in runs:
+            for flag in ("--no-deps", "--disable-pip"):
+                assert flag in line, (
+                    f"`{line.strip()}` lacks {flag}, so pip-audit resolves the list again "
+                    f"in a venv of its own"
+                )
+
+    @pytest.mark.parametrize("ecosystem", ["pip", "cargo"])
+    def test_dependabot_waits_as_long_as_ci(self, ecosystem: str) -> None:
+        """A Dependabot PR for a younger release could not resolve in CI."""
+        config = yaml.safe_load(DEPENDABOT.read_text(encoding="utf-8"))
+        entries = [u for u in config["updates"] if u["package-ecosystem"] == ecosystem]
+        assert len(entries) == 1, f"expected one {ecosystem} entry in {DEPENDABOT}"
+        days = (entries[0].get("cooldown") or {}).get("default-days", 0)
+        assert days >= 3, f"the {ecosystem} entry in {DEPENDABOT} has cooldown default-days {days}, needs 3"

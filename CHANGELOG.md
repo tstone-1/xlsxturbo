@@ -10,6 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - rust_xlsxwriter 0.104.0 and zip 9.9.0. The new rust_xlsxwriter release only adds custom
   ribbon UI, which xlsxturbo does not expose.
+- CI and the release workflow install only Python packages uploaded at least 3 days ago
+  (`PIP_UPLOADED_PRIOR_TO`, with a pinned pip that honours it), and Dependabot waits 3 days
+  before proposing a pip or cargo update. The release wheels are built with the exact
+  maturin that CI tests (`requirements-build.txt`, 1.16.0) instead of the newest release
+  at build time.
 
 ## [1.14.0] - 2026-11-23
 

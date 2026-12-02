@@ -12,6 +12,10 @@ on:
 permissions:
   contents: read
 
+env:
+  # Only releases uploaded at least 3 days ago; see the note in ci.yml.
+  PIP_UPLOADED_PRIOR_TO: P3D
+
 jobs:
   # Checks that need nothing built, run before anything is built or uploaded.
   #
@@ -30,12 +34,35 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    outputs:
+      maturin-version: ${{ steps.maturin.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.11'
+
+      # Every build job hands this to maturin-action as `maturin-version`, so the
+      # wheels are built by the maturin CI tested, not by the newest release
+      # (see requirements-build.txt). Runs on manual runs too.
+      - name: Read the pinned maturin version
+        id: maturin
+        run: |
+          python - <<'EOF'
+          import os
+          import re
+          import sys
+
+          with open("requirements-build.txt", encoding="utf-8") as handle:
+              pins = re.findall(r"^maturin==(\d+\.\d+\.\d+)\s*$", handle.read(), re.MULTILINE)
+          if len(pins) != 1:
+              print(f"::error::requirements-build.txt must pin maturin exactly once, found {pins}")
+              sys.exit(1)
+          print(f"maturin {pins[0]}")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
+              handle.write(f"version=v{pins[0]}\n")
+          EOF
 
       - name: Note that a manual run has no tag to check
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
@@ -91,6 +118,7 @@ jobs:
       - name: Build wheels
         uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         with:
+          maturin-version: ${{ needs.release-check.outputs.maturin-version }}
           target: ${{ matrix.target }}
           args: --release --out dist --find-interpreter
           sccache: 'true'
@@ -120,6 +148,7 @@ jobs:
       - name: Build wheels
         uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         with:
+          maturin-version: ${{ needs.release-check.outputs.maturin-version }}
           args: --release --out dist
           sccache: 'true'
 
@@ -146,6 +175,7 @@ jobs:
       - name: Build wheels
         uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         with:
+          maturin-version: ${{ needs.release-check.outputs.maturin-version }}
           target: ${{ matrix.target }}
           args: --release --out dist
           sccache: 'true'
@@ -166,6 +196,7 @@ jobs:
       - name: Build sdist
         uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         with:
+          maturin-version: ${{ needs.release-check.outputs.maturin-version }}
           command: sdist
           args: --out dist
 
@@ -282,7 +313,11 @@ jobs:
           esac
 
       - name: Install test dependencies
-        run: pip install -r requirements-test.txt
+        # bash on every runner: a pwsh step fails only on its last command.
+        shell: bash
+        run: |
+          python .github/scripts/pip_bootstrap.py
+          pip install -r requirements-test.txt
 
       - name: Install built wheel
         shell: bash

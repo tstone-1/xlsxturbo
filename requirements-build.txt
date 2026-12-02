@@ -1,0 +1,14 @@
+# The maturin that builds xlsxturbo: in every CI job that builds the extension,
+# and in the release workflow, whose `release-check` job reads this pin and
+# hands it to PyO3/maturin-action as `maturin-version`. So the release wheels
+# are built by the same maturin that CI tested.
+#
+# Without `maturin-version`, maturin-action takes the newest release matching
+# pyproject.toml's `maturin>=1.9,<2.0` from a manifest it fetches at run time
+# from its own `main` branch, so a maturin published that morning would build
+# the release; pinning the action's SHA does not prevent that.
+#
+# Exact pin, kept current by Dependabot (pip entry, 3-day cooldown). It must
+# stay inside pyproject.toml's `[build-system]` range, whose floor is what puts
+# THIRD-PARTY-LICENSES.md into the wheel; `tests/test_ci_config.py` checks both.
+maturin==1.16.0

@@ -19,6 +19,10 @@ on:
 permissions:
   contents: read
 
+env:
+  # Only releases uploaded at least 3 days ago; see the note in ci.yml.
+  PIP_UPLOADED_PRIOR_TO: P3D
+
 concurrency:
   group: pages-${{ github.ref }}
   cancel-in-progress: false
@@ -38,7 +42,9 @@ jobs:
           python-version: '3.12'
 
       - name: Install documentation dependencies
-        run: pip install -r requirements-docs.txt
+        run: |
+          python .github/scripts/pip_bootstrap.py
+          pip install -r requirements-docs.txt
 
       - name: Build
         run: mkdocs build --strict
