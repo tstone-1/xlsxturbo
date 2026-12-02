@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
-- rust_xlsxwriter 0.104.0 and zip 9.8.2. The new rust_xlsxwriter release only adds custom
+- rust_xlsxwriter 0.104.0 and zip 9.9.0. The new rust_xlsxwriter release only adds custom
   ribbon UI, which xlsxturbo does not expose.
 
 ## [1.14.0] - 2026-11-23
