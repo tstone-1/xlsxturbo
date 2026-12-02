@@ -31,6 +31,10 @@ xlsxturbo.csv_to_xlsx("eu_data.csv", "output.xlsx", date_order="eu")   # Februar
 # - "dmy" or "eu": European format (DD-MM-YYYY)
 ```
 
+The worksheet can hold up to 1,048,576 records and 16,384 fields per record,
+including empty fields. Parallel conversion parses 10,000 rows at a time.
+The workbook retains populated cells in memory until the save.
+
 ## Formula Injection
 
 CSV and DataFrame string values are always written as literal string cells, never as formulas. A value starting with `=`, `+`, `-`, or `@` is stored as-is and does not execute in Excel. The only ways to produce a live formula are the explicit `formula_columns` option and the `hyperlinks` option; nothing else in xlsxturbo interprets cell content as a formula.

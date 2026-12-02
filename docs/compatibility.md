@@ -29,7 +29,8 @@ archive. The staging file is created beside the resolved target, which is what k
 rename atomic. A link whose target does not exist is the one exception — the export creates
 a regular file at the link's own path instead of failing. Following the link would write
 to a path the caller never named, in a directory that need not exist; creating the file
-where the caller pointed is the smaller surprise.
+where the caller pointed is the smaller surprise. If permissions prevent resolving the
+target, the export raises `FilePermissionError` and leaves the link in place.
 
 This restores the behaviour of every release before 0.18.0, which wrote through a symlink
 because the underlying writer used `File::create`. Between 0.18.0 and 1.3.0 the atomic

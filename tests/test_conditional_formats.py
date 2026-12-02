@@ -36,16 +36,20 @@ class TestConditionalFormatting:
         with pytest.raises(xlsxturbo.ConfigurationError, match=rf"conditional_formats\['a'\].*{field}.*finite"):
             xlsxturbo.df_to_xlsx(pd.DataFrame({"a": [0, 1]}), tmp_xlsx, conditional_formats={"a": rule})
 
-    @pytest.mark.parametrize("value", [0, 1, "ERROR"])
-    def test_finite_and_string_comparisons_keep_their_formulas(self, tmp_xlsx: str, value: int | str) -> None:
-        """Rejecting non-finite numbers preserves numeric and quoted string rules."""
+    @pytest.mark.parametrize(("value", "expected"), [
+        (0, "0"), (1, "1"), ("OPEN", '"OPEN"'), ('"OPEN"', '"""OPEN"""'),
+        ('a"b', '"a""b"'), ("", '""'),
+    ])
+    def test_finite_and_string_comparisons_keep_their_formulas(
+        self, tmp_xlsx: str, value: int | str, expected: str,
+    ) -> None:
+        """Excel must distinguish literal quotes and empty strings from formula syntax."""
         xlsxturbo.df_to_xlsx(
-            pd.DataFrame({"a": [0, 1]}), tmp_xlsx,
+            pd.DataFrame({"a": ["OPEN", '"OPEN"']}), tmp_xlsx,
             conditional_formats={"a": {"type": "cell", "criteria": "equal_to", "value": value}},
         )
         ws = active_ws(load_workbook(tmp_xlsx))
         rules = list(ws.conditional_formatting)
-        expected = f'"{value}"' if isinstance(value, str) else str(value)
         assert ws.conditional_formatting[rules[0]][0].formula == [expected]
 
     def test_2_color_scale(self, tmp_xlsx: str) -> None:

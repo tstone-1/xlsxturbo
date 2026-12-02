@@ -27,10 +27,9 @@
 //! The caller creates the sheets a plan needs ([`PivotPlan::new_sheets`]) with
 //! its own error mapping, then adds the tables ([`PivotPlan::add_to`]).
 
-use crate::parse::{parse_cell_range, parse_cell_ref, MAX_ROW_1BASED};
-use crate::types::{
-    pydict_to_hashmap_str, sequence_as_list, EffectiveOpts, OptionMap, PivotTableConfig,
-};
+use super::cells::CellWriteSpan;
+use crate::parse::{parse_cell_ref, MAX_ROW_1BASED};
+use crate::types::{pydict_to_hashmap_str, sequence_as_list, OptionMap, PivotTableConfig};
 use indexmap::IndexMap;
 use pyo3::prelude::*;
 use rust_xlsxwriter::{
@@ -89,79 +88,13 @@ pub(crate) struct PivotRequest<'a> {
     pub(crate) tables: &'a IndexMap<String, PivotTableConfig>,
 }
 
-/// The cells one cell-addressed option entry writes a value into.
-pub(crate) struct CellWriteSpan {
-    /// The sheet, as the workbook spells it.
-    sheet: String,
-    /// The option and key as the caller wrote them, e.g. `cells['A1']`.
-    option: String,
-    first_row: u32,
-    first_col: u16,
-    last_row: u32,
-    last_col: u16,
-}
-
-impl CellWriteSpan {
-    fn new(sheet: &str, option: String, span: (u32, u16, u32, u16)) -> Self {
-        let (first_row, first_col, last_row, last_col) = span;
-        CellWriteSpan {
-            sheet: sheet.to_string(),
-            option,
-            first_row,
-            first_col,
-            last_row,
-            last_col,
-        }
-    }
-}
-
-/// Every cell value one entry's cell-addressed options write on `sheet`:
-/// `cells`, `hyperlinks`, `merged_ranges` (every cell of the range), `rich_text`
-/// and `checkboxes`. Comments, images, textboxes, charts and sparklines write
-/// no cell value. A reference that does not parse is left out; the option's own
-/// step has refused it before this runs.
-pub(crate) fn cell_writes(sheet: &str, opts: &EffectiveOpts<'_>) -> Vec<CellWriteSpan> {
-    let mut writes = Vec::new();
-    let mut one_cell = |option: String, cell: &str| {
-        if let Ok((row, col)) = parse_cell_ref(cell) {
-            writes.push(CellWriteSpan::new(sheet, option, (row, col, row, col)));
-        }
-    };
-    for (cell, _, _) in opts.hyperlinks.into_iter().flatten() {
-        one_cell(format!("hyperlinks['{}']", cell), cell);
-    }
-    for cell in opts.rich_text.into_iter().flat_map(|m| m.keys()) {
-        one_cell(format!("rich_text['{}']", cell), cell);
-    }
-    for cell in opts.checkboxes.into_iter().flat_map(|m| m.keys()) {
-        one_cell(format!("checkboxes['{}']", cell), cell);
-    }
-    for (range, _, _) in opts.merged_ranges.into_iter().flatten() {
-        if let Ok(span) = parse_cell_range(range) {
-            writes.push(CellWriteSpan::new(
-                sheet,
-                format!("merged_ranges['{}']", range),
-                span,
-            ));
-        }
-    }
-    for cell in opts.cells.into_iter().flatten() {
-        writes.push(CellWriteSpan::new(
-            sheet,
-            cell.context.clone(),
-            (cell.row, cell.col, cell.row, cell.col),
-        ));
-    }
-    writes
-}
-
 /// Refuse a cell-addressed write into the frame's header row: the header texts
 /// are the pivot table's field names, and the crate compares them with the
 /// cells only when the workbook is saved.
 fn reject_header_writes(
     context: &str,
     area: &FrameArea,
-    writes: &[CellWriteSpan],
+    writes: &[CellWriteSpan<'_>],
 ) -> Result<(), String> {
     let header_row = area.first_row;
     let sheet = area.sheet.to_lowercase();
@@ -548,7 +481,7 @@ pub(crate) fn plan_pivot_tables(
     sheets: &[&str],
     areas: &[&FrameArea],
     requests: &[PivotRequest<'_>],
-    writes: &[CellWriteSpan],
+    writes: &[CellWriteSpan<'_>],
 ) -> Result<PivotPlan, String> {
     let existing: HashMap<String, &str> = sheets.iter().map(|s| (s.to_lowercase(), *s)).collect();
     let mut new_sheets: IndexMap<String, (String, String)> = IndexMap::new();

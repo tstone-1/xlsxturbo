@@ -29,6 +29,12 @@ xlsxturbo.df_to_xlsx(df, "report.xlsx",
 xlsxturbo.df_to_xlsx(df, "dark_table.xlsx", table_style="Dark1", autofit=True)
 ```
 
+A text write to a table header changes both the visible cell and the table column
+name, including when a later frame on the same sheet supplies it. The final header
+must be nonempty text and unique within the table. A blank, numeric or checkbox
+header, or a merge across the header, raises `ConfigurationError`. Body cells
+can still hold values of any supported type.
+
 ## Named Excel Tables
 
 Set custom names for Excel tables:
@@ -71,7 +77,10 @@ The name you pass is adjusted to something Excel accepts. In order:
 | `"R"`, `"C"`, `"R1C1"` | `"_R"`, `"_C"`, `"_R1C1"` | Excel reserves the R1C1 forms and the selection shortcuts `R`/`C` |
 | `"R2D2"`, `"C3PO"`, `"R1_total"` | `"_R2D2"`, `"_C3PO"`, `"_R1_total"` | Excel ignores whatever follows a complete R1C1 reference |
 | `"TRUE"`, `"false"` | `"_TRUE"`, `"_false"` | Excel reserves its logical constants, in any case |
-| a name over 255 characters | first 255 characters | Excel's length limit |
+| a name over 255 UTF-16 units | longest prefix fitting 255 units | a character outside the basic multilingual plane uses two units |
+
+The truncated name is checked again for a cell reference and gains a leading
+underscore if needed, within the same 255-unit limit.
 
 The cell-reference rule is bounded by the actual grid, which ends at
 `XFD1048576`. `"AAAA1"` and `"A1048577"` address no cell, so Excel takes them as

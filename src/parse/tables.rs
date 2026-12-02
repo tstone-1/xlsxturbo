@@ -97,23 +97,28 @@ pub(crate) fn sanitize_table_name(name: &str) -> String {
         })
         .collect();
 
-    // Must start with letter or underscore
-    if sanitized.chars().next().is_none_or(|c| c.is_ascii_digit()) {
-        sanitized = format!("_{}", sanitized);
+    let needs_prefix = sanitized.chars().next().is_none_or(|c| c.is_ascii_digit())
+        || looks_like_cell_reference(&sanitized)
+        || is_logical_constant(&sanitized);
+    if needs_prefix {
+        sanitized.insert(0, '_');
     }
 
-    // Must not collide with a cell reference or a logical constant. Done before
-    // the cap so the 255-character invariant holds unconditionally: the prefix
-    // adds one character, and truncating afterwards cannot reintroduce either
-    // shape, because what survives still starts with the `_`.
-    if looks_like_cell_reference(&sanitized) || is_logical_constant(&sanitized) {
-        sanitized = format!("_{}", sanitized);
-    }
-
-    // Max 255 chars. Build by chars (not bytes) so a multibyte codepoint at the
-    // boundary can never trigger a `truncate` mid-char-boundary panic.
-    if sanitized.chars().count() > 255 {
-        sanitized = sanitized.chars().take(255).collect();
+    // Excel counts UTF-16 units. Truncating a legal name can expose a
+    // reference, for example when it removes the suffix of a zero-padded A1.
+    let mut units = 0;
+    if let Some((boundary, _)) = sanitized.char_indices().find(|(_, ch)| {
+        units += ch.len_utf16();
+        units > 255
+    }) {
+        sanitized.truncate(boundary);
+        if looks_like_cell_reference(&sanitized) {
+            // A newly exposed A1 reference contains only ASCII.
+            if sanitized.len() == 255 {
+                sanitized.pop();
+            }
+            sanitized.insert(0, '_');
+        }
     }
     sanitized
 }

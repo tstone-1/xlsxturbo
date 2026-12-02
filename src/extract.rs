@@ -76,104 +76,52 @@ macro_rules! extract_typed {
     }};
 }
 
-// The three `extract_*_field!` macros below share a six-line skeleton -- look up
-// the key, swallow only the `KeyError` that means "not given", propagate every
-// other lookup failure -- and are deliberately not folded into one.
-//
-// Two reasons, and the first is the hard one: that skeleton's `return Err(e)`
-// returns from the *enclosing function*, which only a macro can do, so the
-// common part cannot become a closure or a helper `fn`. Folding it means a
-// macro whose body is another macro's body, with the metavariable escaping that
-// entails, to save twelve duplicated lines. Second, each form's doc comment
-// documents a different policy for an explicitly-passed empty value, and those
-// three explanations do not merge into one.
-
-/// Helper: extract an optional scalar field from a Python dict into a SheetConfig field.
-///
-/// `$opts` is a `Bound<PyAny>`, so `.get_item($key)` goes through the mapping
-/// protocol and raises a Python `KeyError` for a missing key rather than
-/// returning `Ok(None)` — that specific error is the expected "option not
-/// given" case and is swallowed here, same as before. Any *other* error
-/// (e.g. a non-string-keyed options mapping) now propagates instead of being
-/// silently discarded, and a wrong-typed value produces a context-rich
-/// `TypeError` naming the option and the received type (via `pytype_name`)
-/// instead of falling through to pyo3's generic conversion error.
+/// Extract an optional scalar per-sheet option. A typed dict lookup reads only
+/// supplied keys, even when a dict subclass implements `__missing__`.
 macro_rules! extract_scalar {
     ($opts:expr, $config:expr, $key:literal, $field:ident, $type_desc:literal) => {
-        match $opts.get_item($key) {
-            Ok(val) => {
-                if !val.is_none() {
-                    $config.$field = Some(val.extract().map_err(|_| {
-                        crate::errors::configuration_type(format!(
-                            "sheet option '{}' must be {}, got {}",
-                            $key,
-                            $type_desc,
-                            pytype_name(&val)
-                        ))
-                    })?);
-                }
-            }
-            Err(e) if e.is_instance_of::<pyo3::exceptions::PyKeyError>($opts.py()) => {}
-            Err(e) => return Err(e),
+        if let Some(val) = $opts.get_item($key)?.filter(|v| !v.is_none()) {
+            $config.$field = Some(val.extract().map_err(|_| {
+                crate::errors::configuration_type(format!(
+                    "sheet option '{}' must be {}, got {}",
+                    $key,
+                    $type_desc,
+                    pytype_name(&val)
+                ))
+            })?);
         }
     };
 }
 
-/// Helper: extract an optional dict field, run an extractor, and set it.
-/// An explicitly-passed empty dict is still recorded as `Some(empty)` (not
-/// dropped) — on the multi-sheet path this is a deliberate per-sheet "off
-/// switch" that shadows a non-empty global default via `SheetConfig::merge_with`,
-/// matching the existing `table_style` explicit-`None`-means-off precedent.
-///
-/// Missing-key handling follows `extract_scalar!`: only the `KeyError` that
-/// means "option not given" is swallowed, and every other lookup failure
-/// propagates.
+/// Extract an optional mapping. An explicitly empty mapping overrides a
+/// workbook-wide default for this sheet, while None inherits it.
 macro_rules! extract_dict_field {
     ($opts:expr, $config:expr, $key:literal, $field:ident, $extractor:expr) => {
-        match $opts.get_item($key) {
-            Ok(val) => {
-                if !val.is_none() {
-                    // Any mapping, not only a `dict`: see `mapping_as_dict`.
-                    let dict = mapping_as_dict(&val)?.ok_or_else(|| {
-                        crate::errors::configuration_type(format!(
-                            "sheet option '{}' must be a dict, got {}",
-                            $key,
-                            pytype_name(&val)
-                        ))
-                    })?;
-                    let extracted = $extractor(&dict)?;
-                    $config.$field = Some(extracted);
-                }
-            }
-            Err(e) if e.is_instance_of::<pyo3::exceptions::PyKeyError>($opts.py()) => {}
-            Err(e) => return Err(e),
+        if let Some(val) = $opts.get_item($key)?.filter(|v| !v.is_none()) {
+            let dict = mapping_as_dict(&val)?.ok_or_else(|| {
+                crate::errors::configuration_type(format!(
+                    "sheet option '{}' must be a dict, got {}",
+                    $key,
+                    pytype_name(&val)
+                ))
+            })?;
+            $config.$field = Some($extractor(&dict)?);
         }
     };
 }
 
-/// Helper: extract an optional list field, run an extractor, and set it.
-/// See `extract_dict_field!` — an explicitly-passed empty list is likewise
-/// kept as `Some(empty)` rather than dropped, and only a missing-key
-/// `KeyError` is swallowed.
+/// Extract an optional sequence, preserving an explicit empty sequence.
 macro_rules! extract_list_field {
     ($opts:expr, $config:expr, $key:literal, $field:ident, $extractor:expr) => {
-        match $opts.get_item($key) {
-            Ok(val) => {
-                if !val.is_none() {
-                    // Any sequence, not only a `list`: see `sequence_as_list`.
-                    let list = sequence_as_list(&val)?.ok_or_else(|| {
-                        crate::errors::configuration_type(format!(
-                            "sheet option '{}' must be a list, got {}",
-                            $key,
-                            pytype_name(&val)
-                        ))
-                    })?;
-                    let extracted = $extractor(&list)?;
-                    $config.$field = Some(extracted);
-                }
-            }
-            Err(e) if e.is_instance_of::<pyo3::exceptions::PyKeyError>($opts.py()) => {}
-            Err(e) => return Err(e),
+        if let Some(val) = $opts.get_item($key)?.filter(|v| !v.is_none()) {
+            let list = sequence_as_list(&val)?.ok_or_else(|| {
+                crate::errors::configuration_type(format!(
+                    "sheet option '{}' must be a list, got {}",
+                    $key,
+                    pytype_name(&val)
+                ))
+            })?;
+            $config.$field = Some($extractor(&list)?);
         }
     };
 }
@@ -290,67 +238,44 @@ pub(crate) fn extract_sheet_info<'py>(
         if opts.is_none() {
             return Ok((df, sheet_name, SheetConfig::default()));
         }
-        let opts_dict = opts.cast::<pyo3::types::PyDict>().map_err(|_| {
+        let opts = opts.cast::<pyo3::types::PyDict>().map_err(|_| {
             crate::errors::configuration_type(format!(
                 "Sheet options must be a dict, got {}",
                 pytype_name(&opts)
             ))
         })?;
-        validate_sheet_option_keys(opts_dict)?;
+        validate_sheet_option_keys(opts)?;
         let mut config = SheetConfig::default();
 
         // Extract scalar fields
         extract_scalar!(opts, config, "header", header, "a bool");
         extract_scalar!(opts, config, "autofit", autofit, "a bool");
         extract_scalar!(opts, config, "autofilter", autofilter, "a bool");
-        match opts.get_item("freeze_panes") {
-            Ok(val) if !val.is_none() => {
-                config.freeze_panes =
-                    Some(extract_freeze_panes(&val, "sheet option 'freeze_panes'")?);
-            }
-            Ok(_) => {}
-            Err(e) if e.is_instance_of::<pyo3::exceptions::PyKeyError>(opts.py()) => {}
-            Err(e) => return Err(e),
+        if let Some(val) = opts.get_item("freeze_panes")?.filter(|v| !v.is_none()) {
+            config.freeze_panes = Some(extract_freeze_panes(&val, "sheet option 'freeze_panes'")?);
         }
-        // Like `table_style`: an explicit None turns a workbook-wide colour off
-        // for this sheet.
-        match opts.get_item("tab_color") {
-            Ok(val) => {
-                config.tab_color = Some(if val.is_none() {
-                    None
-                } else {
-                    Some(extract_tab_color(&val, "sheet option 'tab_color'")?)
-                });
-            }
-            Err(e) if e.is_instance_of::<pyo3::exceptions::PyKeyError>(opts.py()) => {}
-            Err(e) => return Err(e),
+        // An explicitly supplied None disables the workbook-wide colour or style.
+        if let Some(val) = opts.get_item("tab_color")? {
+            config.tab_color = Some(if val.is_none() {
+                None
+            } else {
+                Some(extract_tab_color(&val, "sheet option 'tab_color'")?)
+            });
         }
         extract_scalar!(opts, config, "table_name", table_name, "a string");
-        match opts.get_item("startrow") {
-            Ok(val) if !val.is_none() => {
-                config.startrow = Some(extract_startrow(&val, "sheet option 'startrow'")?);
-            }
-            Ok(_) => {}
-            Err(e) if e.is_instance_of::<pyo3::exceptions::PyKeyError>(opts.py()) => {}
-            Err(e) => return Err(e),
+        if let Some(val) = opts.get_item("startrow")?.filter(|v| !v.is_none()) {
+            config.startrow = Some(extract_startrow(&val, "sheet option 'startrow'")?);
         }
-
-        // table_style needs special handling: None means "explicitly no style".
-        // Lookup failures are split the same way `extract_scalar!` splits them.
-        match opts.get_item("table_style") {
-            Ok(val) => {
-                if val.is_none() {
-                    config.table_style = Some(None);
-                } else {
-                    config.table_style = Some(Some(extract_typed!(
-                        val,
-                        "a string",
-                        "sheet option 'table_style'"
-                    )));
-                }
-            }
-            Err(e) if e.is_instance_of::<pyo3::exceptions::PyKeyError>(opts.py()) => {}
-            Err(e) => return Err(e),
+        if let Some(val) = opts.get_item("table_style")? {
+            config.table_style = Some(if val.is_none() {
+                None
+            } else {
+                Some(extract_typed!(
+                    val,
+                    "a string",
+                    "sheet option 'table_style'"
+                ))
+            });
         }
 
         // Extract complex dict fields
@@ -1481,6 +1406,7 @@ pub(crate) fn extract_cells(py_dict: &Bound<'_, pyo3::types::PyDict>) -> PyResul
                 row,
                 col,
                 value: value.unbind(),
+                header_text: Default::default(),
                 format: None,
                 context,
             });
@@ -1545,6 +1471,7 @@ pub(crate) fn extract_cells(py_dict: &Bound<'_, pyo3::types::PyDict>) -> PyResul
             row,
             col,
             value: val.unbind(),
+            header_text: Default::default(),
             format: (!fields.is_empty()).then_some(fields),
             context: format_context,
         });

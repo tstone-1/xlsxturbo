@@ -1,10 +1,12 @@
 //! Native Excel chart application helpers.
 
-use crate::parse::{parse_cell_ref, WithOptionContext};
+use crate::parse::{parse_cell_range, parse_cell_ref, WithOptionContext};
 use crate::types::{pydict_to_hashmap_str, ChartConfig, OptionMap};
 use indexmap::IndexMap;
 use pyo3::prelude::*;
-use rust_xlsxwriter::{Chart, ChartDataTable, ChartLegendPosition, ChartType, Worksheet};
+use rust_xlsxwriter::{
+    Chart, ChartDataTable, ChartLegendPosition, ChartRange, ChartType, Worksheet,
+};
 
 fn parse_chart_type(chart_type: &str) -> Result<ChartType, String> {
     match chart_type.to_lowercase().as_str() {
@@ -78,28 +80,46 @@ fn first_present_string_field(
     Ok(found)
 }
 
-/// rust_xlsxwriter's `ChartRange::new_from_string` leaves the sheet name
-/// empty when `value` has no `!`. For a values range that surfaces later as a
-/// misleading validate() error; for a categories range it is silently
-/// ignored and the chart falls back to default 1..N axis labels. Reject both
-/// cases up front with a clear, actionable error (mirrors the sparklines
-/// range guard in src/apply/sparklines.rs).
-fn require_sheet_qualified(cell_ref: &str, key: &str, value: &str) -> Result<(), String> {
-    if value.contains('!') {
-        Ok(())
-    } else {
-        Err(format!(
+/// Parse ordinary qualified ranges into coordinates. The writer's string parser
+/// silently drops categories with lowercase column letters or a '!' in the sheet name.
+fn chart_range(cell_ref: &str, key: &str, value: &str) -> Result<ChartRange, String> {
+    let Some((sheet, range)) = value.rsplit_once('!') else {
+        return Err(format!(
             "charts['{}']: '{}' must include a sheet name, e.g. 'Sheet1!{}'",
             cell_ref, key, value
-        ))
+        ));
+    };
+    // The writer stores multi-area and structured formula references verbatim.
+    if value.starts_with("=(") || (value.starts_with('=') && value.contains('[')) {
+        return Ok(ChartRange::new_from_string(value));
     }
+
+    let sheet = sheet.strip_prefix('=').unwrap_or(sheet);
+    let sheet = match sheet.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')) {
+        Some(quoted) => quoted.replace("''", "'"),
+        None => sheet.to_owned(),
+    };
+    if sheet.is_empty() {
+        return Err(format!(
+            "charts['{}']: '{}' has an empty sheet name",
+            cell_ref, key
+        ));
+    }
+    let range = range.replace('$', "");
+    let (r0, c0, r1, c1) = if range.contains(':') {
+        parse_cell_range(&range)
+    } else {
+        parse_cell_ref(&range).map(|(r, c)| (r, c, r, c))
+    }
+    .map_err(|e| format!("charts['{}']: '{}': {}", cell_ref, key, e))?;
+    Ok(ChartRange::new_from_range(&sheet, r0, c0, r1, c1))
 }
 
 fn add_chart_series(
     chart: &mut Chart,
     cell_ref: &str,
     view: &OptionMap<'_, '_>,
-    default_categories: Option<&str>,
+    default_categories: Option<&ChartRange>,
 ) -> Result<(), String> {
     let (values_key, values) =
         first_present_string_field(view, &["values_range", "values", "data_range"])?.ok_or_else(
@@ -110,24 +130,20 @@ fn add_chart_series(
                 )
             },
         )?;
-    require_sheet_qualified(cell_ref, values_key, &values)?;
+    let values = chart_range(cell_ref, values_key, &values)?;
 
     // Categories are optional; only validate sheet-qualification when a
     // categories range is actually present (explicit or via the chart-level
     // default, which was already validated when it was computed).
-    let categories = match first_present_string_field(view, &["categories_range", "categories"])? {
-        Some((key, v)) => {
-            require_sheet_qualified(cell_ref, key, &v)?;
-            Some(v)
-        }
-        None => default_categories.map(str::to_string),
-    };
+    let categories = first_present_string_field(view, &["categories_range", "categories"])?
+        .map(|(key, value)| chart_range(cell_ref, key, &value))
+        .transpose()?;
 
     let name = view.string("name")?.or(view.string("series_name")?);
 
-    let series = chart.add_series().set_values(values.as_str());
-    if let Some(cat) = categories {
-        series.set_categories(cat.as_str());
+    let series = chart.add_series().set_values(&values);
+    if let Some(cat) = categories.as_ref().or(default_categories) {
+        series.set_categories(cat);
     }
     if let Some(series_name) = name {
         series.set_name(series_name.as_str());
@@ -242,13 +258,9 @@ pub(crate) fn apply_charts(
             // doesn't specify its own; computed once (not per series item)
             // and validated up front since it is reused unchanged.
             let default_categories =
-                match first_present_string_field(&view, &["categories_range", "categories"])? {
-                    Some((key, v)) => {
-                        require_sheet_qualified(cell_ref, key, &v)?;
-                        Some(v)
-                    }
-                    None => None,
-                };
+                first_present_string_field(&view, &["categories_range", "categories"])?
+                    .map(|(key, value)| chart_range(cell_ref, key, &value))
+                    .transpose()?;
 
             for (idx, item) in series_list.iter().enumerate() {
                 let series_dict = item.cast::<pyo3::types::PyDict>().map_err(|_| {
@@ -268,7 +280,7 @@ pub(crate) fn apply_charts(
                     &mut chart,
                     cell_ref,
                     &series_view,
-                    default_categories.as_deref(),
+                    default_categories.as_ref(),
                 )?;
             }
         } else {

@@ -283,14 +283,6 @@ impl FileFailure {
             errno: posix_errno(error),
         }
     }
-
-    /// Build one for a condition detected before any syscall was made.
-    pub(crate) fn detected(message: impl Into<String>, errno: i32) -> Self {
-        Self {
-            message: message.into(),
-            errno: Some(errno),
-        }
-    }
 }
 
 /// POSIX error numbers this crate reports. Named because the literals are
@@ -304,6 +296,8 @@ pub(crate) mod errno {
     pub(crate) const EACCES: i32 = 13;
     /// File exists.
     pub(crate) const EEXIST: i32 = 17;
+    /// A path component is not a directory.
+    pub(crate) const ENOTDIR: i32 = 20;
     /// Invalid argument.
     pub(crate) const EINVAL: i32 = 22;
 }
@@ -329,6 +323,7 @@ fn posix_errno(error: &std::io::Error) -> Option<i32> {
     match error.kind() {
         std::io::ErrorKind::NotFound => Some(errno::ENOENT),
         std::io::ErrorKind::PermissionDenied => Some(errno::EACCES),
+        std::io::ErrorKind::NotADirectory => Some(errno::ENOTDIR),
         std::io::ErrorKind::AlreadyExists => Some(errno::EEXIST),
         std::io::ErrorKind::InvalidInput => Some(errno::EINVAL),
         _ => None,

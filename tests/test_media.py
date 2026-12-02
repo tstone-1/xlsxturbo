@@ -747,6 +747,43 @@ class TestCharts:
         with pytest.raises(ValueError, match="unknown option"):
             xlsxturbo.df_to_xlsx(df, tmp_xlsx, charts=charts)
 
+    @pytest.mark.parametrize(("sheet", "ref"), [
+        ("Sheet1", "Sheet1!"), ("Report! It's ready", "'Report! It''s ready'!"),
+    ])
+    def test_chart_ranges_preserve_sheet_names_and_column_case(self, tmp_xlsx: str, sheet: str, ref: str) -> None:
+        """Shared and per-series categories keep the requested labels and source range."""
+        df = pd.DataFrame({"Month": ["Jan", "Feb"], "Sales": [10, 20], "Region": ["East", "West"]})
+        xlsxturbo.df_to_xlsx(df, tmp_xlsx, sheet_name=sheet, charts={"F1": {
+            "type": "column",
+            "categories_range": ref + "$a$2:a3",
+            "series": [
+                {"values_range": ref + "B2:$B$3"},
+                {"values_range": ref + "B2:B3", "categories": ref + "c2:C3"},
+            ],
+        }})
+        series = self._chart(tmp_xlsx).findall(".//c:ser", NS)
+        assert [s.findtext("c:cat//c:f", namespaces=NS) for s in series] == [
+            ref + "$A$2:$A$3", ref + "$C$2:$C$3",
+        ]
+        assert [s.findtext("c:val//c:f", namespaces=NS) for s in series] == [ref + "$B$2:$B$3"] * 2
+        assert [[p.text for p in s.findall("c:cat//c:pt/c:v", NS)] for s in series] == [
+            ["Jan", "Feb"], ["East", "West"],
+        ]
+
+    def test_chart_non_contiguous_range_keeps_its_formula(self, tmp_xlsx: str) -> None:
+        """Multi-area references retain the caller's ranges in the saved series."""
+        formula = "(Sheet1!$B$2,Sheet1!$B$4)"
+        df = pd.DataFrame({"a": ["Jan", "Feb", "Mar"], "b": [10, 20, 30]})
+        xlsxturbo.df_to_xlsx(df, tmp_xlsx, charts={"F1": {"type": "column", "values": "=" + formula}})
+        assert self._chart(tmp_xlsx).findtext(".//c:val//c:f", namespaces=NS) == formula
+
+    def test_chart_malformed_categories_are_refused(self, tmp_xlsx: str) -> None:
+        """A missing row number must surface before the chart loses its categories."""
+        with pytest.raises(xlsxturbo.ConfigurationError, match=r"charts\['D2'\]: 'categories'"):
+            xlsxturbo.df_to_xlsx(pd.DataFrame({"n": [1]}), tmp_xlsx, charts={
+                "D2": {"type": "column", "values": "Sheet1!A2", "categories": "Sheet1!wrong"},
+            })
+
     def test_chart_bare_values_range_raises(self, tmp_xlsx: str) -> None:
         """A values_range without a sheet name gives a clear, actionable error."""
         df = pd.DataFrame({"A": [1, 2, 3]})

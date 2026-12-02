@@ -630,6 +630,22 @@ class TestTableNameCellReferenceCollision:
         wb.close()
 
     @pytest.mark.parametrize(
+        ("given", "expected"),
+        [
+            pytest.param("\U00010400" * 127 + "x", "\U00010400" * 127 + "x", id="255-utf16-units"),
+            pytest.param("\U00010400" * 128, "\U00010400" * 127, id="256-utf16-units"),
+            pytest.param("A" + "0" * 253 + "1x", "_A" + "0" * 253, id="truncated-reference-at-cap"),
+            pytest.param("A" + "0" * 252 + "1\U00010400", "_A" + "0" * 252 + "1", id="truncated-reference-below-cap"),
+        ],
+    )
+    def test_truncation_yields_a_writable_name(self, given: str, expected: str, tmp_xlsx: str) -> None:
+        """The final name fits Excel's UTF-16 limit and does not address a cell."""
+        xlsxturbo.df_to_xlsx(pd.DataFrame({"n": [1]}), tmp_xlsx, table_style="Medium2", table_name=given)
+        wb = load_workbook(tmp_xlsx)
+        assert list(active_ws(wb).tables) == [expected]
+        wb.close()
+
+    @pytest.mark.parametrize(
         "name", ["Sales", "Q1_Sales", "Table1x", "RCx", "Rate1", "TRUEX"]
     )
     def test_ordinary_names_pass_through(self, name: str, tmp_xlsx: str) -> None:

@@ -189,6 +189,11 @@ pub(crate) fn naive_date_to_excel(date: NaiveDate) -> f64 {
     (date.unix_days - EXCEL_EPOCH_UNIX_DAYS) as f64
 }
 
+/// Serial range this writer can display faithfully, after rounding to f64.
+pub(crate) fn is_excel_date_serial(serial: f64) -> bool {
+    (61.0..2_958_466.0).contains(&serial)
+}
+
 /// Convert NaiveDateTime to Excel serial datetime number
 pub(crate) fn naive_datetime_to_excel(dt: NaiveDateTime) -> f64 {
     let date_part = naive_date_to_excel(dt.date);

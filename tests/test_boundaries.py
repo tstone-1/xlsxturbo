@@ -22,6 +22,7 @@ rather than raising:
 
 from __future__ import annotations
 
+import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -286,6 +287,47 @@ class TestDateSerialBoundary:
         cell = _cell(xlsx_path, "A2")
         assert not isinstance(cell, str)
         assert cell.strftime("%Y-%m-%d") == "2000-02-29"
+
+    def test_dataframe_last_datetime_after_rounding(self, tmp_xlsx: str) -> None:
+        """The last microsecond rounds outside the Excel date range."""
+        last = datetime.datetime.max
+        whole_second = last.replace(microsecond=0)
+        frame = pd.DataFrame({"date": [whole_second, last]}, dtype=object)
+        xlsxturbo.df_to_xlsx(frame, tmp_xlsx)
+        assert _cell(tmp_xlsx, "A2") == whole_second
+        assert _cell(tmp_xlsx, "A3") == str(last)
+
+    def test_csv_last_datetime_after_rounding(self, tmp_path: Path, tmp_xlsx: str) -> None:
+        """A serial past Excel's last day keeps the original CSV field."""
+        whole_second = datetime.datetime.max.replace(microsecond=0)
+        last = "9999-12-31T23:59:59.999999"
+        source = tmp_path / "dates.csv"
+        source.write_text(f"{whole_second}\n{last}\n+10000-01-01\n", encoding="utf-8")
+        xlsxturbo.csv_to_xlsx(source, tmp_xlsx)
+        assert _cell(tmp_xlsx, "A1") == whole_second
+        assert _cell(tmp_xlsx, "A2") == last
+        assert _cell(tmp_xlsx, "A3") == "+10000-01-01"
+
+
+class TestGridDimensions:
+    """Blank fields and populated fields obey the same worksheet bounds."""
+
+    @pytest.mark.parametrize("parallel", [False, True])
+    @pytest.mark.parametrize("last", ["", "1"])
+    def test_csv_last_column(self, tmp_path: Path, tmp_xlsx: str, parallel: bool, last: str) -> None:
+        """Both pipelines accept XFD and reject XFE before saving."""
+        source = tmp_path / "wide.csv"
+        source.write_text("," * 16_383 + last + "\n", encoding="utf-8")
+        assert xlsxturbo.csv_to_xlsx(source, tmp_xlsx, parallel=parallel) == (1, 16_384)
+        source.write_text("," * 16_384 + last + "\n", encoding="utf-8")
+        with pytest.raises(xlsxturbo.ConfigurationError, match=r"16385.*16384"):
+            xlsxturbo.csv_to_xlsx(source, tmp_xlsx, parallel=parallel)
+
+    def test_blank_dataframe_last_column(self, tmp_xlsx: str) -> None:
+        """Omitting headers keeps a blank last column subject to the same grid limit."""
+        frame = pd.DataFrame([[None] * 16_385])
+        with pytest.raises(xlsxturbo.ConfigurationError, match=r"16385.*16384"):
+            xlsxturbo.df_to_xlsx(frame, tmp_xlsx, header=False)
 
 
 class TestCellReferenceBoundary:

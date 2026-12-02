@@ -413,15 +413,36 @@ class TestBothMajorsOfATwoMajorRangeAreExercised:
         leaves the file in the tree, looking like coverage that no longer runs.
         """
         path, _ = OLDER_MAJOR_LEGS[package]
-        installed_by = [
-            workflow.name
-            for workflow in sorted(WORKFLOWS.glob("*.yml"))
-            if path.name in workflow.read_text(encoding="utf-8")
+        job = _workflows()["ci.yml"]["jobs"]["python-test"]
+        matrix = job["strategy"]["matrix"]
+        legs = [leg for leg in matrix["include"] if leg["requirements"] == path.name]
+        assert len(legs) == 1, f"expected one CI leg installing {path.name}"
+        major = _bounded_ranges()[package][0]
+        assert legs[0]["expected-major"] == f"{package}={major}"
+        installs = [
+            line.strip()
+            for step in job["steps"]
+            for line in step.get("run", "").splitlines()
+            if PIP_INSTALL.search(line) and "requirements-build.txt" in line
         ]
-        assert installed_by, (
-            f"{path.name} is not referenced by any workflow, so the older {package} major "
-            f"is declared supported in requirements-test.txt and never run"
-        )
+        assert len(installs) == 1, installs
+        assert "-r ${{ matrix.requirements }}" in installs[0].split("#")[0], installs[0]
+
+    def test_resolved_major_is_checked_before_the_suite(self) -> None:
+        """A mistakenly installed latest major must fail the dedicated older-major leg."""
+        steps = _workflows()["ci.yml"]["jobs"]["python-test"]["steps"]
+        check, = [step for step in steps if "EXPECTED_MAJOR" in step.get("env", {})]
+        assert check["env"]["EXPECTED_MAJOR"] == "${{ matrix.expected-major }}"
+        assert steps.index(check) < next(i for i, step in enumerate(steps) if "pytest tests/" in step.get("run", ""))
+        script = check["run"].split("python - <<'PYTHON'\n")[1].rsplit("PYTHON", 1)[0]
+        for expected, passes in [("", True), ("pandas=999", False)]:
+            result = subprocess.run(  # noqa: S603 - executes the checked workflow step, no shell
+                [sys.executable, "-c", script], env={**os.environ, "EXPECTED_MAJOR": expected},
+                capture_output=True, text=True, check=False,
+            )
+            assert (result.returncode == 0) is passes, result.stderr
+            if not passes:
+                assert "expected pandas major 999" in result.stderr
 
 
 def _project_version() -> str:
@@ -940,6 +961,20 @@ class TestTheReleaseIsCheckedBeforeItIsUploaded:
     be taken back, so the check is a job of its own that the upload needs.
     """
 
+    @pytest.mark.parametrize("job_id", ["release", "github-release"])
+    @pytest.mark.parametrize(("event", "ref", "publishes"), [
+        ("push", "refs/tags/v1.2.3", True), ("push", "refs/heads/main", False),
+        ("workflow_dispatch", "refs/heads/main", False), ("workflow_dispatch", "refs/tags/v1.2.3", False),
+    ])
+    def test_only_tag_pushes_publish(self, job_id: str, event: str, ref: str, publishes: bool) -> None:
+        """Evaluate both publication guards for tagged and untagged runs."""
+        predicates = {
+            "github.event_name == 'push'": event == "push",
+            "startsWith(github.ref, 'refs/tags/v')": ref.startswith("refs/tags/v"),
+        }
+        guard = _release_jobs()[job_id]["if"]
+        assert all(predicates[part.strip()] for part in guard.split("&&")) is publishes
+
     def test_the_upload_needs_the_check(self) -> None:
         """The failure this class exists for: `release` must wait for the check."""
         jobs = _release_jobs()
@@ -1147,6 +1182,14 @@ class TestCiResolvesOnlyAgedReleases:
                 f"{name} installs with pip but its top-level env sets {AGE_VARIABLE}={value!r}, "
                 f"expected {AGE_VALUE!r}"
             )
+
+    def test_jobs_and_steps_keep_the_workflow_cutoff(self) -> None:
+        """A package exception cannot relax the age limit on the rest of the install."""
+        for name, workflow in _workflows().items():
+            for job_id, job in workflow["jobs"].items():
+                for scope in (job, *job.get("steps", ())):
+                    env = scope.get("env", {})
+                    assert env.get(AGE_VARIABLE, AGE_VALUE) == AGE_VALUE, (name, job_id, env)
 
     def test_every_pip_install_follows_the_bootstrap(self) -> None:
         """No install runs under the runner's pip, which ignores the cutoff."""

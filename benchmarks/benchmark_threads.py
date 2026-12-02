@@ -79,8 +79,8 @@ def export_csv(csv_path: str) -> io.BytesIO:
 def run_batch(job: Callable[[], io.BytesIO], threads: int, jobs: int) -> tuple[float, list[io.BytesIO]]:
     """Time one batch of exports on a pool of the given size.
 
-    The pool is started before the clock and shut down after it, so the time is the
-    batch alone.
+    Timing includes task submission, worker startup and all exports. Pool shutdown
+    happens after the last result is collected.
 
     Args:
         job: One export, called ``jobs`` times.

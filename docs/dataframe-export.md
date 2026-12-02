@@ -192,8 +192,9 @@ before exporting.
 Excel's serial numbering assumes a 1900-02-29 that never existed, so every date before
 1900-03-01 is numbered one day later than the real calendar. Rather than write a date that
 renders on the wrong day, xlsxturbo writes those as text, exactly as they appeared in the
-input. Dates from 1900-03-01 onward — serial 61 up to Excel's last day, 9999-12-31 — are
-unaffected.
+input. The last day Excel can display is 9999-12-31. A date past that day, or a time
+that rounds into the year 10000 (including Python's `datetime.max`), is also written
+as text.
 
 ### Very large integers
 
@@ -201,6 +202,11 @@ An integer whose magnitude exceeds 2^53 (9,007,199,254,740,992) cannot be stored
 number without changing value, because Excel stores every number as a double. Those are
 written as text so no digits are lost. Anything at or below that magnitude is a normal
 number.
+
+### Complex numbers
+
+A complex value in a pandas DataFrame is written as text, such as `(1+2j)`.
+Adjacent columns of real numbers retain their numeric values.
 
 ### Durations
 

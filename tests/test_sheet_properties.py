@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import warnings
 import zipfile
+from collections import defaultdict
 from typing import Any
 
 import pandas as pd
@@ -70,6 +71,27 @@ class TestTabColor:
         )
         wb = load_workbook(tmp_xlsx)
         assert [_tab_rgb(wb[name]) for name in "ABC"] == ["FFFF0000", "FF0000FF", None]
+
+    def test_only_supplied_dict_entries_override_sheet_defaults(self, tmp_xlsx: str) -> None:
+        """Reading a defaultdict preserves its keys and distinguishes omission from None."""
+        inherited = defaultdict(lambda: None, startrow=2)
+        disabled = defaultdict(lambda: None, tab_color=None, table_style=None)
+        overridden = defaultdict(lambda: None, tab_color="blue", table_style="Light1")
+        sheets = [
+            (_frame(), "Inherited", inherited), (_frame(), "Disabled", disabled), (_frame(), "Override", overridden),
+        ]
+        # A defaultdict is accepted at runtime but cannot be annotated as a TypedDict.
+        xlsxturbo.dfs_to_xlsx(sheets, tmp_xlsx, tab_color="red", table_style="Medium2")  # type: ignore[arg-type]
+        assert inherited == {"startrow": 2}
+        assert disabled == {"tab_color": None, "table_style": None}
+        assert overridden == {"tab_color": "blue", "table_style": "Light1"}
+        wb = load_workbook(tmp_xlsx)
+        assert [_tab_rgb(wb[s]) for s in wb.sheetnames] == ["FFFF0000", None, "FF0000FF"]
+        table, = wb["Inherited"].tables.values()
+        assert (table.ref, table.tableStyleInfo.name) == ("A3:B6", "TableStyleMedium2")
+        assert not wb["Disabled"].tables
+        table, = wb["Override"].tables.values()
+        assert table.tableStyleInfo.name == "TableStyleLight1"
 
     def test_applies_under_constant_memory(self, tmp_xlsx: str) -> None:
         """The colour is written in constant-memory mode, without a warning."""

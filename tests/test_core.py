@@ -670,6 +670,23 @@ class TestUnicodeAndSpecialData:
         assert ws["A2"].value == datetime(3000, 1, 1, 0, 0, 0)
         wb.close()
 
+    def test_numpy_datetime64_checks_original_year_before_narrowing(self, tmp_xlsx: str) -> None:
+        """A coarse date can wrap into 1970 when converted to microseconds."""
+        dates = [
+            np.datetime64("270000-01-01", "us"),
+            np.datetime64(2**62, "Y"),
+            np.datetime64("NaT", "s"),
+            np.datetime64("2024", "Y"),
+        ]
+        xlsxturbo.df_to_xlsx(pd.DataFrame({"d": dates}, dtype=object), tmp_xlsx)
+        wb = load_workbook(tmp_xlsx)
+        ws = active_ws(wb)
+        assert ws["A2"].value == str(dates[0])
+        assert ws["A3"].value == str(dates[1])
+        assert ws["A4"].value is None
+        assert ws["A5"].value == datetime.datetime(2024, 1, 1)
+        wb.close()
+
     def test_python_int_beyond_i64_writes_as_string(self, tmp_xlsx: str) -> None:
         """Oversized Python ints should not fall through to rounded f64."""
         value = 2**63 + 1025
@@ -716,6 +733,33 @@ class TestUnicodeAndSpecialData:
         assert ws["A3"].data_type == "n"
         assert ws["B2"].value == 1.25
         assert ws["B3"].value == 2.5
+        wb.close()
+
+    @pytest.mark.parametrize("neighbor", [None, 42, 1.25])
+    @pytest.mark.parametrize("constant_memory", [False, True])
+    def test_complex_column_preserves_both_components(
+        self, tmp_xlsx: str, neighbor: int | float | None, constant_memory: bool,
+    ) -> None:
+        """A neighbor's dtype cannot decide whether the imaginary part survives."""
+        df = pd.DataFrame({"z": [1 + 2j]})
+        if neighbor is not None:
+            df["real"] = [neighbor]
+        xlsxturbo.df_to_xlsx(df, tmp_xlsx, constant_memory=constant_memory)
+        wb = load_workbook(tmp_xlsx)
+        ws = active_ws(wb)
+        assert ws["A2"].value == "(1+2j)"
+        assert ws["A2"].data_type == "s"
+        if neighbor is not None:
+            assert ws["B2"].value == neighbor
+            assert ws["B2"].data_type == "n"
+        wb.close()
+
+    @pytest.mark.parametrize("scalar", [np.complex64(1 + 2j), np.complex128(1 + 2j)])
+    def test_object_column_preserves_numpy_complex(self, tmp_xlsx: str, scalar: object) -> None:
+        """Object columns can carry NumPy complex scalars directly."""
+        xlsxturbo.df_to_xlsx(pd.DataFrame({"z": [scalar]}, dtype=object), tmp_xlsx)
+        wb = load_workbook(tmp_xlsx)
+        assert active_ws(wb)["A2"].value == str(scalar)
         wb.close()
 
     def test_complex_column_does_not_coerce_integer_column(self, tmp_xlsx: str) -> None:

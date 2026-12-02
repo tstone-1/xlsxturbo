@@ -15,10 +15,11 @@
 # taken literally (so a name with [ or ] is found), anything else is a
 # wildcard. An item that matches nothing stops the run before Excel starts.
 #
-# Each file gets one of three verdicts:
+# Each file gets one of four results:
 #   OPENS    Excel opened it (a failure to close it afterwards is printed as a
 #            note and does not change the verdict).
-#   REFUSED  Excel raised an error on open.
+#   REFUSED  Excel reported a workbook error on open.
+#   UNAVAILABLE  The COM call failed without a workbook verdict.
 #   BUSY     Excel rejected the call (RPC_E_CALL_REJECTED or
 #            RPC_E_SERVERCALL_RETRYLATER) on every retry. That is Excel still
 #            working, for example refreshing a pivot table on load: it is "could
@@ -71,16 +72,16 @@ function Resolve-Inputs([string[]]$items) {
     return [pscustomobject]@{ Files = $unique; Missing = $missing }
 }
 
-# True when an exception, or one it wraps, is Excel rejecting the call because
-# it is busy: RPC_E_CALL_REJECTED (0x80010001) or RPC_E_SERVERCALL_RETRYLATER
-# (0x8001010A).
-function Test-Busy($exception) {
+# PowerShell wraps COM exceptions. Only a response from Excel to Workbooks.Open
+# can give a file verdict. Transport errors and unknown failures are inconclusive.
+function Get-OpenFailure($exception) {
     for ($e = $exception; $null -ne $e; $e = $e.InnerException) {
         $code = '{0:X8}' -f $e.HResult
-        if ($code -eq '80010001' -or $code -eq '8001010A') { return $true }
-        if ($e.Message -match 'RPC_E_CALL_REJECTED|RPC_E_SERVERCALL_RETRYLATER') { return $true }
+        if ($code -eq '80010001' -or $code -eq '8001010A') { return 'BUSY' }
+        if ($e.Message -match 'RPC_E_CALL_REJECTED|RPC_E_SERVERCALL_RETRYLATER') { return 'BUSY' }
+        if ($code -like '800A*') { return 'REFUSED' }
     }
-    return $false
+    return 'UNAVAILABLE'
 }
 
 function Clear-Com($object) {
@@ -90,7 +91,7 @@ function Clear-Com($object) {
 }
 
 # Opens one file read-only and closes it again. Retries while Excel is busy.
-# Returns State (OPENS, REFUSED or BUSY), Error (first line of the last error)
+# Returns State (OPENS, REFUSED, BUSY or UNAVAILABLE), Error (first line of the last error)
 # and Note (a failure to close an opened workbook).
 function Test-Open($xl, [string]$file) {
     $lastError = $null
@@ -103,10 +104,11 @@ function Test-Open($xl, [string]$file) {
             $wb = $books.Open($file, 0, $true)
         } catch {
             $lastError = $_.Exception.Message.Split("`n")[0]
-            $isBusy = Test-Busy $_.Exception
+            $state = Get-OpenFailure $_.Exception
+            if ($null -eq $books -and $state -eq 'REFUSED') { $state = 'UNAVAILABLE' }
             Clear-Com $wb
             Clear-Com $books
-            if (-not $isBusy) { return [pscustomobject]@{ State = 'REFUSED'; Error = $lastError; Note = $null } }
+            if ($state -ne 'BUSY') { return [pscustomobject]@{ State = $state; Error = $lastError; Note = $null } }
             if ($attempt -lt $BusyAttempts) { Start-Sleep -Milliseconds $BusyPauseMilliseconds }
             continue
         }
@@ -199,6 +201,7 @@ $files = $inputs.Files
 $opened = @()
 $refused = @()
 $busy = @()
+$unavailable = @()
 $excelExe = $null
 $xl = $null
 try {
@@ -219,7 +222,8 @@ try {
         switch ($result.State) {
             'OPENS' { $opened += $entry }
             'REFUSED' { $refused += $entry }
-            default { $busy += $entry }
+            'BUSY' { $busy += $entry }
+            'UNAVAILABLE' { $unavailable += $entry }
         }
     }
 } catch {
@@ -245,7 +249,8 @@ foreach ($r in $refused) {
     Write-Output "REFUSED  $($r.File) -- $($r.Error) -- $seen"
 }
 foreach ($b in $busy) { Write-Output "BUSY     $($b.File) -- $($b.Error) -- could not check, re-run it on its own" }
-Write-Output "$($opened.Count) of $($files.Count) opened, $($refused.Count) refused, $($busy.Count) busy"
-if ($busy.Count -gt 0) { exit 2 }
+foreach ($u in $unavailable) { Write-Output "UNAVAILABLE  $($u.File) -- $($u.Error)" }
+Write-Output "$($opened.Count) of $($files.Count) opened, $($refused.Count) refused, $($busy.Count) busy, $($unavailable.Count) unavailable"
+if ($busy.Count -gt 0 -or $unavailable.Count -gt 0) { exit 2 }
 if ($refused.Count -gt 0) { exit 1 }
 exit 0

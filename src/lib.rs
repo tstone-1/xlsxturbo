@@ -133,8 +133,10 @@ impl<'py> OutputArg<'py> {
             return Ok(());
         };
         let mut offset = 0;
+        let mut chunk_size = buffer.len();
         while offset < buffer.len() {
-            let chunk = PyBytes::new(writer.py(), &buffer[offset..]);
+            let offered = chunk_size.min(buffer.len() - offset);
+            let chunk = PyBytes::new(writer.py(), &buffer[offset..offset + offered]);
             let returned = writer.call_method1("write", (chunk,))?;
             let written = if returned.is_none() {
                 let raw_io = writer.py().import("io")?.getattr("RawIOBase")?;
@@ -148,7 +150,7 @@ impl<'py> OutputArg<'py> {
                         errno: Some(writer.py().import("errno")?.getattr("EAGAIN")?.extract()?),
                     }));
                 }
-                buffer.len() - offset
+                offered
             } else {
                 returned.extract::<usize>()?
             };
@@ -162,7 +164,15 @@ impl<'py> OutputArg<'py> {
                     errno: None,
                 }));
             }
-            offset += written.min(buffer.len() - offset);
+            let accepted = written.min(offered);
+            offset += accepted;
+            // Retry at the observed capacity. Grow again after a full write
+            // so temporary backpressure doesn't cap every subsequent call.
+            chunk_size = if accepted == offered {
+                offered.saturating_mul(2)
+            } else {
+                accepted
+            };
         }
         Ok(())
     }
@@ -1338,6 +1348,24 @@ fn dfs_to_xlsx<'py>(
             merged.for_later_frame(&entry.config, sheet_column_widths)
         });
     }
+    // Cell overrides run in entry order after every frame has been written.
+    // Index just the requested table header rows, including edits from other entries.
+    let mut table_header_edits: std::collections::BTreeMap<_, Vec<_>> = entries
+        .iter()
+        .filter(|e| !constant_memory && e.header && e.table_style.is_some())
+        .map(|e| ((e.first, e.startrow), Vec::new()))
+        .collect();
+    if !table_header_edits.is_empty() {
+        for (entry, options) in entries.iter().zip(&effective) {
+            for edit in apply::cell_writes(&entry.name, options) {
+                let rows = (entry.first, edit.first_row)..=(entry.first, edit.last_row);
+                for (_, edits) in table_header_edits.range_mut(rows) {
+                    edits.push(edit.clone());
+                }
+            }
+        }
+    }
+
     let write_config = |index: usize| {
         let entry = &entries[index];
         let sheet_row_heights = entry.config.row_heights.as_ref().or(row_heights.as_ref());
@@ -1369,8 +1397,17 @@ fn dfs_to_xlsx<'py>(
                 .worksheet_from_name(sheet)
                 .map_err(|e| in_sheet(e.to_string()))?
         };
-        let frame = write_frame(py, worksheet, sheet, &entry.df, &config, &effective[index])
-            .map_err(in_sheet)?;
+        let edits = table_header_edits.get(&(entry.first, entry.startrow));
+        let frame = write_frame(
+            py,
+            worksheet,
+            sheet,
+            &entry.df,
+            &config,
+            &effective[index],
+            edits.map_or(&[], Vec::as_slice),
+        )
+        .map_err(in_sheet)?;
         stats.push((frame.rows, frame.total_cols));
         frames.push(frame);
 

@@ -1,11 +1,12 @@
 //! Shared worksheet cell writers.
 
 use crate::parse::{
-    naive_date_to_excel, naive_datetime_to_excel, NaiveDate, NaiveDateTime, NaiveTime,
+    is_excel_date_serial, naive_date_to_excel, naive_datetime_to_excel, NaiveDate, NaiveDateTime,
+    NaiveTime,
 };
 use crate::types::CellValue;
 use pyo3::prelude::*;
-use pyo3::types::{PyBool, PyDate, PyDateTime, PyFloat, PyInt, PyString};
+use pyo3::types::{PyBool, PyComplex, PyDate, PyDateTime, PyFloat, PyInt, PyString};
 use rust_xlsxwriter::{Format, Worksheet, XlsxError};
 
 /// Maximum safe integer for lossless f64 representation (2^53).
@@ -152,13 +153,8 @@ fn write_float(
     }
 }
 
-/// Write a pre-1900 temporal value as its Python `str()` instead of a serial.
-///
-/// Excel's serial numbering assumes a phantom 1900-02-29, so anything below
-/// serial 61 would render one day late. Three branches of
-/// [`write_py_value_with_format`] need this and differ only in what they call
-/// the value in the error message, which is what `what` supplies.
-fn write_pre_1900_as_text(
+/// Write the original text of a date or other scalar that has no Excel representation.
+fn write_scalar_as_text(
     worksheet: &mut Worksheet,
     row: u32,
     col: u16,
@@ -308,16 +304,29 @@ pub(crate) fn write_py_value_with_format(
     }
 
     if type_name == "datetime64" {
+        // NumPy's original ISO representation works at every unit. Converting
+        // a distant date to microseconds first can wrap it into an ordinary
+        // date, or raise on overflow, depending on the unit and NumPy version.
+        let iso = value
+            .str()
+            .map_err(|e| format!("Failed to read numpy datetime64: {}", e))?;
+        let iso = iso
+            .extract::<&str>()
+            .map_err(|e| format!("Failed to read numpy datetime64: {}", e))?;
+        if iso == "NaT" {
+            return write_str(worksheet, row, col, "", column_format);
+        }
+        let year = iso.split('-').next().and_then(|s| s.parse::<u16>().ok());
+        if !year.is_some_and(|y| (1900..=9999).contains(&y)) {
+            return write_str(worksheet, row, col, iso, column_format);
+        }
+
         let us_since_epoch: i64 = value
             .call_method1("astype", ("datetime64[us]",))
             .and_then(|v| v.call_method1("astype", ("int64",)))
             .and_then(|v| v.call_method0("item"))
             .and_then(|v| v.extract())
             .map_err(|e| format!("Failed to convert numpy datetime64 scalar: {}", e))?;
-        if us_since_epoch == i64::MIN {
-            return write_str(worksheet, row, col, "", column_format);
-        }
-
         let seconds = us_since_epoch.div_euclid(1_000_000);
         let nanosecond = (us_since_epoch.rem_euclid(1_000_000) as u32)
             .checked_mul(1_000)
@@ -325,17 +334,8 @@ pub(crate) fn write_py_value_with_format(
         let dt = NaiveDateTime::from_unix_seconds(seconds, nanosecond)
             .ok_or_else(|| format!("Invalid numpy datetime64 timestamp: {}", us_since_epoch))?;
         let excel_dt = naive_datetime_to_excel(dt);
-        // Dates before 1900-03-01 (serial 61) can't be represented correctly
-        // due to Excel's 1900 leap-year bug; fall back to string.
-        if excel_dt < 61.0 {
-            return write_pre_1900_as_text(
-                worksheet,
-                row,
-                col,
-                value,
-                column_format,
-                "numpy datetime64",
-            );
+        if !is_excel_date_serial(excel_dt) {
+            return write_str(worksheet, row, col, iso, column_format);
         }
         return write_num(worksheet, row, col, excel_dt, Some(datetime_format));
     }
@@ -345,7 +345,7 @@ pub(crate) fn write_py_value_with_format(
     // name is neither `NaTType` (that is pandas' NaT, which a frame with any
     // other column type yields) nor `datetime64`, so without this check it fell
     // through to `str()` and was written as the text `NaT`. NaT is `i64::MIN`
-    // in every unit, as in the datetime64 guard above. Only the missing value
+    // in every unit. Only the missing value
     // is handled here: a present duration still takes the `str()` path below,
     // whose text is part of the 1.x output.
     if type_name == "timedelta64" {
@@ -408,10 +408,8 @@ pub(crate) fn write_py_value_with_format(
             })?;
         let dt = NaiveDateTime::new(date, time);
         let excel_dt = naive_datetime_to_excel(dt);
-        // Dates before 1900-03-01 (serial 61) can't be represented correctly
-        // due to Excel's 1900 leap-year bug; fall back to string.
-        if excel_dt < 61.0 {
-            return write_pre_1900_as_text(worksheet, row, col, value, column_format, "datetime");
+        if !is_excel_date_serial(excel_dt) {
+            return write_scalar_as_text(worksheet, row, col, value, column_format, "datetime");
         }
         return write_num(worksheet, row, col, excel_dt, Some(datetime_format));
     }
@@ -426,10 +424,8 @@ pub(crate) fn write_py_value_with_format(
         let date = NaiveDate::from_ymd_opt(year, month, day)
             .ok_or_else(|| format!("Invalid date: year={}, month={}, day={}", year, month, day))?;
         let excel_date = naive_date_to_excel(date);
-        // Dates before 1900-03-01 (serial 61) can't be represented correctly
-        // due to Excel's 1900 leap-year bug; fall back to string.
-        if excel_date < 61.0 {
-            return write_pre_1900_as_text(worksheet, row, col, value, column_format, "date");
+        if !is_excel_date_serial(excel_date) {
+            return write_scalar_as_text(worksheet, row, col, value, column_format, "date");
         }
         return write_num(worksheet, row, col, excel_date, Some(date_format));
     }
@@ -441,6 +437,19 @@ pub(crate) fn write_py_value_with_format(
 
     if let Ok(val) = value.extract::<u64>() {
         return write_uint(worksheet, row, col, val, column_format);
+    }
+
+    // NumPy complex scalars implement float() by discarding the imaginary part.
+    // dtype.kind also covers complex64 and extended-precision NumPy scalars,
+    // which do not inherit from Python's complex.
+    if value.is_instance_of::<PyComplex>()
+        || value
+            .getattr("dtype")
+            .and_then(|dtype| dtype.getattr("kind"))
+            .and_then(|kind| kind.extract::<String>())
+            .is_ok_and(|kind| kind == "c")
+    {
+        return write_scalar_as_text(worksheet, row, col, value, column_format, "complex value");
     }
 
     // numpy scalar float.

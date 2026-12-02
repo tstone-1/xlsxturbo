@@ -65,6 +65,7 @@ class TrickleWriter:
         """
         self.limit = limit
         self.calls = 0
+        self.bytes_offered = 0
         self.data = bytearray()
 
     def write(self, data: bytes) -> int:
@@ -77,6 +78,7 @@ class TrickleWriter:
             How many bytes were kept.
         """
         self.calls += 1
+        self.bytes_offered += len(data)
         kept = bytes(data[: self.limit])
         self.data += kept
         return len(kept)
@@ -198,7 +200,7 @@ class TestWriterProtocol:
 
     def test_short_writes_are_retried_with_the_rest(self) -> None:
         """A writer that keeps a prefix is called again until the archive is complete."""
-        writer = TrickleWriter(limit=1000)
+        writer = TrickleWriter(limit=64)
         reference = io.BytesIO()
         df = pd.DataFrame({"a": list(range(50))})
 
@@ -206,7 +208,29 @@ class TestWriterProtocol:
         xlsxturbo.df_to_xlsx(df, reference)
 
         assert writer.calls > 1
+        assert writer.bytes_offered <= 3 * len(writer.data)
         assert archive_parts(bytes(writer.data)) == archive_parts(reference.getvalue())
+
+    def test_none_after_short_write_accepts_only_the_offered_chunk(self) -> None:
+        """A response writer can alternate a short count and full acceptance."""
+        data = bytearray()
+        calls = 0
+
+        class Writer:
+            def write(self, chunk: bytes) -> int | None:
+                nonlocal calls
+                calls += 1
+                if not data:
+                    data.extend(chunk[:1])
+                    return 1
+                data.extend(chunk)
+                return None
+
+        xlsxturbo.df_to_xlsx(pd.DataFrame({"n": [42]}), Writer())
+        assert calls <= len(data).bit_length() + 1
+        wb = load_workbook(io.BytesIO(data))
+        assert active_ws(wb)["A2"].value == 42
+        wb.close()
 
     def test_writer_that_accepts_nothing_raises_file_error(self) -> None:
         """A write() returning 0 fails instead of looping forever."""

@@ -151,6 +151,40 @@ class TestOtherFileFailures:
         assert not isinstance(caught.value, PermissionError)
         assert caught.value.errno == errno.ENOENT  # type: ignore[attr-defined]
 
+    def test_regular_file_as_parent_keeps_os_errno(self, tmp_path: Path) -> None:
+        """Compare a failed export with a native write to the same path."""
+        parent = tmp_path / "ordinary-file"
+        parent.write_bytes(b"synthetic sentinel")
+        target = parent / "out.xlsx"
+        with pytest.raises((NotADirectoryError, FileNotFoundError)) as native:
+            target.write_bytes(b"")
+        with pytest.raises(xlsxturbo.FileError) as exported:
+            xlsxturbo.df_to_xlsx(_frame(), target)
+        assert exported.value.errno == native.value.errno
+        assert parent.read_bytes() == b"synthetic sentinel"
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="requires POSIX symlink and directory permissions")
+    def test_inaccessible_symlink_target_preserves_link(self, tmp_path: Path) -> None:
+        """A temporary loss of directory access must leave the archive link intact."""
+        if os.geteuid() == 0:
+            pytest.skip("root can traverse a directory without search permission")
+        folder = tmp_path / "archive"
+        folder.mkdir()
+        target = folder / "out.xlsx"
+        target.write_bytes(b"synthetic sentinel")
+        link = tmp_path / "latest.xlsx"
+        link.symlink_to(target)
+        folder.chmod(0)
+        try:
+            with pytest.raises(xlsxturbo.FilePermissionError) as error:
+                xlsxturbo.df_to_xlsx(_frame(), link)
+            assert error.value.errno == errno.EACCES
+            assert link.is_symlink()
+            assert link.readlink() == target
+        finally:
+            folder.chmod(0o755)
+        assert target.read_bytes() == b"synthetic sentinel"
+
     def test_a_missing_csv_input_is_not_a_permission_error(self, tmp_path: Path) -> None:
         """The read side: a CSV that does not exist is a plain FileError too."""
         with pytest.raises(xlsxturbo.FileError) as caught:

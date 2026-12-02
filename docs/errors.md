@@ -88,7 +88,7 @@ want the distinction.
 
 ```python
 try:
-    xlsxturbo.df_to_xlsx(df, "/nonexistent/dir/out.xlsx")
+    xlsxturbo.df_to_xlsx(df, "missing-directory/out.xlsx")
 except xlsxturbo.FileError as exc:
     ...     # what to write today
 except OSError:
@@ -104,7 +104,7 @@ matching on message text:
 import errno
 
 try:
-    xlsxturbo.df_to_xlsx(df, "/mnt/reports/out.xlsx")
+    xlsxturbo.df_to_xlsx(df, "missing-reports/out.xlsx")
 except xlsxturbo.FileError as exc:
     if exc.errno == errno.ENOSPC:
         ...          # the disk is full: retry elsewhere

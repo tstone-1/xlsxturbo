@@ -263,15 +263,15 @@ After pushing the tag:
    - **Check tag, version and release notes** (`release-check`) - runs first, and every
      build job and the PyPI upload wait for it. It fails when the tag is not `v` plus the
      version in both `pyproject.toml` and `Cargo.toml`, or when `CHANGELOG.md` has no
-     section for the tag, so neither mistake reaches PyPI. On a manual run there is no tag
-     and it passes without checking.
+     section for the tag. A manual run checks a tag if one was selected and skips the tag
+     checks on a branch. Only a tag push can publish.
    - **linux** (x86_64, aarch64)
    - **windows** (x64)
    - **macos** (x86_64, aarch64)
-   - **sdist**
-   - **sbom** - CycloneDX SBOM for the Rust dependencies linked into the extension, attached to the release.
-     The PyPI upload waits for it as well as the GitHub Release, so a failed SBOM stops the
-     release before anything is uploaded.
+   - **sdist** - checks the source archive exists, is nonempty and matches the package version.
+   - **sbom** - generates a CycloneDX inventory for each shipped Rust target, using the
+     extension build features. Each filename includes its target triple. Both publication
+     jobs require all five nonempty reports.
    - **smoke-test** - one leg per published wheel, each on a runner of that wheel's own
      architecture (ubuntu-latest, ubuntu-24.04-arm, windows-latest, macos-latest,
      macos-15-intel). Each asserts the downloaded wheel's platform tag before running
@@ -282,9 +282,13 @@ After pushing the tag:
 
 ### 9. Verify PyPI Publication
 
-1. Go to: https://pypi.org/project/xlsxturbo/
-2. Verify new version appears
-3. Test installation in a disposable environment: `uv run --no-project --with xlsxturbo==X.Y.Z python -c "import xlsxturbo; print(xlsxturbo.__version__)"`
+1. Check the version and published files at `https://pypi.org/pypi/xlsxturbo/X.Y.Z/json`.
+2. From a temporary directory outside the checkout, install the exact release and verify the import.
+   The package-specific age exception admits the new upload while other packages keep the usual cutoff.
+
+   ```bash
+   uv run --no-project --exclude-newer-package "xlsxturbo=0 days" --with xlsxturbo==X.Y.Z python -c "import xlsxturbo; assert xlsxturbo.__version__ == 'X.Y.Z'"
+   ```
 
 ## Troubleshooting
 

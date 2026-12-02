@@ -16,13 +16,13 @@ mod sparklines;
 mod validations;
 
 pub(crate) use annotations::{apply_comments, apply_hyperlinks, apply_merged_ranges};
-pub(crate) use cells::apply_cells;
+pub(crate) use cells::{apply_cells, cell_writes, table_headers, CellWriteSpan};
 pub(crate) use charts::apply_charts;
 pub(crate) use conditional_formats::apply_conditional_formats;
 pub(crate) use dimensions::{apply_column_widths, apply_column_widths_with_autofit_cap};
 pub(crate) use formulas::apply_formula_columns;
 pub(crate) use media::{apply_checkboxes, apply_images, apply_textboxes};
-pub(crate) use pivot::{cell_writes, plan_pivot_tables, FrameArea, PivotRequest};
+pub(crate) use pivot::{plan_pivot_tables, FrameArea, PivotRequest};
 pub(crate) use rich_text::apply_rich_text;
 pub(crate) use sparklines::apply_sparklines;
 pub(crate) use validations::apply_validations;

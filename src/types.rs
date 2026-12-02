@@ -147,6 +147,9 @@ pub(crate) struct CellWrite {
     pub(crate) row: u32,
     pub(crate) col: u16,
     pub(crate) value: Py<PyAny>,
+    /// String subclasses can compute a different display value on each call.
+    /// A table header and its later cell write share the rendered text for that sheet.
+    pub(crate) header_text: std::cell::RefCell<HashMap<String, Py<pyo3::types::PyString>>>,
     pub(crate) format: Option<HashMap<String, Py<PyAny>>>,
     pub(crate) context: String,
 }

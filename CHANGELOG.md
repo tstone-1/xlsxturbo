@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.14.1] - 2026-12-02
 
 ### Changed
 - rust_xlsxwriter 0.104.0 and zip 9.9.0. The new rust_xlsxwriter release only adds custom
@@ -15,6 +15,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   before proposing a pip or cargo update. The release wheels are built with the exact
   maturin that CI tests (`requirements-build.txt`, 1.16.0) instead of the newest release
   at build time.
+
+### Fixed
+- Pandas complex values retain their imaginary component as text, including in
+  constant-memory mode and beside float columns. They previously became real numbers
+  unless an integer column happened to select a different row iterator.
+- A final timestamp that rounds into year 10000 is saved as text. It previously
+  produced an out-of-range Excel date. CSV and DataFrame exports now reject
+  input beyond Excel's grid even when the last out-of-bounds field is empty.
+- A text edit to a table header now updates its table column name too. Previously the
+  worksheet and table could disagree. A non-text or empty final header, a duplicate
+  name or a merged header raises `ConfigurationError` before the file is saved.
+  Table names are shortened to Excel's 255 UTF-16-unit limit and checked again
+  for a cell-reference collision after truncation.
+- Lowercase chart references and quoted sheet names containing an exclamation mark
+  retain their category labels. Exact-match conditional formats distinguish literal
+  quote characters and empty text from Excel formula syntax.
+- Reading per-sheet options from a dict subclass preserves its keys. An absent
+  option inherits the workbook default even if the dict defines a missing-key factory.
+- An inaccessible symlink target raises `FilePermissionError` and leaves the link
+  intact. Other resolution failures retain their OS error. Saving below a regular
+  file now reports the OS error instead of a missing directory. Short stream writes
+  copy bounded chunks on retry.
+- Manual release runs build and test even on a tag, and only a tag push can publish.
+  Release checks require nonempty artifacts and generate an SBOM for each wheel target.
+  The older-major CI jobs verify the installed DataFrame library major.
+- Executable documentation examples write under the test directory. The Excel checker
+  reports a lost COM connection as inconclusive (exit 2).
 
 ## [1.14.0] - 2026-11-23
 
@@ -1671,7 +1698,7 @@ These two tighten validation and can raise where a previous version silently pro
 - **Image and validation options validate types** - `images[...]` options (`scale_width`, `scale_height`, `alt_text`) and validation `input_message`/`error_message`/`input_title`/`error_title` fields error on wrong types rather than silently dropping them. Unknown image options are rejected with a list of valid keys.
 
 ### Improved
-- **CSV parallel mode peak memory reduced from O(file) to O(chunk)** - `csv_to_xlsx(parallel=True)` now streams the CSV in 10,000-row chunks (parse-in-parallel → write → drop → next chunk) instead of buffering the entire file twice in memory. Large CSVs no longer require several GB of RAM regardless of file size.
+- **CSV parallel mode bounds intermediate parsing storage to one chunk** - `csv_to_xlsx(parallel=True)` now streams the CSV in 10,000-row chunks (parse-in-parallel → write → drop → next chunk) instead of buffering the entire file twice in memory. The worksheet retains its populated cells until the save.
 - **DataFrame write hot-path avoids per-cell Python type lookup for primitives** - Bool/int/float/string cells skip the `value.get_type().name()` PyO3 round-trip; only date/datetime/numpy-scalar/NA paths still need it. Measurable on wide numeric DataFrames.
 
 ### Refactored

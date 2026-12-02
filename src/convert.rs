@@ -5,12 +5,12 @@ use crate::apply::{
     apply_column_widths_with_autofit_cap, apply_comments, apply_conditional_formats,
     apply_formula_columns, apply_hyperlinks, apply_images, apply_merged_ranges, apply_rich_text,
     apply_sparklines, apply_textboxes, apply_validations, cell_writes, plan_pivot_tables,
-    FrameArea, PivotRequest,
+    table_headers, CellWriteSpan, FrameArea, PivotRequest,
 };
 use crate::errors::FileFailure;
 use crate::parse::{
     build_column_formats, parse_header_format, parse_table_style, parse_value, sanitize_table_name,
-    unwritable_table_header,
+    MAX_COLUMN_1BASED, MAX_ROW_1BASED,
 };
 use crate::types::{
     extract_columns, is_polars_dataframe, CellValue, DateOrder, EffectiveOpts, ExtractedOptions,
@@ -25,6 +25,7 @@ use indexmap::IndexMap;
 use pyo3::prelude::*;
 use rayon::prelude::*;
 use rust_xlsxwriter::{Color, Format, Table, TableColumn, Workbook, Worksheet};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fs::File;
 
@@ -174,10 +175,24 @@ fn checked_csv_record(
         )),
         _ => ConvertError::Config(format!("CSV parse error at row {}: {}", row_number, e)),
     })?;
-    let num_cols = u16::try_from(record.len()).map_err(|_| {
-        ConvertError::Config(format!("Column count {} exceeds u16 limit", record.len()))
-    })?;
+    if row_number > MAX_ROW_1BASED as usize {
+        return Err(ConvertError::Config(format!(
+            "CSV row {} exceeds Excel's limit of {} rows",
+            row_number, MAX_ROW_1BASED
+        )));
+    }
+    let num_cols = excel_column_count(record.len()).map_err(ConvertError::Config)?;
     Ok((record, num_cols))
+}
+
+fn excel_column_count(count: usize) -> Result<u16, String> {
+    if count > MAX_COLUMN_1BASED as usize {
+        return Err(format!(
+            "Column count {} exceeds Excel's limit of {} columns",
+            count, MAX_COLUMN_1BASED
+        ));
+    }
+    Ok(count as u16)
 }
 
 /// Convert a CSV file to XLSX format with automatic type detection.
@@ -219,9 +234,7 @@ pub fn convert_csv_to_xlsx(
 
                 for (col_idx, value) in record.iter().enumerate() {
                     let cell_value = parse_value(value, date_order);
-                    let col = u16::try_from(col_idx).map_err(|_| {
-                        ConvertError::Config(format!("Column index {} exceeds u16 limit", col_idx))
-                    })?;
+                    let col = col_idx as u16; // checked_csv_record bounds the row width
                     write_cell(
                         worksheet,
                         row_count,
@@ -254,15 +267,12 @@ pub fn convert_csv_to_xlsx(
 /// peak memory stays bounded regardless of total file size.
 const PARALLEL_CHUNK_ROWS: usize = 10_000;
 
-/// Rows in an Excel worksheet (1,048,576).
-const EXCEL_MAX_ROWS: u64 = 1_048_576;
-
 /// Convert a CSV file to XLSX format using parallel processing.
 ///
 /// Reads the CSV in chunks of `PARALLEL_CHUNK_ROWS` rows, parses each chunk in
 /// parallel across rayon's thread pool, then writes the parsed chunk before
-/// reading the next one. Peak memory is O(chunk) rather than O(file), so this
-/// scales to CSVs larger than available RAM.
+/// reading the next one. Only the parsing buffers are bounded by the chunk.
+/// The worksheet retains its populated cells until the workbook is saved.
 pub fn convert_csv_to_xlsx_parallel(
     input_path: &str,
     output: Destination<'_>,
@@ -340,7 +350,7 @@ fn flush_parallel_chunk(
             .checked_add(offset as u32)
             .ok_or("Row count exceeds u32 limit")?;
         for (col_idx, cell_value) in parsed_row.into_iter().enumerate() {
-            let col_u16 = col_idx as u16; // safe: column count already validated via u16::try_from
+            let col_u16 = col_idx as u16; // checked_csv_record bounds the row width
             write_cell(
                 worksheet,
                 row_u32,
@@ -398,7 +408,7 @@ fn write_row_cell(
             max_lens[col_idx] = len;
         }
     }
-    let col = col_idx as u16; // safe: col_count already validated via u16::try_from
+    let col = col_idx as u16; // the frame width was checked against Excel's grid
     write_py_value_with_format(
         worksheet,
         row_idx,
@@ -573,6 +583,7 @@ pub(crate) fn write_frame(
     df: &Bound<'_, PyAny>,
     config: &WriteConfig<'_>,
     opts: &EffectiveOpts<'_>,
+    table_header_edits: &[CellWriteSpan<'_>],
 ) -> Result<FrameOutcome, String> {
     reject_autofilter_conflicts(config)?;
 
@@ -593,8 +604,7 @@ pub(crate) fn write_frame(
     let is_polars = is_polars_dataframe(df)?;
     let columns: Vec<String> = extract_columns(df, is_polars)?;
 
-    let col_count = u16::try_from(columns.len())
-        .map_err(|_| format!("Column count {} exceeds u16 limit", columns.len()))?;
+    let col_count = excel_column_count(columns.len())?;
 
     // Build column formats if provided
     let col_formats: Vec<Option<CellFormat>> = if let Some(cf) = opts.column_formats {
@@ -616,11 +626,11 @@ pub(crate) fn write_frame(
     // before writing any of it, with a message that names the offset.
     let row_count: usize = dataframe_row_count(df)?;
     let rows_needed = row_count as u64 + u64::from(config.include_header);
-    if u64::from(config.startrow) + rows_needed > EXCEL_MAX_ROWS {
+    if u64::from(config.startrow) + rows_needed > u64::from(MAX_ROW_1BASED) {
         return Err(format!(
             "startrow={} leaves room for {} rows, but the frame needs {} ({} data rows{})",
             config.startrow,
-            EXCEL_MAX_ROWS - u64::from(config.startrow),
+            u64::from(MAX_ROW_1BASED) - u64::from(config.startrow),
             rows_needed,
             row_count,
             if config.include_header {
@@ -633,8 +643,21 @@ pub(crate) fn write_frame(
 
     // Write header if requested
     if config.include_header {
-        for (col_idx, col_name) in columns.iter().enumerate() {
-            let col = col_idx as u16; // safe: col_count already validated via u16::try_from
+        // A table snapshots the worksheet headers. Write the final labels here so
+        // width measurement, the schema, and later cell edits see the same text.
+        let headers = if creates_table(
+            config.constant_memory,
+            config.include_header,
+            config.table_style.is_some(),
+            row_count,
+            col_count > 0,
+        ) {
+            table_headers(py, sheet_name, &columns, table_header_edits)?
+        } else {
+            Cow::Borrowed(columns.as_slice())
+        };
+        for (col_idx, col_name) in headers.iter().enumerate() {
+            let col = col_idx as u16; // the frame width was checked against Excel's grid
             if track_widths {
                 // Char count, not byte count: width is a visual estimate.
                 max_lens[col_idx] = col_name.chars().count();
@@ -656,10 +679,9 @@ pub(crate) fn write_frame(
     let rows = if is_polars {
         df.call_method0("iter_rows")
     } else {
-        // Mixed numeric columns can be coerced to floats or complex by `values`, before
-        // the integer precision guard sees them. Use plain tuples only for
-        // this case: keeping ndarray scalars elsewhere also preserves the
-        // established datetime64 fallback text for dates before March 1900.
+        // A common complex dtype promotes real neighbors to complex. A common
+        // float dtype can round integers before the precision guard sees them.
+        // Plain tuples preserve each column's scalar type in these cases.
         let values = df
             .getattr("values")
             .map_err(|e| format!("Failed to access DataFrame.values: {}", e))?;
@@ -669,7 +691,7 @@ pub(crate) fn write_frame(
             .and_then(|v| v.extract())
             .map_err(|e| format!("Failed to read DataFrame array dtype: {}", e))?;
         let mut coerced_integer = false;
-        if common_kind == "f" || common_kind == "c" {
+        if common_kind == "f" {
             let dtypes = df
                 .getattr("dtypes")
                 .and_then(|v| v.try_iter())
@@ -685,7 +707,7 @@ pub(crate) fn write_frame(
                 }
             }
         }
-        if coerced_integer {
+        if common_kind == "c" || coerced_integer {
             let kwargs = pyo3::types::PyDict::new(py);
             kwargs.set_item("index", false).map_err(|e| e.to_string())?;
             kwargs
@@ -937,8 +959,20 @@ pub(crate) fn write_configured_sheet(
     opts: EffectiveOpts<'_>,
 ) -> Result<FrameOutcome, ConvertError> {
     let worksheet = add_named_worksheet(workbook, sheet_name, config.constant_memory)?;
-    let frame =
-        write_frame(py, worksheet, sheet_name, df, config, &opts).map_err(ConvertError::Config)?;
+    let header_edits = if table_requested(
+        config.constant_memory,
+        config.include_header,
+        config.table_style.is_some(),
+    ) {
+        cell_writes(sheet_name, &opts)
+            .into_iter()
+            .filter(|w| (w.first_row..=w.last_row).contains(&config.startrow))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let frame = write_frame(py, worksheet, sheet_name, df, config, &opts, &header_edits)
+        .map_err(ConvertError::Config)?;
     finish_sheet(
         worksheet,
         config,
@@ -1017,24 +1051,6 @@ fn warn_constant_memory_skips(
     Ok(())
 }
 
-/// Refuse a table whose column names include one the crate cannot write as a
-/// table header; see `unwritable_table_header` for the cases and the reason.
-fn reject_unwritable_table_headers(sheet_name: &str, columns: &[String]) -> Result<(), String> {
-    for name in columns {
-        if let Some(reason) = unwritable_table_header(name) {
-            // Debug formatting shows a control character as its escape; a long
-            // name is cut so the message stays readable.
-            let shown: String = name.chars().take(40).collect();
-            let cut = if shown.len() < name.len() { "..." } else { "" };
-            return Err(format!(
-                "sheet '{sheet_name}': column {shown:?}{cut} cannot be the header of a table: \
-                 {reason}. Rename the column, or leave out table_style for this sheet."
-            ));
-        }
-    }
-    Ok(())
-}
-
 /// Apply the features bound to one frame's position, after its data is written:
 /// the table, formula columns, conditional formats, validations and the
 /// autofilter. Returns the frame's column count, formula columns included.
@@ -1071,7 +1087,6 @@ fn apply_frame_features(
             col_count > 0,
         ) {
             let style = parse_table_style(style_name)?;
-            reject_unwritable_table_headers(sheet_name, columns)?;
             let mut table = Table::new().set_style(style);
 
             if let Some(name) = config.table_name {
@@ -1079,18 +1094,9 @@ fn apply_frame_features(
                 table = table.set_name(&sanitized);
             }
 
-            // `add_table` rewrites the header row from the table's columns, and a
-            // column without a header format writes its name unformatted over the
-            // formatted cell `write_frame` put there (issue #66). So the header
-            // format goes onto each table column, with the name the header cell
-            // already holds. Without a header format the columns stay unset and
-            // the crate takes the names from the header cells, as before.
             if let Some(fmt) = header_fmt {
-                let table_columns: Vec<TableColumn> = columns
-                    .iter()
-                    .map(|name| TableColumn::new().set_header(name).set_header_format(fmt))
-                    .collect();
-                table = table.set_columns(&table_columns);
+                let formatted = TableColumn::new().set_header_format(fmt);
+                table = table.set_columns(&vec![formatted; columns.len()]);
             }
 
             let last_row = last_row_idx.saturating_sub(1);
@@ -1558,6 +1564,15 @@ mod csv_read_error_tests {
         assert!(
             matches!(error, ConvertError::Config(message) if message.contains("CSV parse error at row 1"))
         );
+    }
+
+    #[test]
+    fn blank_records_still_obey_the_excel_row_limit() {
+        let blank = csv::StringRecord::from(vec![""]);
+        let last = crate::parse::MAX_ROW_1BASED as usize;
+        assert!(checked_csv_record(Ok(blank.clone()), last, "wide.csv").is_ok());
+        let error = checked_csv_record(Ok(blank), last + 1, "wide.csv").unwrap_err();
+        assert!(matches!(error, ConvertError::Config(message) if message.contains("1048577")));
     }
 
     #[test]

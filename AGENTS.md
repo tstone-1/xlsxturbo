@@ -42,7 +42,7 @@
 - *The release smoke test runs `pytest tests/` outside the checkout* -- a test that reads repository files must skip via `repo_checkout_available()`; reproduce the job before tagging. Full text: [dev-docs/build-and-release.md](dev-docs/build-and-release.md#the-release-smoke-test-runs-outside-the-checkout).
 - Standard local checks: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --release`, `maturin develop --release`, then `pytest tests/`, then `mkdocs build --strict` when anything under `docs/` moved (needs `uv pip install -r requirements-docs.txt` into the venv once; the `dev` extras deliberately do not carry it). `BUILD.md`'s Pre-Push Checklist is the CI-verbatim list; this line is the short form.
 - *`tests/test_build_is_current.py` fails when the built extension is older than any Rust source, `Cargo.toml`, `Cargo.lock` or `pyproject.toml`* -- a stale `.so` measures the wrong code without erroring; run `maturin develop --release`. Full text: [dev-docs/testing.md](dev-docs/testing.md#a-stale-build-fails-the-suite).
-- *Reading a workbook back is not opening it in Excel* -- openpyxl and the XML passed a one-bound `decimal` validation that Excel refused for ten months; check in Excel with `scripts/excel_open_check.ps1 -Control <good.xlsx> <files>`, which also prints the dialog a refused file shows; exit 2 and `BUSY` mean it could not check, never a verdict. Full text: [dev-docs/testing.md](dev-docs/testing.md#reading-a-workbook-back-is-not-opening-it-in-excel).
+- *Reading a workbook back is not opening it in Excel* -- openpyxl and the XML passed a one-bound `decimal` validation that Excel refused for ten months; check in Excel with `scripts/excel_open_check.ps1 -Control <good.xlsx> <files>`, which also prints the dialog a refused file shows; exit 2 means the check was inconclusive, including `BUSY` and `UNAVAILABLE`. Full text: [dev-docs/testing.md](dev-docs/testing.md#reading-a-workbook-back-is-not-opening-it-in-excel).
 - Plain `cargo test` must work outside maturin. Keep `pyo3/extension-module` enabled through `pyproject.toml` / maturin, not directly in `Cargo.toml`.
 - Release versions are SemVer and must match in `Cargo.toml` and `pyproject.toml`; update `CHANGELOG.md` before release commits.
 - Before tagging a release, verify the latest GitHub Actions CI on `main` is passing and no relevant Dependabot PRs are unreviewed.
@@ -102,8 +102,11 @@ Full text: [dev-docs/upstream-rust-xlsxwriter.md](dev-docs/upstream-rust-xlsxwri
   entries must cover explicit names and defined-name collisions in regression tests.
 - Conditional-format numeric thresholds must be finite in both single-value and range
   comparisons. Preserve the separate string-comparison path.
-- Release SBOMs describe shipped Rust dependencies. The wheel has no Python runtime
-  dependencies; inventorying the generator environment does not describe the wheel.
+- Cell-addressed options share one write order across the worksheet and table header planning.
+  Keep `cell_writes` in step with `apply_cell_options` when adding a writer.
+- Each wheel target has its own release SBOM. Compare it with the target's production Cargo graph.
+  Dev-dependency features can pull extra crates into Cargo metadata even through normal edges.
+  Full text: [dev-docs/build-and-release.md](dev-docs/build-and-release.md#release-sbom-dependency-graphs).
 
 ## Zip compression level
 

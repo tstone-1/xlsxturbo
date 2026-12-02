@@ -73,9 +73,11 @@ jobs:
         include:
           - python-version: '3.12'
             requirements: 'requirements-test-pandas2.txt'
+            expected-major: 'pandas=2'
           # The same gap for polars, whose range spans 1.x and 2.x.
           - python-version: '3.12'
             requirements: 'requirements-test-polars1.txt'
+            expected-major: 'polars=1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -107,10 +109,23 @@ jobs:
           python .github/scripts/pip_bootstrap.py
           pip install -r requirements-build.txt -r ${{ matrix.requirements }}
 
-      - name: Report the resolved DataFrame library versions
+      - name: Check the resolved DataFrame library versions
+        env:
+          EXPECTED_MAJOR: ${{ matrix.expected-major }}
         run: |
           source .venv/bin/activate
-          python -c "import pandas, polars; print(f'pandas {pandas.__version__}, polars {polars.__version__}')"
+          python - <<'PYTHON'
+          import os
+          from importlib.metadata import version
+
+          versions = {name: version(name) for name in ("pandas", "polars")}
+          print(", ".join(f"{name} {value}" for name, value in versions.items()))
+          expected = os.environ["EXPECTED_MAJOR"]
+          if expected:
+              name, major = expected.split("=")
+              if versions[name].split(".")[0] != major:
+                  raise SystemExit(f"expected {name} major {major}, installed {versions[name]}")
+          PYTHON
 
       - name: Build and install xlsxturbo
         run: |

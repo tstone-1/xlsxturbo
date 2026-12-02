@@ -20,7 +20,10 @@ What this cannot see: prose, option lists and tables. It runs code, it does not 
 from __future__ import annotations
 
 import base64
+import os
 import re
+from collections.abc import Callable
+from functools import wraps
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -49,7 +52,7 @@ NOT_RUN = {
 # Blocks that raise by design without saying so in a comment: the example shows a
 # handler that inspects the error and re-raises it.
 RAISES_BY_DESIGN = {
-    'xlsxturbo.df_to_xlsx(df, "/mnt/reports/out.xlsx")': xlsxturbo.FileError,
+    'xlsxturbo.df_to_xlsx(df, "missing-reports/out.xlsx")': xlsxturbo.FileError,
 }
 
 # Files the examples read. `logo.png` is deliberately not among them: the errors
@@ -171,21 +174,56 @@ def run_block(code: str, namespace: dict[str, Any], where: str) -> None:
         pytest.fail(f"{where} raised {type(error).__name__}: {error}\n{code}")
 
 
-@pytest.mark.parametrize("page", pages(), ids=lambda page: page.name)
-def test_the_examples_on_the_page_run(page: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A page's examples run in order, and its documented errors are the real ones.
+@pytest.fixture
+def example_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Keep path-based exports from executable examples inside their own directory."""
+    root = tmp_path / "examples"
+    root.mkdir()
+    monkeypatch.chdir(root)
 
-    Args:
-        page: The docs page.
-        tmp_path: The scratch directory the examples write into.
-        monkeypatch: Used to make that directory the working directory.
-    """
-    monkeypatch.chdir(tmp_path)
+    def guard(export: Callable[..., Any]) -> Callable[..., Any]:
+        @wraps(export)
+        def checked(*args: Any, **kwargs: Any) -> Any:
+            target = kwargs.get("output_path") if len(args) < 2 else args[1]
+            if isinstance(target, (str, os.PathLike)) and not Path(target).resolve().is_relative_to(root.resolve()):
+                raise AssertionError(f"documentation export outside temporary directory: {target}")
+            return export(*args, **kwargs)
+
+        return checked
+
+    for name in ("df_to_xlsx", "dfs_to_xlsx", "csv_to_xlsx"):
+        monkeypatch.setattr(xlsxturbo, name, guard(getattr(xlsxturbo, name)))
+    return root
+
+
+@pytest.mark.parametrize("export", ["df_to_xlsx", "dfs_to_xlsx", "csv_to_xlsx"])
+def test_example_cannot_replace_an_external_file(export: str, example_directory: Path) -> None:
+    """Each export checks its resolved output path before opening it."""
+    sentinel = example_directory.parent / "existing.xlsx"
+    sentinel.write_bytes(b"existing file")
+    frame = pd.DataFrame({"n": [1]})
+    csv = example_directory / "input.csv"
+    csv.write_text("n\n1\n", encoding="utf-8")
+    inputs = {"df_to_xlsx": frame, "dfs_to_xlsx": [(frame, "Data")], "csv_to_xlsx": csv}
+    convert = getattr(xlsxturbo, export)
+    control = example_directory / "control.xlsx"
+    convert(inputs[export], output_path=control)
+    assert control.is_file()
+    with pytest.raises(AssertionError, match="outside temporary directory"):
+        convert(inputs[export], output_path=sentinel)
+    assert sentinel.read_bytes() == b"existing file"
+
+
+@pytest.mark.parametrize("page", pages(), ids=lambda page: page.name)
+def test_the_examples_on_the_page_run(page: Path, example_directory: Path) -> None:
+    """Run a page's examples in order and check its documented errors."""
     for name in CSV_INPUTS:
-        (tmp_path / name).write_text("name,when,amount\nA,01-02-2024,1.5\nB,03-04-2024,2.5\n", encoding="utf-8")
+        (example_directory / name).write_text(
+            "name,when,amount\nA,01-02-2024,1.5\nB,03-04-2024,2.5\n", encoding="utf-8",
+        )
     for name in IMAGE_INPUTS:
-        (tmp_path / name).parent.mkdir(exist_ok=True)
-        (tmp_path / name).write_bytes(base64.b64decode(TINY_PNG_B64))
+        (example_directory / name).parent.mkdir(exist_ok=True)
+        (example_directory / name).write_bytes(base64.b64decode(TINY_PNG_B64))
 
     namespace = seeded_namespace()
     for index, code in enumerate(python_blocks(page.read_text(encoding="utf-8"))):

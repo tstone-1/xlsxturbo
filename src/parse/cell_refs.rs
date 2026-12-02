@@ -4,7 +4,7 @@
 pub(crate) const MAX_ROW_1BASED: u32 = 1_048_576;
 
 /// Excel's last column, 1-based (XFD).
-const MAX_COLUMN_1BASED: u32 = 16_384;
+pub(crate) const MAX_COLUMN_1BASED: u32 = 16_384;
 
 /// True when `name` is a string Excel would read as a cell reference, and is
 /// therefore not usable as a table name or a defined name.

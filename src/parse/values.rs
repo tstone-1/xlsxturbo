@@ -1,4 +1,6 @@
-use super::civil::{naive_date_to_excel, naive_datetime_to_excel, parse_date, parse_datetime};
+use super::civil::{
+    is_excel_date_serial, naive_date_to_excel, naive_datetime_to_excel, parse_date, parse_datetime,
+};
 use crate::types::{CellValue, DateOrder, DATETIME_PATTERNS};
 
 /// Parse a string value and detect its type
@@ -71,13 +73,7 @@ pub(crate) fn parse_value(value: &str, date_order: DateOrder) -> CellValue {
     for pattern in DATETIME_PATTERNS {
         if let Some(dt) = parse_datetime(trimmed, pattern) {
             let excel_dt = naive_datetime_to_excel(dt);
-            // Dates before 1900-03-01 (serial 61) can't be represented
-            // correctly: Excel's serial numbering assumes a phantom
-            // 1900-02-29 that never existed, so `naive_date_to_excel`'s
-            // epoch-based formula is one day ahead of the real Excel
-            // serial for any date in Jan/Feb 1900. Fall back to string
-            // rather than write a date that renders one day late.
-            if excel_dt < 61.0 {
+            if !is_excel_date_serial(excel_dt) {
                 return CellValue::String(value.to_string());
             }
             return CellValue::DateTime(excel_dt);
@@ -88,10 +84,7 @@ pub(crate) fn parse_value(value: &str, date_order: DateOrder) -> CellValue {
     for pattern in date_order.patterns() {
         if let Some(date) = parse_date(trimmed, pattern) {
             let excel_date = naive_date_to_excel(date);
-            // See the comment on the datetime branch above: dates before
-            // 1900-03-01 (serial 61) can't be represented correctly because
-            // of Excel's 1900 leap-year bug, so fall back to string.
-            if excel_date < 61.0 {
+            if !is_excel_date_serial(excel_date) {
                 return CellValue::String(value.to_string());
             }
             return CellValue::Date(excel_date);

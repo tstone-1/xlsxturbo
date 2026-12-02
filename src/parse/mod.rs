@@ -10,10 +10,11 @@ mod tables;
 mod values;
 
 pub(crate) use cell_refs::{
-    looks_like_cell_reference, parse_cell_range, parse_cell_ref, MAX_ROW_1BASED,
+    looks_like_cell_reference, parse_cell_range, parse_cell_ref, MAX_COLUMN_1BASED, MAX_ROW_1BASED,
 };
 pub(crate) use civil::{
-    naive_date_to_excel, naive_datetime_to_excel, NaiveDate, NaiveDateTime, NaiveTime,
+    is_excel_date_serial, naive_date_to_excel, naive_datetime_to_excel, NaiveDate, NaiveDateTime,
+    NaiveTime,
 };
 pub(crate) use colors::{parse_color, parse_color_enum};
 pub(crate) use context::WithOptionContext;

@@ -98,6 +98,10 @@ Numeric comparison thresholds must be finite. NaN and positive or negative infin
 raise `ConfigurationError`; string comparison values remain supported. A `value` of
 `True` or `False` is not a number here and raises `ConfigurationError` too.
 
+String comparisons use the literal text supplied in Python. For `equal_to`,
+`'OPEN'` matches the four letters and `'"OPEN"'` matches the six characters
+including the quotation marks. An empty string compares against `""` in Excel.
+
 **Available criteria for `cell` type:**
 
 | Criteria | Value keys | Description |

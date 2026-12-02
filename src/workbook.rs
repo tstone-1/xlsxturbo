@@ -1,6 +1,6 @@
 //! Shared workbook-level helpers.
 
-use crate::errors::{errno, FileFailure};
+use crate::errors::FileFailure;
 use crate::parse::looks_like_cell_reference;
 use rust_xlsxwriter::{Workbook, XlsxError};
 use std::collections::HashMap;
@@ -57,12 +57,18 @@ fn set_output_permissions(_tmp: &NamedTempFile, _dest: &Path) {}
 /// Resolving before the staging directory is chosen is load-bearing: the
 /// temporary file has to be created beside the resolved target, or the rename
 /// crosses filesystems and stops being atomic.
-fn resolve_symlink_dest(dest: &Path) -> Option<std::path::PathBuf> {
-    let metadata = std::fs::symlink_metadata(dest).ok()?;
-    if !metadata.file_type().is_symlink() {
-        return None;
+fn resolve_symlink_dest(dest: &Path) -> std::io::Result<Option<std::path::PathBuf>> {
+    use std::io::ErrorKind;
+    match std::fs::symlink_metadata(dest) {
+        Ok(metadata) if metadata.file_type().is_symlink() => match std::fs::canonicalize(dest) {
+            Ok(target) => Ok(Some(target)),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        },
+        Ok(_) => Ok(None),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
     }
-    std::fs::canonicalize(dest).ok()
 }
 
 /// Save a workbook so the destination is only ever replaced by a complete file.
@@ -83,30 +89,14 @@ fn resolve_symlink_dest(dest: &Path) -> Option<std::path::PathBuf> {
 /// A symlink destination is written *through* — see [`resolve_symlink_dest`].
 fn save_workbook(workbook: &mut Workbook, output_path: &str) -> Result<(), FileFailure> {
     let requested = Path::new(output_path);
-    let resolved = resolve_symlink_dest(requested);
+    let context = format!("Failed to save workbook to '{}'", output_path);
+    let resolved =
+        resolve_symlink_dest(requested).map_err(|e| FileFailure::from_io(&context, &e))?;
     let dest = resolved.as_deref().unwrap_or(requested);
     let dir = match dest.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent,
         _ => Path::new("."),
     };
-
-    // Every failure below reports as a save failure: staging is an
-    // implementation detail, and a caller who passed a bad path should not have
-    // to reason about temporary files to understand what went wrong.
-    let context = format!("Failed to save workbook to '{}'", output_path);
-
-    if !dir.is_dir() {
-        // `ENOENT` is synthesised rather than observed, because this branch
-        // exists to produce a better message than the syscall would. It is the
-        // number the syscall one line below *would* have returned, and it is
-        // worth setting: a missing output directory is the most common file
-        // failure here, so leaving it unnumbered would make `errno` useless
-        // exactly where a caller most wants to branch on it.
-        return Err(FileFailure::detected(
-            format!("{}: directory '{}' does not exist", context, dir.display()),
-            errno::ENOENT,
-        ));
-    }
 
     let mut tmp =
         NamedTempFile::new_in(dir).map_err(|e| FileFailure::from_io(context.clone(), &e))?;

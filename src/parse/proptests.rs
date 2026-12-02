@@ -359,7 +359,7 @@ proptest! {
         prop_assert!(!sanitized.is_empty());
         prop_assert!(sanitized.chars().all(|c| c.is_alphanumeric() || c == '_'));
         prop_assert!(!sanitized.chars().next().expect("non-empty").is_ascii_digit());
-        prop_assert!(sanitized.chars().count() <= 255);
+        prop_assert!(sanitized.encode_utf16().count() <= 255);
     }
 
     /// The same rules, over names long enough to reach the 255-character cap.
@@ -384,13 +384,12 @@ proptest! {
     /// A multibyte character sitting on the 255-character boundary is not a
     /// panic.
     ///
-    /// The cap counts `char`s precisely so this cannot become a byte-boundary
-    /// slice, and this is the test that says so.
+    /// Keep whole characters while enforcing the UTF-16 unit limit.
     #[test]
-    fn table_name_truncation_is_char_safe(reps in 250usize..300) {
-        let name: String = "é".repeat(reps);
+    fn table_name_truncation_is_char_safe(reps in 125usize..300, letter in prop::sample::select(vec!["é", "\u{10400}"])) {
+        let name = letter.repeat(reps);
         let sanitized = sanitize_table_name(&name);
-        prop_assert!(sanitized.chars().count() <= 255);
+        prop_assert!(sanitized.encode_utf16().count() <= 255);
     }
 
     /// Sanitising an already-sanitised name changes nothing.
@@ -641,7 +640,7 @@ proptest! {
     /// No date Excel cannot represent is ever emitted as a date.
     ///
     /// Everything in the 1900 leap-year gap must fall back to a string. This is
-    /// the property the two `excel_dt < 61.0` guards in `values.rs` exist for.
+    /// the lower bound of the shared Excel serial check.
     #[test]
     fn dates_in_the_1900_gap_fall_back_to_string(day in 1u32..=59) {
         let date = NaiveDate::from_ymd_opt(1900, 1, 1)

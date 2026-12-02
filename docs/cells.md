@@ -54,7 +54,8 @@ xlsxturbo.df_to_xlsx(df, "report.xlsx",
   for text formatting. The marker itself does not convert numbers to strings.
 
 **Notes:**
-- Cells are written after all DataFrame data, so they can overwrite existing values
+- Cells are written after all DataFrame data, so they can overwrite existing values.
+  A text override in a [table header](tables.md) also renames that table column.
 - `None`, an empty string, and missing or non-finite values clear an existing cell,
   with or without a format dictionary
 - Works with both `df_to_xlsx` and `dfs_to_xlsx` (global or per-sheet)

@@ -104,7 +104,8 @@ xlsxturbo.dfs_to_xlsx([
 ```
 
 As a keyword argument, `tab_color` colours every sheet. A per-sheet value overrides it,
-and a per-sheet `None` removes it for that sheet.
+and a per-sheet `None` removes it for that sheet. Only keys present in a per-sheet
+options dictionary override workbook settings, including when you use a `defaultdict`.
 
 ## Several frames on one sheet
 

@@ -365,7 +365,10 @@ fn build_cell_conditional(
                 }
                 ConditionalFormatCell::new().set_rule(ConditionalFormatCellRule::$variant(v))
             } else if let Ok(s) = bound.extract::<String>() {
-                ConditionalFormatCell::new().set_rule(ConditionalFormatCellRule::$variant(s))
+                // The writer accepts an already-quoted Excel operand. Encode the
+                // literal here so even empty strings and outer quotes retain their meaning.
+                let literal = format!("\"{}\"", s.replace('"', "\"\""));
+                ConditionalFormatCell::new().set_rule(ConditionalFormatCellRule::$variant(literal))
             } else {
                 return Err(value_type_error());
             }

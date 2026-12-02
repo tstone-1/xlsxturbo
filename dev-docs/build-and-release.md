@@ -22,6 +22,15 @@ This repo uses a project-local `.venv` (an exception to any central-venv convent
 
 To confirm a release on PyPI, query the version-specific endpoint `https://pypi.org/pypi/xlsxturbo/<version>/json` (authoritative within seconds). The aggregate `https://pypi.org/pypi/xlsxturbo/json` `info.version` field lags several minutes behind (CDN cache) and can still show the previous version; trust the publish job's green status over it.
 
+## Release SBOM dependency graphs
+
+Release SBOMs use the component metadata from cargo-cyclonedx and the normal/build
+dependency edges from `cargo tree --locked` for each target, with the wheel's maturin
+features. Cargo metadata alone included `rand_core` through a feature activated by
+proptest on all five targets. It also reported an extra `rustix -> libc` edge on Linux
+even after the development dependencies were removed from a scratch manifest. Check
+both component membership and direct edges when changing the generator.
+
 ## CI resolves only releases at least 3 days old
 
 Every workflow sets `PIP_UPLOADED_PRIOR_TO: P3D` at the top level, the CI side of
@@ -59,10 +68,18 @@ proves the cutoff works: under `2024-01-01T00:00:00Z` pip must resolve itself to
 - pip-audit runs with `--no-deps --disable-pip`. The frozen list is complete, and
   without the flags pip-audit resolves it again in a venv of its own, whose pip
   comes from the runner and ignores the variable.
-- A security fix that CI needs before it is 3 days old: pip has no per-package
-  exception, so set the workflow's variable to an ISO datetime just after that
-  release's upload time for that one change, and put `P3D` back once the release is
-  3 days old.
+- For a security fix younger than 3 days, keep `PIP_UPLOADED_PRIOR_TO: P3D`.
+  Add a temporary pip constraints file for the affected install. Each active line
+  names the package and a direct URL to the patched version's official wheel with
+  its PyPI SHA-256, e.g. `name @ https://files.pythonhosted.org/.../name-1.2.3-py3-none-any.whl#sha256=<64 hex digits>`.
+  Pass it to the ordinary install with `-c <file>`; include it in each affected job.
+  For a build-isolated dependency pass `--build-constraint <file>` as well.
+  A direct URL selects only that wheel. pip still resolves every other package and the
+  wheel's dependencies under P3D. For platform-specific wheels use disjoint environment
+  markers and the corresponding real URLs and hashes. Record the advisory and expiry
+  beside the pin, run the affected jobs and the dependency audit, then remove the
+  temporary constraint once the patched release is 3 days old. For pip itself update
+  the existing exact pin and hashes in `requirements-bootstrap.txt`.
 
 ## Building against a crate release inside the 3-day window
 

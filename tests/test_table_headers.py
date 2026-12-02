@@ -22,6 +22,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 import xlsxturbo
+from openpyxl import load_workbook
 
 REFUSED = [
     ("x" * 256, "256 characters"),
@@ -174,3 +175,103 @@ class TestHeadersExcelOpensStillMakeATable:
         path = tmp_path / "t.xlsx"
         xlsxturbo.df_to_xlsx(_frame("a\nb"), str(path), table_style="Medium2")
         assert 'name="a&#xA;b"' in _table_xml(path)
+
+
+@pytest.mark.parametrize("cross_frame", [False, True])
+def test_text_edit_renames_table_column(tmp_path: Path, cross_frame: bool) -> None:
+    """The visible header, style and table schema agree after the final cell edits."""
+    out = tmp_path / "table.xlsx"
+    frame = _frame("Amount")
+    edits = {"A3": {"value": "Revenue", "format": {"bold": True}}, "A4": 42}
+    if cross_frame:
+        xlsxturbo.dfs_to_xlsx([
+            (frame, "Data", {"startrow": 2, "table_style": "Medium2", "cells": {"A3": None}}),
+            (frame, "Other", {"cells": {"A3": "Another sheet"}}),
+            (frame, "data", {"startrow": 6, "cells": edits}),
+        ], out)
+    else:
+        xlsxturbo.df_to_xlsx(frame, out, sheet_name="Data", startrow=2, table_style="Medium2", cells=edits)
+    sheet = load_workbook(out)["Data"]
+    table, = sheet.tables.values()
+    assert [col.name for col in table.tableColumns] == [sheet["A3"].value, sheet["B3"].value] == ["Revenue", "b"]
+    assert sheet["A3"].font.bold
+    assert sheet["A4"].value == 42
+
+
+@pytest.mark.parametrize("original_length", [256, 32768])
+def test_length_check_uses_the_final_header(tmp_path: Path, original_length: int) -> None:
+    """Only the header that will be saved must fit Excel's table column limit."""
+    path = tmp_path / "table.xlsx"
+    options = {"table_style": "Medium2", "autofit": True, "column_widths": {"_all": 60}}
+    xlsxturbo.df_to_xlsx(_frame("x" * original_length), path, cells={"A1": "Revenue"}, **options)
+    sheet = load_workbook(path)["Sheet1"]
+    table, = sheet.tables.values()
+    assert table.tableColumns[0].name == sheet["A1"].value == "Revenue"
+    control = tmp_path / "final-label.xlsx"
+    xlsxturbo.df_to_xlsx(_frame("Revenue"), control, **options)
+    assert sheet.column_dimensions["A"].width == load_workbook(control)["Sheet1"].column_dimensions["A"].width
+    prior = path.read_bytes()
+    with pytest.raises(xlsxturbo.ConfigurationError) as caught:
+        xlsxturbo.df_to_xlsx(_frame("Amount"), path, sheet_name="Data", table_style="Medium2",
+                             cells={"A1": "x" * 256})
+    assert "sheet 'Data'" in str(caught.value)
+    assert "cells['A1']" in str(caught.value)
+    assert "256 characters" in str(caught.value)
+    assert path.read_bytes() == prior
+
+
+def test_string_subclass_renders_once_per_sheet(tmp_path: Path) -> None:
+    """A stateful display value is shared by the table schema and its cell on each sheet."""
+    class Label(str):
+        calls = 0
+
+        def __str__(self) -> str:
+            self.calls += 1
+            return f"Revenue {self.calls}"
+
+    label = Label("Raw")
+    frame = _frame("Amount")
+    path = tmp_path / "table.xlsx"
+    xlsxturbo.dfs_to_xlsx([(frame, "One"), (frame, "Plain", {"table_style": None}), (frame, "Two")],
+                          path, table_style="Medium2", cells={"A1": label})
+    wb = load_workbook(path)
+    assert label.calls == 3
+    for sheet_name, expected in (("One", "Revenue 1"), ("Two", "Revenue 3")):
+        sheet = wb[sheet_name]
+        table, = sheet.tables.values()
+        assert table.tableColumns[0].name == sheet["A1"].value == expected
+    assert wb["Plain"]["A1"].value == "Revenue 2"
+
+
+@pytest.mark.parametrize("edit", [
+    {"cells": {"A1": None}}, {"cells": {"A1": 1}}, {"cells": {"A1": ""}}, {"cells": {"A1": "B"}},
+    {"checkboxes": {"A1": True}}, {"merged_ranges": [("A1:B1", "Merged")]},
+])
+def test_incompatible_header_edits_preserve_output(tmp_path: Path, edit: dict) -> None:
+    """Invalid final headers fail without replacing an earlier file."""
+    path = tmp_path / "table.xlsx"
+    path.write_bytes(b"prior output")
+    with pytest.raises(xlsxturbo.ConfigurationError):
+        xlsxturbo.df_to_xlsx(_frame("Amount"), path, table_style="Medium2", **edit)
+    assert path.read_bytes() == b"prior output"
+
+
+def test_links_and_rich_text_keep_their_table_names(tmp_path: Path) -> None:
+    """Both the displayed text and the table column name follow a header annotation."""
+    path = tmp_path / "table.xlsx"
+    xlsxturbo.df_to_xlsx(_frame("Amount"), path, table_style="Medium2",
+                         hyperlinks=[("A1", "https://example.com", "Details")],
+                         rich_text={"B1": [("Rev", {"bold": True}), ("enue", {})]})
+    sheet = load_workbook(path)["Sheet1"]
+    table, = sheet.tables.values()
+    assert [col.name for col in table.tableColumns] == [sheet["A1"].value, sheet["B1"].value] == ["Details", "Revenue"]
+
+
+def test_file_hyperlink_header_matches_its_display_text(tmp_path: Path) -> None:
+    """A file hyperlink's default label matches the writer's path normalization."""
+    path = tmp_path / "table.xlsx"
+    xlsxturbo.df_to_xlsx(_frame("Amount"), path, table_style="Medium2",
+                         hyperlinks=[("A1", "file:///folder/file://example")])
+    sheet = load_workbook(path)["Sheet1"]
+    table, = sheet.tables.values()
+    assert table.tableColumns[0].name == sheet["A1"].value == "folder/example"
