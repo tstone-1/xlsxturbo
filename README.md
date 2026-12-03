@@ -2,10 +2,10 @@
 
 High-performance Excel writer with automatic type detection. Written in Rust, usable from Python.
 
-[![CI](https://github.com/tstone-1/xlsxturbo/actions/workflows/ci.yml/badge.svg)](https://github.com/tstone-1/xlsxturbo/actions/workflows/ci.yml)
-[![PyPI](https://img.shields.io/pypi/v/xlsxturbo.svg)](https://pypi.org/project/xlsxturbo/)
-[![Python](https://img.shields.io/pypi/pyversions/xlsxturbo.svg)](https://pypi.org/project/xlsxturbo/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![CI status on main](https://img.shields.io/github/actions/workflow/status/tstone-1/xlsxturbo/ci.yml?branch=main&style=flat&label=CI)](https://github.com/tstone-1/xlsxturbo/actions/workflows/ci.yml?query=branch%3Amain)
+[![Latest version on PyPI](https://img.shields.io/pypi/v/xlsxturbo?style=flat&color=356a96&label=PyPI)](https://pypi.org/project/xlsxturbo/)
+[![Supported Python versions](https://img.shields.io/pypi/pyversions/xlsxturbo?style=flat&color=59636e&label=Python)](https://tstone-1.github.io/xlsxturbo/stability/#supported-python-versions)
+[![MIT license](https://img.shields.io/badge/license-MIT-59636e?style=flat)](https://github.com/tstone-1/xlsxturbo/blob/main/LICENSE)
 
 xlsxturbo exports pandas and polars DataFrames and CSV files to `.xlsx`. It uses Rust for
 the hot path and keeps the Python API small enough to drop straight into a script, a
