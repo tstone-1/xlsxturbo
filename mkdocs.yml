@@ -73,6 +73,7 @@ nav:
       - Charts and media: charts-and-media.md
       - Pivot tables: pivot-tables.md
       - Printing: printing.md
+      - Sheet view: sheet-view.md
       - CSV conversion: csv-conversion.md
       - Constant memory mode: constant-memory.md
       - Reusable option bundles: export-options.md

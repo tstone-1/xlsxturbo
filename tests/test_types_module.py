@@ -275,6 +275,7 @@ FULLY_OPTIONAL = frozenset(
         "PivotTableOptions",
         "PageSetupOptions",
         "PageMargins",
+        "SheetViewOptions",
         # The first icon of an icon set takes no key at all, so `{}` is valid.
         "ConditionalIcon",
     }

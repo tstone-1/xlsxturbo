@@ -90,6 +90,7 @@ Available per-sheet options:
 - `pivot_tables` (dict): Native pivot tables over this entry's frame (location -> pivot options; see [Pivot tables](pivot-tables.md))
 - `cells` (dict): Arbitrary cell writes (cell_ref -> value or {value, num_format})
 - `page_setup` (dict): How the sheet prints (see [Printing](printing.md))
+- `sheet_view` (dict): Zoom, gridlines, selection, and whether the sheet is hidden, active or selected (see [Sheet view](sheet-view.md))
 
 ## Sheet tab colours
 
@@ -136,7 +137,7 @@ Which entry an option belongs to depends on what the option describes:
 | The option describes | Options | Rule |
 |---|---|---|
 | The frame | `header`, `table_style`, `table_name`, `autofilter`, `startrow`, `header_format`, `column_formats`, `conditional_formats`, `formula_columns`, `validations` | Each entry has its own. A keyword argument is the default for every frame |
-| The whole sheet | `autofit`, `freeze_panes`, `tab_color`, `column_widths`, `row_heights`, `page_setup` | The first entry for the sheet sets them. A later entry that sets one raises `ConfigurationError` |
+| The whole sheet | `autofit`, `freeze_panes`, `tab_color`, `column_widths`, `row_heights`, `page_setup`, `sheet_view` | The first entry for the sheet sets them. A later entry that sets one raises `ConfigurationError` |
 | A cell reference | `cells`, `merged_ranges`, `hyperlinks`, `comments`, `rich_text`, `images`, `checkboxes`, `textboxes`, `charts`, `sparklines`, `pivot_tables` | Each entry applies what its own options dict gives. A keyword argument is applied once per sheet |
 
 - `autofit` fits each column to the longest content of all frames on the sheet.

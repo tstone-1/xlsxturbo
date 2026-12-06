@@ -34,7 +34,8 @@ use extract::{
     extract_column_widths, extract_comments, extract_conditional_formats, extract_formula_columns,
     extract_header_format, extract_hyperlinks, extract_images, extract_merged_ranges,
     extract_page_setup, extract_pivot_tables, extract_rich_text, extract_row_heights,
-    extract_sheet_info, extract_sparklines, extract_textboxes, extract_validations,
+    extract_sheet_info, extract_sheet_view, extract_sparklines, extract_textboxes,
+    extract_validations,
 };
 use types::pytype_name;
 use types::ExtractedOptions;
@@ -42,7 +43,8 @@ use types::WriteConfig;
 use types::{EffectiveOpts, FreezePanes, SheetConfig};
 use workbook::{
     reject_frames_out_of_order, reject_overlapping_frames, reject_print_name_collisions,
-    reject_table_name_collisions, ClaimedTableName, FrameSpan,
+    reject_sheet_state_conflicts, reject_sheet_view_freeze_conflicts, reject_table_name_collisions,
+    ClaimedTableName, FrameSpan,
 };
 
 use pyo3::prelude::*;
@@ -309,12 +311,13 @@ struct RawOptions<'a, 'py> {
     pivot_tables: Option<&'a Bound<'py, PyAny>>,
     cells: Option<&'a Bound<'py, PyAny>>,
     page_setup: Option<&'a Bound<'py, PyAny>>,
+    sheet_view: Option<&'a Bound<'py, PyAny>>,
 }
 
 /// Extract and validate all optional write parameters from Python into typed Rust structs.
 ///
 /// `sheet` is the one sheet of a `df_to_xlsx` call, named in the context of an
-/// option whose failure is about a sheet (`page_setup`). The workbook-wide
+/// option whose failure is about a sheet (`page_setup`, `sheet_view`). The workbook-wide
 /// keywords of `dfs_to_xlsx` belong to no single sheet and pass `None`.
 fn extract_options(raw: &RawOptions<'_, '_>, sheet: Option<&str>) -> PyResult<ExtractedOptions> {
     Ok(ExtractedOptions {
@@ -398,6 +401,16 @@ fn extract_options(raw: &RawOptions<'_, '_>, sheet: Option<&str>) -> PyResult<Ex
                 require_dict(v, "page_setup").and_then(|d| extract_page_setup(&d, &context))
             })
             .transpose()?,
+        sheet_view: raw
+            .sheet_view
+            .map(|v| {
+                let context = match sheet {
+                    Some(name) => format!("sheet '{}': sheet_view", name),
+                    None => "sheet_view".to_string(),
+                };
+                require_dict(v, "sheet_view").and_then(|d| extract_sheet_view(&d, &context))
+            })
+            .transpose()?,
     })
 }
 
@@ -469,6 +482,7 @@ fn reject_whole_sheet_options(
         ("column_widths", config.column_widths.is_some()),
         ("row_heights", config.row_heights.is_some()),
         ("page_setup", config.page_setup.is_some()),
+        ("sheet_view", config.sheet_view.is_some()),
     ];
     match set.iter().find(|(_, present)| *present) {
         Some((option, _)) => Err(errors::configuration(format!(
@@ -686,7 +700,8 @@ fn csv_to_xlsx(
 ///                      formula_columns, merged_ranges, hyperlinks, comments, validations,
 ///                      rich_text, images, checkboxes, textboxes, charts, sparklines, and cells.
 ///                      Plain column_widths, header_format, column_formats, pivot_tables,
-///                      page_setup, freeze_panes, autofilter and tab_color remain supported.
+///                      page_setup, sheet_view, freeze_panes, autofilter and tab_color remain
+///                      supported.
 ///     column_formats: Dict mapping column name patterns to format dicts (default: None)
 ///                     Supports wildcards: "prefix*", "*suffix", "*contains*", or exact match.
 ///                     Format options: bg_color, font_color, num_format, bold, italic, underline, border.
@@ -800,6 +815,25 @@ fn csv_to_xlsx(
 ///                 scale and fit_to_pages cannot be combined, nor fit_to_pages with
 ///                 page breaks.
 ///                 Example: {"orientation": "landscape", "fit_to_pages": (1, 0), "repeat_rows": 0}
+///     sheet_view: Dict of how the sheet looks when the workbook is opened (default: None).
+///                 Keys: zoom (10-400 percent), show_gridlines (default True),
+///                 right_to_left, view ("normal", "page_layout", "page_break_preview"),
+///                 show_zeros (default True), selection ("B2" or "B2:D5"; the first cell
+///                 is the active cell), top_left_cell ("C10", the first cell shown),
+///                 freeze_panes_top_left_cell (the first cell shown in the scrolling
+///                 area; needs freeze_panes), hidden (True, False or "very_hidden"),
+///                 active, selected, first_tab. Cells are plain references: no "$",
+///                 sheet name, whole column or row, leading zero or space. One sheet is
+///                 active, the first unless another sets active=True, and it cannot be
+///                 hidden, selected=False or active=False; a hidden sheet cannot be
+///                 selected or the first tab; first_tab=False on the first sheet needs
+///                 first_tab=True on another. With frozen panes, top_left_cell is
+///                 refused (use freeze_panes_top_left_cell), and selection and
+///                 freeze_panes_top_left_cell must be neither above nor left of the
+///                 freeze cell; freeze_panes_top_left_cell scrolls a frozen axis only
+///                 (column A when no column is frozen, row 1 when no row is).
+///                 "page_layout" cannot be combined with freeze_panes.
+///                 df_to_xlsx writes one sheet, so "hidden" is refused there.
 ///
 /// Returns:
 ///     Tuple of (rows, columns) written to the Excel file
@@ -860,6 +894,7 @@ fn csv_to_xlsx(
     tab_color = None,
     compression_level = None,
     page_setup = None,
+    sheet_view = None,
 ))]
 #[allow(clippy::too_many_arguments)]
 fn df_to_xlsx<'py>(
@@ -897,6 +932,7 @@ fn df_to_xlsx<'py>(
     tab_color: Option<&Bound<'py, PyAny>>,
     compression_level: Option<&Bound<'py, PyAny>>,
     page_setup: Option<&Bound<'py, PyAny>>,
+    sheet_view: Option<&Bound<'py, PyAny>>,
 ) -> PyResult<(u32, u16)> {
     let output = OutputArg::from_py(output_path)?;
     require_supported_dataframe(df, None)?;
@@ -926,6 +962,7 @@ fn df_to_xlsx<'py>(
             pivot_tables,
             cells,
             page_setup,
+            sheet_view,
         },
         Some(sheet_name),
     )?;
@@ -963,6 +1000,23 @@ fn df_to_xlsx<'py>(
 
     if let Some(setup) = opts.page_setup.as_ref() {
         reject_print_name_collisions(sheet_name, setup, defined_names.as_ref())
+            .map_err(errors::workbook_validation)?;
+    }
+
+    if let Some(view) = opts.sheet_view.as_ref() {
+        reject_sheet_view_freeze_conflicts(view, freeze_panes.cell(header, startrow))
+            .map_err(|e| errors::configuration(format!("sheet '{}': {}", sheet_name, e)))?;
+        // A pivot table may add a sheet, but after this one: the only sheet
+        // that could be active is this one.
+        if view.is_hidden() {
+            return Err(errors::workbook_validation(format!(
+                "sheet '{}': sheet_view: 'hidden' is set, and df_to_xlsx writes one sheet, which \
+                 Excel cannot hide: a workbook needs a visible active sheet. Use dfs_to_xlsx to \
+                 hide a sheet beside a visible one",
+                sheet_name
+            )));
+        }
+        reject_sheet_state_conflicts(&[(sheet_name, Some(view))], None)
             .map_err(errors::workbook_validation)?;
     }
 
@@ -1015,12 +1069,12 @@ fn version() -> &'static str {
 ///             Several tuples may name the same sheet: each writes its frame at
 ///             its own startrow. The frames may not overlap, and the first tuple
 ///             for a sheet sets autofit, freeze_panes, tab_color, column_widths,
-///             row_heights and page_setup.
+///             row_heights, page_setup and sheet_view.
 ///             Options dict keys: header, autofit, table_style, freeze_panes,
 ///             autofilter, tab_color, column_widths, row_heights, table_name, header_format, column_formats,
 ///             conditional_formats, formula_columns, merged_ranges, hyperlinks,
 ///             comments, validations, rich_text, images, checkboxes, textboxes, charts,
-///             sparklines, pivot_tables, cells, startrow, page_setup
+///             sparklines, pivot_tables, cells, startrow, page_setup, sheet_view
 ///     output_path: Path for the output XLSX file, or a binary file-like
 ///         object (io.BytesIO, a file opened 'wb') to write the workbook into
 ///     header: Include column names as header row (default: True)
@@ -1059,7 +1113,8 @@ fn version() -> &'static str {
 ///                      formula_columns, merged_ranges, hyperlinks, comments, validations,
 ///                      rich_text, images, checkboxes, textboxes, charts, sparklines, and cells.
 ///                      Plain column_widths, header_format, column_formats, pivot_tables,
-///                      page_setup, freeze_panes, autofilter and tab_color remain supported.
+///                      page_setup, sheet_view, freeze_panes, autofilter and tab_color remain
+///                      supported.
 ///     column_formats: Dict mapping column name patterns to format dicts (default: None)
 ///                     Supports wildcards: "prefix*", "*suffix", "*contains*", or exact match.
 ///                     Format options: bg_color, font_color, num_format, bold, italic, underline, border.
@@ -1153,6 +1208,24 @@ fn version() -> &'static str {
 ///                 scale and fit_to_pages cannot be combined, nor fit_to_pages with
 ///                 page breaks.
 ///                 Example: {"orientation": "landscape", "fit_to_pages": (1, 0), "repeat_rows": 0}
+///     sheet_view: Dict of how the sheet looks when the workbook is opened (default: None).
+///                 Keys: zoom (10-400 percent), show_gridlines (default True),
+///                 right_to_left, view ("normal", "page_layout", "page_break_preview"),
+///                 show_zeros (default True), selection ("B2" or "B2:D5"; the first cell
+///                 is the active cell), top_left_cell ("C10", the first cell shown),
+///                 freeze_panes_top_left_cell (the first cell shown in the scrolling
+///                 area; needs freeze_panes), hidden (True, False or "very_hidden"),
+///                 active, selected, first_tab. Cells are plain references: no "$",
+///                 sheet name, whole column or row, leading zero or space. One sheet is
+///                 active, the first unless another sets active=True, and it cannot be
+///                 hidden, selected=False or active=False; a hidden sheet cannot be
+///                 selected or the first tab; first_tab=False on the first sheet needs
+///                 first_tab=True on another. With frozen panes, top_left_cell is
+///                 refused (use freeze_panes_top_left_cell), and selection and
+///                 freeze_panes_top_left_cell must be neither above nor left of the
+///                 freeze cell; freeze_panes_top_left_cell scrolls a frozen axis only
+///                 (column A when no column is frozen, row 1 when no row is).
+///                 "page_layout" cannot be combined with freeze_panes.
 ///
 /// Returns:
 ///     List of (rows, columns) tuples, one per entry of sheets (two entries
@@ -1215,6 +1288,7 @@ fn version() -> &'static str {
     tab_color = None,
     compression_level = None,
     page_setup = None,
+    sheet_view = None,
 ))]
 #[allow(clippy::too_many_arguments)]
 fn dfs_to_xlsx<'py>(
@@ -1251,6 +1325,7 @@ fn dfs_to_xlsx<'py>(
     tab_color: Option<&Bound<'py, PyAny>>,
     compression_level: Option<&Bound<'py, PyAny>>,
     page_setup: Option<&Bound<'py, PyAny>>,
+    sheet_view: Option<&Bound<'py, PyAny>>,
 ) -> PyResult<Vec<(u32, u16)>> {
     let output = OutputArg::from_py(output_path)?;
     if sheets.is_empty() {
@@ -1288,6 +1363,7 @@ fn dfs_to_xlsx<'py>(
             pivot_tables,
             cells,
             page_setup,
+            sheet_view,
         },
         None,
     )?;
@@ -1426,6 +1502,25 @@ fn dfs_to_xlsx<'py>(
                 .map_err(errors::workbook_validation)?;
         }
     }
+    // So is the sheet view. Its sheet state keys are checked across every
+    // sheet, in workbook order: the first entry for each sheet creates it.
+    let mut sheet_views: Vec<(&str, Option<&types::SheetView>)> = Vec::new();
+    for (index, entry) in entries.iter().enumerate() {
+        if entry.first != index {
+            continue;
+        }
+        let view = effective[index].sheet_view;
+        if let Some(view) = view {
+            reject_sheet_view_freeze_conflicts(
+                view,
+                entry.freeze_panes.cell(entry.header, entry.startrow),
+            )
+            .map_err(|e| errors::configuration(format!("sheet '{}': {}", entry.name, e)))?;
+        }
+        sheet_views.push((entry.name.as_str(), view));
+    }
+    reject_sheet_state_conflicts(&sheet_views, opts.sheet_view.as_ref())
+        .map_err(errors::workbook_validation)?;
     // Cell overrides run in entry order after every frame has been written.
     // Index just the requested table header rows, including edits from other entries.
     let mut table_header_edits: std::collections::BTreeMap<_, Vec<_>> = entries

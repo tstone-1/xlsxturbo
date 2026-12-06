@@ -333,10 +333,16 @@ control before the claim held.
 - **#234, `insert_image_fit_to_cell_centered()` underflows for a row of height 0** (panic in a debug build, an anchor in row 107374184 in a release build). `fit_to_cell` on images therefore offers `stretch` and `keep_aspect_ratio` only, not a centred mode.
 - **#235, six error messages print `{num_rules}` or `{name}` literally** (icon set rule count, VBA name). xlsxturbo checks the icon count itself, so its users never see the first; it does not set VBA names.
 
-**Found 2026-12-06 while adding `page_setup`, confirmed in the 0.105.0 source, not filed yet:**
+**Found 2026-12-06 while adding `page_setup`, confirmed in the 0.105.0 source, filed the same day and open since, each with a gap or refusal here that goes when the fix is released:**
 
-- **`set_print_first_page_number(2)` writes `useFirstPageNumber="2"`** and never `firstPageNumber` (`worksheet.rs`, the `pageSetup` attributes). In the file format `useFirstPageNumber` is a flag and the number belongs in `firstPageNumber`. `page_setup` has no first-page-number key for that reason; add it when the crate writes both attributes.
-- **`set_header()` / `set_footer()` rewrite a long code after an escaped ampersand**: `&&[Page]` is written as `&&P`, which prints "&P" and not "&[Page]", because the codes are replaced with plain `.replace()` calls. `escaped_long_code` in `src/extract.rs` refuses such a header or footer.
+- **#236, `set_print_first_page_number(2)` writes `useFirstPageNumber="2"`** and never `firstPageNumber` (`worksheet.rs`, the `pageSetup` attributes). In the file format `useFirstPageNumber` is a flag and the number belongs in `firstPageNumber`. `page_setup` has no first-page-number key for that reason; add it when the crate writes both attributes.
+- **#237, `set_header()` / `set_footer()` rewrite a long code after an escaped ampersand**: `&&[Page]` is written as `&&P`, which prints "&P" and not "&[Page]", because the codes are replaced with plain `.replace()` calls. `escaped_long_code` in `src/extract.rs` refuses such a header or footer.
+
+**Found 2026-12-06 while adding `sheet_view`, measured with a Rust program against 0.105.0, not filed yet:**
+
+- **`set_first_tab(true)` keeps a hidden sheet hidden and writes `firstSheet` pointing at it.** The setter's comment says "First visible worksheet cannot be hidden", but it tests `self.selected`, which `set_hidden` has just cleared, instead of `self.first_sheet`; XlsxWriter's `set_first_sheet()` unhides the sheet. `extract_sheet_view` refuses `hidden` with `first_tab`.
+- **A hidden first sheet is unhidden at save without a word** when no other sheet is active: `set_active_worksheets` calls `set_active(true)` on sheet 0, which sets it visible. Documented behaviour of Excel's model, not a defect, but silent; `workbook::reject_sheet_state_conflicts` refuses it before the save. Several sheets with `set_active(true)` likewise keep `tabSelected` on all of them while the last becomes `activeTab`.
+- **`set_view_page_layout()` and `set_freeze_panes()` are written side by side** (`view="pageLayout"` and a frozen `<pane>`), although Excel offers no frozen panes in page layout view. Refused by `workbook::reject_sheet_view_freeze_conflicts`.
 
 A draft is audited independently before it is posted (stated 2026-12-06). The audit of these four changed all of them: a first sentence that named the wrong function as the source of the error, a proposed fix that would still have broken a bare `{1,2}`, an "expected" result that the suggested change would not have produced, and a second place with the same mistake (the VBA name messages). Each audit finding was checked against the source or by a run before it went into the text; two that could not be measured here were left out.
 

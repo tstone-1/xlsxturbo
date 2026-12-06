@@ -7,8 +7,8 @@ use crate::types::{
     mapping_as_dict, pydict_to_hashmap, pytype_name,
     reject_unknown_keys as types_reject_unknown_keys, sequence_as_list, CellWrite, ChartConfig,
     CheckboxConfig, Comment, ConditionalFormatConfigs, FreezePanes, Hyperlink, ImageConfig,
-    MergedRange, PageSetup, PivotTableConfig, RichTextSegment, SheetConfig, SparklineConfig,
-    TextboxConfig, ValidationConfig,
+    MergedRange, PageSetup, PageView, PivotTableConfig, RichTextSegment, SheetConfig, SheetView,
+    SheetVisibility, SparklineConfig, TextboxConfig, ValidationConfig,
 };
 use indexmap::IndexMap;
 use pyo3::prelude::*;
@@ -42,6 +42,7 @@ const SHEET_OPTION_NAMES: &[&str] = &[
     "pivot_tables",
     "cells",
     "page_setup",
+    "sheet_view",
 ];
 
 /// Helper: extract a nested option value, classifying a conversion failure as a
@@ -373,6 +374,17 @@ pub(crate) fn extract_sheet_info<'py>(
                 ))
             })?;
             config.page_setup = Some(extract_page_setup(&dict, &context)?);
+        }
+        if let Some(val) = opts.get_item("sheet_view")?.filter(|v| !v.is_none()) {
+            let context = format!("sheets[{}] ('{}'): sheet_view", index, sheet_name);
+            let dict = mapping_as_dict(&val)?.ok_or_else(|| {
+                crate::errors::configuration_type(format!(
+                    "{} must be a dict, got {}",
+                    context,
+                    pytype_name(&val)
+                ))
+            })?;
+            config.sheet_view = Some(extract_sheet_view(&dict, &context)?);
         }
 
         config
@@ -2151,6 +2163,245 @@ pub(crate) fn extract_page_setup(
         }
     }
     Ok(setup)
+}
+
+/// The keys `sheet_view` accepts.
+const SHEET_VIEW_KEYS: &[&str] = &[
+    "zoom",
+    "show_gridlines",
+    "right_to_left",
+    "view",
+    "show_zeros",
+    "selection",
+    "top_left_cell",
+    "freeze_panes_top_left_cell",
+    "hidden",
+    "active",
+    "selected",
+    "first_tab",
+];
+
+/// Excel's zoom range in percent; `Worksheet::set_zoom` prints a warning on
+/// stderr and keeps 100 for anything outside it.
+const MIN_ZOOM: i64 = 10;
+const MAX_ZOOM: i64 = 400;
+
+/// Refuse a reference spelling that `selection`, `top_left_cell` and
+/// `freeze_panes_top_left_cell` do not take, before the shared parser sees it.
+///
+/// The shared parser trims spaces, reads leading zeros and gives messages about
+/// column letters for `'$B$2'`, `'Sheet1!B2'` and `'B:B'`, which say nothing a
+/// user of these keys can act on. The keys are new, so they start strict: a
+/// refusal can be relaxed later, an acceptance cannot be withdrawn. Lowercase
+/// stays accepted. `takes_range` is true for `selection`.
+fn reject_loose_sheet_view_reference(
+    text: &str,
+    context: &str,
+    key: &str,
+    takes_range: bool,
+) -> PyResult<()> {
+    let example = if takes_range {
+        "'B2' or 'B2:D5'"
+    } else {
+        "'B2'"
+    };
+    let refuse = |why: String| {
+        Err(crate::errors::configuration(format!(
+            "{}: '{}' '{}' {}",
+            context, key, text, why
+        )))
+    };
+    if text.contains('$') {
+        return refuse(format!(
+            "contains '$' signs, which sheet_view does not take: write the reference without \
+             them, such as {}",
+            example
+        ));
+    }
+    if text.contains('!') {
+        return refuse(format!(
+            "names a sheet, and sheet_view always refers to its own sheet: write the reference \
+             without the sheet name, such as {}",
+            example
+        ));
+    }
+    if text.chars().any(char::is_whitespace) {
+        return refuse(format!(
+            "contains a space: write the reference without spaces, such as {}",
+            example
+        ));
+    }
+    let parts: Vec<&str> = text.split(':').collect();
+    if parts.len() > 1 {
+        let whole = |p: &&str, f: fn(&char) -> bool| !p.is_empty() && p.chars().all(|c| f(&c));
+        if parts.iter().any(|p| whole(p, char::is_ascii_alphabetic)) {
+            return refuse(format!(
+                "is a whole column, which sheet_view does not accept: write a cell or a range of \
+                 cells, such as {}",
+                example
+            ));
+        }
+        if parts.iter().any(|p| whole(p, char::is_ascii_digit)) {
+            return refuse(format!(
+                "is a whole row, which sheet_view does not accept: write a cell or a range of \
+                 cells, such as {}",
+                example
+            ));
+        }
+        if !takes_range {
+            return refuse("is a range, and the key takes one cell, such as 'B2'".to_string());
+        }
+    }
+    for part in parts {
+        let letters = part.chars().take_while(char::is_ascii_alphabetic).count();
+        // Every counted char is ASCII, so the count is also the byte offset.
+        let digits = &part[letters..];
+        let trimmed = digits.trim_start_matches('0');
+        if letters > 0
+            && digits.len() > 1
+            && digits.starts_with('0')
+            && !trimmed.is_empty()
+            && digits.chars().all(|c| c.is_ascii_digit())
+        {
+            return refuse(format!(
+                "has a leading zero in a row number: write '{}{}' instead of '{}'",
+                &part[..letters],
+                trimmed,
+                part
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// One cell of `sheet_view`, `'B2'`, zero-based, inside the grid.
+fn sheet_view_cell(value: &Bound<'_, PyAny>, context: &str, key: &str) -> PyResult<(u32, u16)> {
+    let text = page_setup_string(value, context, key)?;
+    reject_loose_sheet_view_reference(&text, context, key, false)?;
+    let (row, col) = crate::parse::parse_cell_ref(&text)
+        .map_err(|e| crate::errors::configuration(format!("{}: '{}': {}", context, key, e)))?;
+    if i64::from(row) > MAX_ROW_INDEX {
+        return Err(crate::errors::configuration(format!(
+            "{}: '{}' '{}' goes past Excel's last row, 1048576",
+            context, key, text
+        )));
+    }
+    Ok((row, col))
+}
+
+/// Extract `sheet_view`, how a sheet looks and behaves when the workbook is opened.
+///
+/// Every key is checked here, before the workbook exists: `set_zoom` prints a
+/// warning for a zoom outside 10-400 and keeps 100. A hidden sheet that is also
+/// active, selected or the first tab is refused here too: the writer's setters
+/// undo each other in call order (`set_active` unhides, `set_hidden` deactivates),
+/// so whichever ran last would win without a word. The rules that need every
+/// sheet of the call, or `freeze_panes`, are checked by the entry points.
+pub(crate) fn extract_sheet_view(
+    dict: &Bound<'_, pyo3::types::PyDict>,
+    context: &str,
+) -> PyResult<SheetView> {
+    reject_unknown_dict_keys(dict, context, SHEET_VIEW_KEYS)?;
+    let mut view = SheetView::default();
+
+    if let Some(v) = page_setup_value(dict, "zoom")? {
+        // Safe: bounded by 10..=400.
+        view.zoom = Some(page_setup_int(&v, context, "'zoom'", MIN_ZOOM, MAX_ZOOM)? as u16);
+    }
+    view.show_gridlines = page_setup_bool(dict, context, "show_gridlines")?;
+    view.right_to_left = page_setup_bool(dict, context, "right_to_left")?;
+    if let Some(v) = page_setup_value(dict, "view")? {
+        view.view = Some(match page_setup_string(&v, context, "view")?.as_str() {
+            "normal" => PageView::Normal,
+            "page_layout" => PageView::PageLayout,
+            "page_break_preview" => PageView::PageBreakPreview,
+            other => {
+                return Err(crate::errors::configuration(format!(
+                    "{}: 'view' must be 'normal', 'page_layout' or 'page_break_preview', got '{}'",
+                    context, other
+                )))
+            }
+        });
+    }
+    view.show_zeros = page_setup_bool(dict, context, "show_zeros")?;
+    if let Some(v) = page_setup_value(dict, "selection")? {
+        let text = page_setup_string(&v, context, "selection")?;
+        reject_loose_sheet_view_reference(&text, context, "selection", true)?;
+        let (first_row, first_col, last_row, last_col) = if text.contains(':') {
+            crate::parse::parse_cell_range(&text).map_err(|e| {
+                crate::errors::configuration(format!("{}: 'selection': {}", context, e))
+            })?
+        } else {
+            let (row, col) = sheet_view_cell(&v, context, "selection")?;
+            (row, col, row, col)
+        };
+        if i64::from(last_row) > MAX_ROW_INDEX {
+            return Err(crate::errors::configuration(format!(
+                "{}: 'selection' '{}' goes past Excel's last row, 1048576",
+                context, text
+            )));
+        }
+        view.selection = Some((first_row, first_col, last_row, last_col));
+    }
+    if let Some(v) = page_setup_value(dict, "top_left_cell")? {
+        view.top_left_cell = Some(sheet_view_cell(&v, context, "top_left_cell")?);
+    }
+    if let Some(v) = page_setup_value(dict, "freeze_panes_top_left_cell")? {
+        view.freeze_panes_top_left_cell =
+            Some(sheet_view_cell(&v, context, "freeze_panes_top_left_cell")?);
+    }
+    if let Some(v) = page_setup_value(dict, "hidden")? {
+        view.hidden = Some(if v.is_instance_of::<pyo3::types::PyString>() {
+            // Case-sensitive, as every enum string of this library.
+            let text: String = v.extract()?;
+            if text != "very_hidden" {
+                return Err(crate::errors::configuration(format!(
+                    "{}: 'hidden' must be True, False or 'very_hidden', got '{}'",
+                    context, text
+                )));
+            }
+            SheetVisibility::VeryHidden
+        } else {
+            match v.extract::<bool>() {
+                Ok(true) => SheetVisibility::Hidden,
+                Ok(false) => SheetVisibility::Visible,
+                Err(_) => {
+                    return Err(crate::errors::configuration_type(format!(
+                        "{}: 'hidden' must be a bool or 'very_hidden', got {}",
+                        context,
+                        pytype_name(&v)
+                    )))
+                }
+            }
+        });
+    }
+    view.active = page_setup_bool(dict, context, "active")?;
+    view.selected = page_setup_bool(dict, context, "selected")?;
+    view.first_tab = page_setup_bool(dict, context, "first_tab")?;
+
+    if view.is_hidden() {
+        if let Some(key) = [
+            ("active", view.active),
+            ("selected", view.selected),
+            ("first_tab", view.first_tab),
+        ]
+        .iter()
+        .find_map(|&(key, set)| (set == Some(true)).then_some(key))
+        {
+            return Err(crate::errors::configuration(format!(
+                "{}: 'hidden' and '{}' are both set, and Excel cannot show a hidden sheet as \
+                 the {}. Set one of them",
+                context,
+                key,
+                match key {
+                    "active" => "active sheet",
+                    "selected" => "selected sheet",
+                    _ => "first tab",
+                }
+            )));
+        }
+    }
+    Ok(view)
 }
 
 #[cfg(test)]

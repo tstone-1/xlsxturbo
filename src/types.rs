@@ -181,6 +181,61 @@ pub(crate) struct PageSetup {
     pub(crate) header_footer_align_with_margins: Option<bool>,
 }
 
+/// The sheet's display mode: the `view` key of `sheet_view`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PageView {
+    Normal,
+    PageLayout,
+    PageBreakPreview,
+}
+
+/// Whether a sheet is hidden: the `hidden` key of `sheet_view`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SheetVisibility {
+    Visible,
+    Hidden,
+    /// Hidden and absent from Excel's Unhide dialog.
+    VeryHidden,
+}
+
+/// How a sheet looks and behaves when the workbook is opened: the
+/// `sheet_view` option, validated at extract time.
+///
+/// Typed eagerly, like `PageSetup`: nothing in it needs a GIL-bound type, and
+/// `set_zoom` only prints to stderr for a value outside 10-400. The sheet state
+/// keys (`hidden`, `active`, `selected`, `first_tab`) are checked once more
+/// across every sheet of the call, before anything is written, by
+/// `workbook::reject_sheet_state_conflicts`. `None` everywhere is "not set".
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct SheetView {
+    /// Percent, 10-400.
+    pub(crate) zoom: Option<u16>,
+    pub(crate) show_gridlines: Option<bool>,
+    pub(crate) right_to_left: Option<bool>,
+    pub(crate) view: Option<PageView>,
+    pub(crate) show_zeros: Option<bool>,
+    /// Zero-based (first_row, first_col, last_row, last_col); the first cell is the active cell.
+    pub(crate) selection: Option<(u32, u16, u32, u16)>,
+    /// Zero-based (row, col).
+    pub(crate) top_left_cell: Option<(u32, u16)>,
+    /// Zero-based (row, col) of the first cell shown in the scrolling area of frozen panes.
+    pub(crate) freeze_panes_top_left_cell: Option<(u32, u16)>,
+    pub(crate) hidden: Option<SheetVisibility>,
+    pub(crate) active: Option<bool>,
+    pub(crate) selected: Option<bool>,
+    pub(crate) first_tab: Option<bool>,
+}
+
+impl SheetView {
+    /// True when `hidden` hides the sheet (`True` or `'very_hidden'`).
+    pub(crate) fn is_hidden(&self) -> bool {
+        matches!(
+            self.hidden,
+            Some(SheetVisibility::Hidden | SheetVisibility::VeryHidden)
+        )
+    }
+}
+
 /// Type alias for conditional format configs: column/pattern -> list of format config dicts
 pub(crate) type ConditionalFormatConfigs = IndexMap<String, Vec<HashMap<String, Py<PyAny>>>>;
 
@@ -756,6 +811,7 @@ pub(crate) struct SheetConfig {
     pub(crate) pivot_tables: Option<IndexMap<String, PivotTableConfig>>, // location -> pivot table over this frame
     pub(crate) cells: Option<Vec<CellWrite>>,
     pub(crate) page_setup: Option<PageSetup>,
+    pub(crate) sheet_view: Option<SheetView>,
 }
 
 /// Where a sheet's panes are frozen.
@@ -770,6 +826,20 @@ pub(crate) enum FreezePanes {
     Off,
     Header,
     At(u32, u16),
+}
+
+impl FreezePanes {
+    /// The cell handed to `Worksheet::set_freeze_panes`, or `None` when nothing
+    /// is frozen. `(0, 0)` is handed over as given, and the writer freezes
+    /// nothing for it.
+    pub(crate) fn cell(self, include_header: bool, startrow: u32) -> Option<(u32, u16)> {
+        match self {
+            FreezePanes::Off => None,
+            // Follows `startrow`; nothing to freeze below when no header is written.
+            FreezePanes::Header => include_header.then_some((startrow + 1, 0)),
+            FreezePanes::At(row, col) => Some((row, col)),
+        }
+    }
 }
 
 /// Scalar configuration for writing a single sheet.
@@ -827,6 +897,13 @@ impl<T> ComplexOptionValue for Vec<T> {
 impl ComplexOptionValue for PageSetup {
     fn is_empty_value(&self) -> bool {
         *self == PageSetup::default()
+    }
+}
+
+/// A `sheet_view` with no key set, the empty dict included, sets nothing.
+impl ComplexOptionValue for SheetView {
+    fn is_empty_value(&self) -> bool {
+        *self == SheetView::default()
     }
 }
 
@@ -925,6 +1002,7 @@ define_options! {
     pivot_tables: IndexMap<String, PivotTableConfig>,
     cells: Vec<CellWrite>,
     page_setup: PageSetup,
+    sheet_view: SheetView,
 }
 
 /// The complex options addressed by an absolute cell reference. On a sheet that
@@ -960,7 +1038,7 @@ pub(crate) const FRAME_BOUND_OPTIONS: &[&str] = &[
 /// The complex options that describe a whole sheet. The first entry for a sheet
 /// decides them.
 #[cfg(test)]
-pub(crate) const WHOLE_SHEET_OPTIONS: &[&str] = &["column_widths", "page_setup"];
+pub(crate) const WHOLE_SHEET_OPTIONS: &[&str] = &["column_widths", "page_setup", "sheet_view"];
 
 impl<'a> EffectiveOpts<'a> {
     /// The options of a second or later frame on a sheet.
@@ -970,8 +1048,8 @@ impl<'a> EffectiveOpts<'a> {
     /// workbook-wide `cells` or `images` is applied once per sheet, with the
     /// first entry. `column_widths` is the sheet's, decided by the first entry;
     /// the frame needs it only to know whether to estimate its widths.
-    /// `page_setup` stays as merged: only the first entry's is applied, by
-    /// `finish_sheet`, and a later entry that sets one is refused.
+    /// `page_setup` and `sheet_view` stay as merged: only the first entry's is
+    /// applied, by `finish_sheet`, and a later entry that sets one is refused.
     ///
     /// Every field is listed in exactly one of `CELL_ADDRESSED_OPTIONS`,
     /// `FRAME_BOUND_OPTIONS` and `WHOLE_SHEET_OPTIONS`, which a test enforces,

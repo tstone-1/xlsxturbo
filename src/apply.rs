@@ -13,6 +13,7 @@ mod media;
 mod page_setup;
 mod pivot;
 mod rich_text;
+mod sheet_view;
 mod sparklines;
 mod validations;
 
@@ -26,5 +27,6 @@ pub(crate) use media::{apply_checkboxes, apply_images, apply_textboxes};
 pub(crate) use page_setup::apply_page_setup;
 pub(crate) use pivot::{plan_pivot_tables, FrameArea, PivotRequest};
 pub(crate) use rich_text::apply_rich_text;
+pub(crate) use sheet_view::apply_sheet_view;
 pub(crate) use sparklines::apply_sparklines;
 pub(crate) use validations::apply_validations;

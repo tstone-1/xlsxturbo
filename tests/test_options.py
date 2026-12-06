@@ -68,6 +68,7 @@ SAMPLE_VALUES: dict[str, Any] = {
     "sparklines": {"N2": {"range": "Sheet1!A2:B2"}},
     "pivot_tables": {"Pivot!A3": {"rows": ["Name"]}},
     "page_setup": {"orientation": "landscape", "repeat_rows": 0},
+    "sheet_view": {"zoom": 150, "show_gridlines": False},
     "constant_memory": False,
     "defined_names": {"MyName": "Sheet1!$A$1"},
 }

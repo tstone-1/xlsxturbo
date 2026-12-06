@@ -78,6 +78,7 @@ from xlsxturbo.types import (
     PivotTableOptions,
     RichTextFormat,
     SheetOptions,
+    SheetViewOptions,
     SparklineOptions,
     TextboxOptions,
     ValidationOptions,
@@ -164,6 +165,9 @@ class ExportOptions:
 
     # Printing
     page_setup: PageSetupOptions | None = _UNSET
+
+    # Display
+    sheet_view: SheetViewOptions | None = _UNSET
 
     # Workbook-level: accepted by the entry points, not by a per-sheet dict.
     constant_memory: bool = _UNSET

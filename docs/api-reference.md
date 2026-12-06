@@ -180,7 +180,7 @@ usually answers the question faster than the stub does:
 | List of cell/link tuples | `hyperlinks` | Each tuple starts with a cell reference |
 | Row-keyed mapping | `row_heights` | Row index |
 | Format dictionary | `header_format`, and the nested `format` key in many options | Format property names |
-| Settings dictionary | `page_setup` | Setting names such as `orientation` or `margins` |
+| Settings dictionary | `page_setup`, `sheet_view` | Setting names such as `orientation`, `margins` or `zoom` |
 
 Two rules hold across all of them:
 

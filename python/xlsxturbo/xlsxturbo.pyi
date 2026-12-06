@@ -52,6 +52,8 @@ from xlsxturbo.types import (
     PivotValueField as PivotValueField,
     RichTextFormat as RichTextFormat,
     SheetOptions as SheetOptions,
+    SheetViewMode as SheetViewMode,
+    SheetViewOptions as SheetViewOptions,
     SparklineOptions as SparklineOptions,
     SparklineType as SparklineType,
     TextboxFont as TextboxFont,
@@ -111,6 +113,8 @@ __all__ = [
     "PivotValueField",
     "RichTextFormat",
     "SheetOptions",
+    "SheetViewMode",
+    "SheetViewOptions",
     "SparklineOptions",
     "SparklineType",
     "TextboxFont",
@@ -256,6 +260,7 @@ def df_to_xlsx(
     tab_color: str | None = None,
     compression_level: int | None = None,
     page_setup: PageSetupOptions | None = None,
+    sheet_view: SheetViewOptions | None = None,
 ) -> tuple[int, int]:
     """Convert a pandas or polars DataFrame to XLSX format.
 
@@ -296,8 +301,8 @@ def df_to_xlsx(
             row_heights, autofit, column_widths with autofit cap, conditional_formats,
             formula_columns, merged_ranges, hyperlinks, comments, validations, rich_text,
             images, checkboxes, textboxes, charts, sparklines, and cells. Plain column_widths,
-            header_format, column_formats, pivot_tables, page_setup, freeze_panes,
-            autofilter and tab_color remain supported.
+            header_format, column_formats, pivot_tables, page_setup, sheet_view,
+            freeze_panes, autofilter and tab_color remain supported.
         column_formats: Dict mapping column name patterns to format options.
             Patterns: 'prefix*', '*suffix', '*contains*', or exact match.
             First matching pattern wins (order preserved).
@@ -409,6 +414,26 @@ def df_to_xlsx(
             header_footer_align_with_margins. scale and fit_to_pages cannot be
             combined, nor fit_to_pages with page breaks.
             Example: {'orientation': 'landscape', 'fit_to_pages': (1, 0), 'repeat_rows': 0}
+        sheet_view: Dict of how the sheet looks when the workbook is opened; every key is
+            optional. Keys: zoom (10-400 percent), show_gridlines (default True),
+            right_to_left, view ('normal', 'page_layout', 'page_break_preview'),
+            show_zeros (default True), selection ('B2' or 'B2:D5'; the first cell is
+            the active cell), top_left_cell ('C10', the first cell shown),
+            freeze_panes_top_left_cell (the first cell shown in the scrolling area;
+            needs freeze_panes), hidden (True, False or 'very_hidden'), active,
+            selected, first_tab. Cells are plain references: no '$', sheet name,
+            whole column or row, leading zero or space. One sheet is active, the
+            first unless another sets active=True, and it cannot be hidden,
+            selected=False or active=False; a hidden sheet cannot be selected or the
+            first tab; first_tab=False on the first sheet needs first_tab=True on
+            another. With frozen panes, top_left_cell is refused (use
+            freeze_panes_top_left_cell), and selection and freeze_panes_top_left_cell
+            must be neither above nor left of the freeze cell;
+            freeze_panes_top_left_cell scrolls a frozen axis only (column A when no
+            column is frozen, row 1 when no row is). 'page_layout' cannot be
+            combined with freeze_panes. df_to_xlsx writes one sheet,
+            so 'hidden' is refused there.
+            Example: {'zoom': 150, 'show_gridlines': False, 'selection': 'B2'}
 
     Note:
         date/datetime values before 1900-03-01 cannot be represented as a
@@ -456,6 +481,7 @@ def dfs_to_xlsx(
     tab_color: str | None = None,
     compression_level: int | None = None,
     page_setup: PageSetupOptions | None = None,
+    sheet_view: SheetViewOptions | None = None,
 ) -> list[tuple[int, int]]:
     """Write multiple DataFrames to separate sheets in a single workbook.
 
@@ -464,7 +490,7 @@ def dfs_to_xlsx(
             Several tuples may name the same sheet: each writes its frame at its own
             ``startrow``. The frames may not overlap, and the first tuple for a sheet
             sets ``autofit``, ``freeze_panes``, ``tab_color``, ``column_widths``,
-            ``row_heights`` and ``page_setup``.
+            ``row_heights``, ``page_setup`` and ``sheet_view``.
         output_path: Path for the output XLSX file, or a binary file-like
             object (``io.BytesIO``, a file opened ``"wb"``) to write it into.
             The object is left open at its new position.
@@ -498,8 +524,8 @@ def dfs_to_xlsx(
             row_heights, autofit, column_widths with autofit cap, conditional_formats,
             formula_columns, merged_ranges, hyperlinks, comments, validations, rich_text,
             images, checkboxes, textboxes, charts, sparklines, and cells. Plain column_widths,
-            header_format, column_formats, pivot_tables, page_setup, freeze_panes,
-            autofilter and tab_color remain supported.
+            header_format, column_formats, pivot_tables, page_setup, sheet_view,
+            freeze_panes, autofilter and tab_color remain supported.
         column_formats: Dict mapping column name patterns to format options.
             Patterns: 'prefix*', '*suffix', '*contains*', or exact match.
             Every pattern must match at least one column or ValueError is raised.
@@ -590,6 +616,25 @@ def dfs_to_xlsx(
             header_footer_align_with_margins. scale and fit_to_pages cannot be
             combined, nor fit_to_pages with page breaks.
             Example: {'orientation': 'landscape', 'fit_to_pages': (1, 0), 'repeat_rows': 0}
+        sheet_view: Dict of how the sheet looks when the workbook is opened; every key is
+            optional. Keys: zoom (10-400 percent), show_gridlines (default True),
+            right_to_left, view ('normal', 'page_layout', 'page_break_preview'),
+            show_zeros (default True), selection ('B2' or 'B2:D5'; the first cell is
+            the active cell), top_left_cell ('C10', the first cell shown),
+            freeze_panes_top_left_cell (the first cell shown in the scrolling area;
+            needs freeze_panes), hidden (True, False or 'very_hidden'), active,
+            selected, first_tab. Cells are plain references: no '$', sheet name,
+            whole column or row, leading zero or space. One sheet is active, the
+            first unless another sets active=True, and it cannot be hidden,
+            selected=False or active=False; a hidden sheet cannot be selected or the
+            first tab; first_tab=False on the first sheet needs first_tab=True on
+            another. With frozen panes, top_left_cell is refused (use
+            freeze_panes_top_left_cell), and selection and freeze_panes_top_left_cell
+            must be neither above nor left of the freeze cell;
+            freeze_panes_top_left_cell scrolls a frozen axis only (column A when no
+            column is frozen, row 1 when no row is). 'page_layout' cannot be
+            combined with freeze_panes.
+            Example: {'zoom': 150, 'show_gridlines': False, 'selection': 'B2'}
 
     Note:
         date/datetime values before 1900-03-01 cannot be represented as a

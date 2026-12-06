@@ -4,8 +4,8 @@ use crate::apply::{
     apply_cells, apply_charts, apply_checkboxes, apply_column_widths,
     apply_column_widths_with_autofit_cap, apply_comments, apply_conditional_formats,
     apply_formula_columns, apply_hyperlinks, apply_images, apply_merged_ranges, apply_page_setup,
-    apply_rich_text, apply_sparklines, apply_textboxes, apply_validations, cell_writes,
-    plan_pivot_tables, table_headers, CellWriteSpan, FrameArea, PivotRequest,
+    apply_rich_text, apply_sheet_view, apply_sparklines, apply_textboxes, apply_validations,
+    cell_writes, plan_pivot_tables, table_headers, CellWriteSpan, FrameArea, PivotRequest,
 };
 use crate::errors::FileFailure;
 use crate::parse::{
@@ -14,7 +14,7 @@ use crate::parse::{
 };
 use crate::types::{
     extract_columns, is_polars_dataframe, CellValue, DateOrder, EffectiveOpts, ExtractedOptions,
-    FreezePanes, PivotTableConfig, WriteConfig,
+    PivotTableConfig, WriteConfig,
 };
 use crate::workbook::{apply_defined_names, save_to, Destination};
 use crate::write::{
@@ -891,12 +891,9 @@ fn apply_tab_color_and_freeze(
         worksheet.set_tab_color(Color::RGB(rgb));
     }
 
-    let freeze_at = match config.freeze_panes {
-        FreezePanes::Off => None,
-        // Follows `startrow`; nothing to freeze below when no header is written.
-        FreezePanes::Header => config.include_header.then_some((config.startrow + 1, 0)),
-        FreezePanes::At(row, col) => Some((row, col)),
-    };
+    let freeze_at = config
+        .freeze_panes
+        .cell(config.include_header, config.startrow);
     if let Some((row, col)) = freeze_at {
         worksheet
             .set_freeze_panes(row, col)
@@ -999,6 +996,7 @@ const CONSTANT_MEMORY_SAFE_OPTIONS: &[&str] = &[
     "column_formats",
     "pivot_tables",
     "page_setup",
+    "sheet_view",
 ];
 
 /// Emit a `RuntimeWarning` listing the features that `constant_memory` mode
@@ -1150,15 +1148,16 @@ fn apply_frame_features(
 }
 
 /// Apply the options that describe a whole sheet, once every frame on it is
-/// written: page setup, tab colour, freeze panes, column widths and autofit,
-/// row heights.
+/// written: page setup, sheet view, tab colour, freeze panes, column widths
+/// and autofit, row heights.
 ///
 /// `config` and `opts` are those of the first entry for the sheet, which is the
 /// one that decides them. `col_count` and `content_widths` cover every frame on
 /// the sheet: the widest frame, and per column the widest estimate.
 ///
 /// In constant_memory mode autofit and row heights are skipped; plain column
-/// widths, the page setup, the tab colour and the freeze panes apply.
+/// widths, the page setup, the sheet view, the tab colour and the freeze panes
+/// apply.
 pub(crate) fn finish_sheet(
     worksheet: &mut Worksheet,
     config: &WriteConfig<'_>,
@@ -1168,6 +1167,9 @@ pub(crate) fn finish_sheet(
 ) -> Result<(), String> {
     if let Some(setup) = opts.page_setup {
         apply_page_setup(worksheet, setup)?;
+    }
+    if let Some(view) = opts.sheet_view {
+        apply_sheet_view(worksheet, view)?;
     }
 
     if config.constant_memory {

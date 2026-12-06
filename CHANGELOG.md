@@ -20,6 +20,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   winning. It describes the whole sheet, works with `constant_memory=True`, and has the
   shapes `PageSetupOptions`, `PageMargins`, `PageOrientation`, `PageOrder` and `PaperName`
   in `xlsxturbo.types`. See the new Printing page.
+- `sheet_view`: a new keyword argument of `df_to_xlsx` and `dfs_to_xlsx`, and a per-sheet
+  option, that sets how a sheet looks when the workbook is opened: `zoom`,
+  `show_gridlines`, `right_to_left`, `view` (`'normal'`, `'page_layout'`,
+  `'page_break_preview'`), `show_zeros`, `selection`, `top_left_cell` and
+  `freeze_panes_top_left_cell`, and the sheet state keys `hidden` (`True` or
+  `'very_hidden'`), `active`, `selected` and `first_tab`. Every value is checked before the
+  workbook is written, including a zoom outside 10-400, which the writer would only warn
+  about. The sheet state is checked across every sheet of the call (one active sheet, never
+  hidden; one first tab) and refused with `WorkbookValidationError` where the writer would
+  silently unhide a sheet or let the last setting win. `view='page_layout'` with frozen
+  panes, and a scroll position for frozen panes without them, are refused. Beside frozen
+  panes, `top_left_cell` is refused, and `selection` and `freeze_panes_top_left_cell` must
+  lie in the scrolling area, the latter scrolling a frozen axis only. The three cell keys
+  take plain references (no `$`, sheet name, whole column or row, leading zero or space).
+  It describes the
+  whole sheet, works with `constant_memory=True`, and has the shapes `SheetViewOptions` and
+  `SheetViewMode` in `xlsxturbo.types`. See the new Sheet view page.
 - Formats: `underline` also takes a style name (`'single'`, `'double'`,
   `'single_accounting'`, `'double_accounting'`); `True` still means a single underline.
 - Formats: new keys `strikethrough` and `font_script` (`'superscript'` / `'subscript'`),

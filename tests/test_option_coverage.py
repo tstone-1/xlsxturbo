@@ -303,6 +303,14 @@ def _check_page_setup(path: str, _factory: PathFactory) -> None:
     assert 'orientation="landscape"' in xml
 
 
+def _check_sheet_view(path: str, _factory: PathFactory) -> None:
+    """The sheet view must reach the worksheet's sheetView element."""
+    xlsxturbo.df_to_xlsx(_base_df(), path, sheet_view={"zoom": 150})
+    with zipfile.ZipFile(path) as zf:
+        xml = zf.read("xl/worksheets/sheet1.xml").decode("utf-8")
+    assert 'zoomScale="150"' in xml
+
+
 # Option name -> a callable that writes a minimal workbook exercising that
 # option and asserts its observable effect. Every df_to_xlsx sheet-option
 # kwarg must have exactly one entry here (see test_coverage_map_is_complete).
@@ -336,6 +344,7 @@ COVERAGE: dict[str, Callable[[str, PathFactory], None]] = {
     "pivot_tables": _check_pivot_tables,
     "cells": _check_cells,
     "page_setup": _check_page_setup,
+    "sheet_view": _check_sheet_view,
 }
 
 

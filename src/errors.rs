@@ -197,9 +197,11 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
         &[configuration_ty],
         "The configuration is well-formed, but Excel does not permit it.\n\n\
          Raised by the workbook-level name pre-checks: two sheets claiming the same \
-         table name, and a `defined_names` entry colliding with a table name. Excel \
-         requires both kinds to be unique across a workbook, and each message names \
-         the sheet and both names involved. Workbook rules the writer only detects \
+         table name, and a `defined_names` entry colliding with a table name or with \
+         a print name `page_setup` defines. Excel requires names to be unique, and \
+         each message names the sheet and both names involved. Also raised by the \
+         sheet state rules of `sheet_view`: one active sheet, never hidden, and one \
+         first tab. Workbook rules the writer only detects \
          while serialising surface as `FileError` instead. A subclass of \
          `ConfigurationError`, and so also a `ValueError`.",
     )?;

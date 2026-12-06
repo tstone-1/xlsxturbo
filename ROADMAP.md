@@ -64,6 +64,7 @@ Power user features for richer Excel output.
 
 ### Recent Milestones
 
+- [x] Zoom, gridlines, selection and hidden or active sheets via `sheet_view` parameter (unreleased)
 - [x] Print settings via `page_setup` parameter (unreleased)
 - [x] Sparklines via `sparklines` parameter (v0.16.0)
 - [x] Native Excel charts via `charts` parameter (v0.15.0)

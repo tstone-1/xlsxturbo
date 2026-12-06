@@ -2,7 +2,7 @@
 
 use crate::errors::FileFailure;
 use crate::parse::looks_like_cell_reference;
-use crate::types::PageSetup;
+use crate::types::{PageSetup, PageView, SheetView};
 use rust_xlsxwriter::{Workbook, XlsxError};
 use std::collections::HashMap;
 use std::path::Path;
@@ -344,6 +344,207 @@ pub(crate) fn reject_print_name_collisions(
                     local_part(name)
                 ));
             }
+        }
+    }
+    Ok(())
+}
+
+/// Refuse a `sheet_view` that `freeze_panes` contradicts on the same sheet.
+///
+/// `freeze` is the cell the sheet's `freeze_panes` resolves to
+/// (`FreezePanes::cell`); `(0, 0)` and `None` freeze nothing. rust_xlsxwriter
+/// writes `view="pageLayout"` and a frozen `<pane>` side by side, although
+/// Excel offers no frozen panes in page layout view. It writes the pane's
+/// scroll position only when there are frozen panes, and drops it without a
+/// word otherwise; a scroll position inside the frozen area names a cell the
+/// scrolling pane cannot show.
+///
+/// Three more combinations are refused because how Excel shows them is
+/// unproven, and a refusal can be lifted later while an acceptance cannot be
+/// withdrawn: `top_left_cell` beside frozen panes, a scroll position along an
+/// axis that is not frozen, and a `selection` that reaches into a frozen pane
+/// (`write_panes` writes the selection into the scrolling pane only).
+pub(crate) fn reject_sheet_view_freeze_conflicts(
+    view: &SheetView,
+    freeze: Option<(u32, u16)>,
+) -> Result<(), String> {
+    let frozen = freeze.filter(|&cell| cell != (0, 0));
+    if let (Some(PageView::PageLayout), Some(_)) = (view.view, frozen) {
+        return Err(
+            "sheet_view: 'view' is 'page_layout' and freeze_panes freezes panes on this sheet, \
+             and Excel cannot show frozen panes in page layout view. Leave one of them out"
+                .to_string(),
+        );
+    }
+    if let Some((row, col)) = view.freeze_panes_top_left_cell {
+        let cell = rust_xlsxwriter::utility::row_col_to_cell(row, col);
+        let Some((freeze_row, freeze_col)) = frozen else {
+            return Err(format!(
+                "sheet_view: 'freeze_panes_top_left_cell' '{}' is the first cell shown in the \
+                 scrolling area of frozen panes, and freeze_panes freezes nothing on this sheet",
+                cell
+            ));
+        };
+        if row < freeze_row || col < freeze_col {
+            return Err(format!(
+                "sheet_view: 'freeze_panes_top_left_cell' '{}' lies in the frozen area: the \
+                 scrolling area starts at '{}', the freeze_panes cell, so the cell must be \
+                 neither above nor left of it",
+                cell,
+                rust_xlsxwriter::utility::row_col_to_cell(freeze_row, freeze_col)
+            ));
+        }
+        // Only a frozen axis is scrolled: with no column frozen the scrolling
+        // area starts in column A, with no row frozen in row 1. How Excel shows
+        // a pane scrolled along an axis that is not split is unproven.
+        if freeze_col == 0 && col != 0 {
+            return Err(format!(
+                "sheet_view: 'freeze_panes_top_left_cell' '{}' scrolls the columns, but \
+                 freeze_panes freezes no column on this sheet, and only a frozen axis can be \
+                 scrolled: with only rows frozen the cell must be in column A, such as '{}'",
+                cell,
+                rust_xlsxwriter::utility::row_col_to_cell(row, 0)
+            ));
+        }
+        if freeze_row == 0 && row != 0 {
+            return Err(format!(
+                "sheet_view: 'freeze_panes_top_left_cell' '{}' scrolls the rows, but \
+                 freeze_panes freezes no row on this sheet, and only a frozen axis can be \
+                 scrolled: with only columns frozen the cell must be in row 1, such as '{}'",
+                cell,
+                rust_xlsxwriter::utility::row_col_to_cell(0, col)
+            ));
+        }
+    }
+    if let Some((freeze_row, freeze_col)) = frozen {
+        let freeze_cell = rust_xlsxwriter::utility::row_col_to_cell(freeze_row, freeze_col);
+        // How Excel shows a window scroll position beside frozen panes is
+        // unproven; the pane has a scroll position of its own.
+        if let Some((row, col)) = view.top_left_cell {
+            return Err(format!(
+                "sheet_view: 'top_left_cell' '{}' is set and freeze_panes freezes panes on this \
+                 sheet: with frozen panes, set the first cell of the scrolling area with \
+                 'freeze_panes_top_left_cell' instead",
+                rust_xlsxwriter::utility::row_col_to_cell(row, col)
+            ));
+        }
+        // The writer puts the selection into the scrolling pane only, so a
+        // selection that reaches into a frozen pane names cells that pane
+        // cannot show.
+        if let Some((first_row, first_col, last_row, last_col)) = view.selection {
+            if first_row < freeze_row || first_col < freeze_col {
+                let selection =
+                    rust_xlsxwriter::utility::cell_range(first_row, first_col, last_row, last_col);
+                return Err(format!(
+                    "sheet_view: 'selection' '{}' reaches into the frozen panes, and the writer \
+                     puts the selection into the scrolling pane only, which starts at '{}', the \
+                     freeze_panes cell: the selection must be neither above nor left of it",
+                    selection, freeze_cell
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Refuse a combination of the sheet state keys of `sheet_view` (`hidden`,
+/// `active`, `selected`, `first_tab`) that the workbook cannot show.
+///
+/// `sheets` holds every sheet of the call in workbook order, with the
+/// `sheet_view` that applies to it. A hidden sheet that is also active,
+/// selected or the first tab of its own dict was refused by
+/// `extract_sheet_view`; this covers what needs every sheet:
+///
+/// - One sheet is active, and the first sheet when none sets `active`. With two,
+///   rust_xlsxwriter takes the last and leaves both tabs selected.
+/// - The active sheet cannot be hidden. With the first sheet hidden and no
+///   other set active, the writer unhides it at save without a word; this also
+///   keeps at least one sheet visible.
+/// - One sheet is the first tab; with two, the writer takes the last.
+/// - `False` on the sheet that is active, or the first tab, anyway cannot be
+///   shown, and neither can `selected=False` on the active sheet, which Excel
+///   always selects.
+///
+/// `keyword` is the workbook-wide `sheet_view` of `dfs_to_xlsx`, named in the
+/// message when it is what sets the key on every sheet.
+pub(crate) fn reject_sheet_state_conflicts(
+    sheets: &[(&str, Option<&SheetView>)],
+    keyword: Option<&SheetView>,
+) -> Result<(), String> {
+    let set_on = |pick: fn(&SheetView) -> Option<bool>| -> Vec<usize> {
+        sheets
+            .iter()
+            .enumerate()
+            .filter(|(_, (_, view))| view.and_then(pick) == Some(true))
+            .map(|(index, _)| index)
+            .collect()
+    };
+    let keyword_hint = |pick: fn(&SheetView) -> Option<bool>| {
+        if keyword.and_then(pick) == Some(true) {
+            ". The sheet_view keyword of dfs_to_xlsx applies to every sheet; set it in one \
+             sheet's options instead"
+        } else {
+            ""
+        }
+    };
+    let state = |index: usize| sheets[index].1;
+
+    let active = set_on(|v| v.active);
+    if let [first, second, ..] = active[..] {
+        return Err(format!(
+            "sheet_view: 'active' is True on sheets '{}' and '{}', and a workbook has one \
+             active sheet{}",
+            sheets[first].0,
+            sheets[second].0,
+            keyword_hint(|v| v.active)
+        ));
+    }
+    let first_tab = set_on(|v| v.first_tab);
+    if let [first, second, ..] = first_tab[..] {
+        return Err(format!(
+            "sheet_view: 'first_tab' is True on sheets '{}' and '{}', and a workbook has one \
+             first tab{}",
+            sheets[first].0,
+            sheets[second].0,
+            keyword_hint(|v| v.first_tab)
+        ));
+    }
+
+    // The first sheet is active unless another sheet is set active.
+    if let (None, Some(&(name, view))) = (active.first(), sheets.first()) {
+        if view.is_some_and(SheetView::is_hidden) {
+            return Err(format!(
+                "sheet_view: sheet '{}' is hidden, and with no sheet set active=True the first \
+                 sheet is the active one, which Excel cannot hide. Set active=True on a visible \
+                 sheet",
+                name
+            ));
+        }
+        if view.and_then(|v| v.active) == Some(false) {
+            return Err(format!(
+                "sheet_view: sheet '{}' sets active=False, but with no sheet set active=True \
+                 the first sheet is the active one. Set active=True on another sheet, or leave \
+                 'active' out",
+                name
+            ));
+        }
+    }
+    let active_index = active.first().copied().unwrap_or(0);
+    if state(active_index).and_then(|v| v.selected) == Some(false) {
+        return Err(format!(
+            "sheet_view: sheet '{}' sets selected=False, but it is the active sheet, which \
+             Excel always shows selected. Leave 'selected' out",
+            sheets[active_index].0
+        ));
+    }
+    if let (None, Some(&(name, view))) = (first_tab.first(), sheets.first()) {
+        if view.and_then(|v| v.first_tab) == Some(false) {
+            return Err(format!(
+                "sheet_view: sheet '{}' sets first_tab=False, but with no sheet set \
+                 first_tab=True the first sheet is the first tab. Set first_tab=True on another \
+                 sheet, or leave 'first_tab' out",
+                name
+            ));
         }
     }
     Ok(())

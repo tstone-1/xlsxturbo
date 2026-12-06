@@ -88,6 +88,8 @@ __all__ = [
     "PivotValueField",
     "RichTextFormat",
     "SheetOptions",
+    "SheetViewMode",
+    "SheetViewOptions",
     "SparklineOptions",
     "SparklineType",
     "TextboxFont",
@@ -1094,13 +1096,51 @@ class PageSetupOptions(TypedDict, total=False):
     header_footer_align_with_margins: bool  # Align header and footer with the margins, default True
 
 
+SheetViewMode = Literal["normal", "page_layout", "page_break_preview"]
+
+
+class SheetViewOptions(TypedDict, total=False):
+    """How a sheet looks and behaves when the workbook is opened. All keys are optional.
+
+    Cells are plain Excel references such as ``'B2'``, in upper or lower case:
+    no ``$`` signs, sheet name, whole column or row, leading zero or space. The
+    four sheet state keys (``hidden``, ``active``, ``selected``, ``first_tab``)
+    are checked across every sheet of the call: one sheet is active, the first
+    unless another sets ``active``, and the active sheet cannot be hidden or set
+    ``selected=False`` or ``active=False``. A hidden sheet cannot be selected or
+    the first tab, only one sheet can be the first tab, and ``first_tab=False``
+    on the first sheet needs ``first_tab=True`` on another.
+
+    With frozen panes, ``top_left_cell`` is refused (``freeze_panes_top_left_cell``
+    is the scroll position there), and ``selection`` and
+    ``freeze_panes_top_left_cell`` must be neither above nor left of the freeze
+    cell. ``freeze_panes_top_left_cell`` scrolls a frozen axis only: column A
+    when no column is frozen, row 1 when no row is. ``view='page_layout'``
+    cannot be combined with ``freeze_panes``.
+    """
+
+    zoom: int  # Percent, 10-400; default 100
+    show_gridlines: bool  # Show the cell gridlines on screen, default True
+    right_to_left: bool  # Column A on the right, for right-to-left languages
+    view: SheetViewMode  # Default 'normal'
+    show_zeros: bool  # Show zero values, default True; False shows those cells empty
+    selection: str  # 'B2' or 'B2:D5'; the first cell is the active cell
+    top_left_cell: str  # First cell shown at the top left, e.g. 'C10'; not with frozen panes
+    freeze_panes_top_left_cell: str  # First cell shown in the scrolling area; needs freeze_panes
+    hidden: bool | Literal["very_hidden"]  # 'very_hidden' is not listed in Excel's Unhide dialog
+    active: bool  # The sheet shown when the workbook opens; default the first sheet
+    selected: bool  # Tab selected (grouped) together with the active sheet's
+    first_tab: bool  # Leftmost tab shown in the tab bar; default the first sheet
+
+
 class SheetOptions(TypedDict, total=False):
     """Per-sheet options for dfs_to_xlsx. All fields are optional.
 
     For the dict/list-valued options below (column_widths, header_format,
     column_formats, conditional_formats, formula_columns, merged_ranges,
     hyperlinks, comments, validations, rich_text, images, checkboxes,
-    textboxes, charts, sparklines, pivot_tables, cells, page_setup): passing an explicitly empty dict/list for a sheet
+    textboxes, charts, sparklines, pivot_tables, cells, page_setup,
+    sheet_view): passing an explicitly empty dict/list for a sheet
     disables that global default for that sheet rather than falling back to
     it. Omitting the key entirely (or passing None) still falls back to the
     global default as before.
@@ -1144,3 +1184,4 @@ class SheetOptions(TypedDict, total=False):
     # Cell ref -> value or options
     cells: Mapping[str, str | int | float | bool | date | datetime | CellValueOptions | None] | None
     page_setup: PageSetupOptions | None  # Print settings; only the first entry for a sheet may set it
+    sheet_view: SheetViewOptions | None  # Zoom, gridlines, sheet state; only the first entry for a sheet may set it
