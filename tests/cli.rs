@@ -538,3 +538,70 @@ fn invalid_compression_level_is_a_usage_error() {
         assert!(stderr.contains("from 1 to 9"), "stderr was: {:?}", stderr);
     }
 }
+
+#[test]
+fn help_advertises_the_documented_flags() {
+    fn flags<'a>(
+        declarations: impl Iterator<Item = &'a str>,
+    ) -> std::collections::BTreeSet<&'a str> {
+        declarations
+            .flat_map(str::split_whitespace)
+            .map(|word| word.trim_end_matches(','))
+            .filter(|word| word.starts_with('-'))
+            .collect()
+    }
+    let docs = include_str!("../docs/csv-conversion.md");
+    let options = docs
+        .split_once("### Options\n")
+        .unwrap()
+        .1
+        .split("\n### ")
+        .next()
+        .unwrap();
+    let expected = flags(
+        options
+            .lines()
+            .filter_map(|line| line.strip_prefix("- `")?.split_once("`:").map(|v| v.0)),
+    );
+    let output = Command::new(bin()).arg("--help").output().unwrap();
+    assert!(output.status.success());
+    let help = String::from_utf8(output.stdout).unwrap();
+    let actual = flags(
+        help.split_once("Options:")
+            .unwrap()
+            .1
+            .lines()
+            .map(str::trim)
+            .filter(|line| line.starts_with('-')),
+    );
+    assert!(expected.contains("--compression-level"));
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn extra_positional_is_a_usage_error() {
+    let output = Command::new(bin())
+        .args(["in.csv", "out.xlsx", "extra"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+}
+
+#[test]
+fn signed_and_zero_padded_positive_compression_levels_are_accepted() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("input.csv");
+    fs::write(&input, "id,qty\n1,2\n").unwrap();
+    for level in ["+2", "002"] {
+        let output = Command::new(bin())
+            .args([input.as_os_str(), dir.path().join("out.xlsx").as_os_str()])
+            .args(["-c", level, "-v"])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr)
+            .lines()
+            .any(|line| line == "Compression: 2"));
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "OK 2 2");
+    }
+}

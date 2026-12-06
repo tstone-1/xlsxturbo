@@ -29,6 +29,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   color now emits a `RuntimeWarning` and keeps its automatic color. Previously it stayed opaque silently.
 - The per-sheet type hints now allow explicit `None` to inherit `header`, `autofit`,
   `autofilter`, `freeze_panes` and `startrow`.
+- The Python command now accepts a leading plus on a compression level, such as `-c +6`, as the Rust command does.
+- New Unix exports use the permission bits the filesystem grants a new 0644 file in the
+  destination directory. Previously a restrictive umask such as 0077 could still produce
+  a group- and world-readable workbook.
+  Replacing a file retains its existing mode.
 
 ## [1.15.0] - 2026-12-06
 

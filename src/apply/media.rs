@@ -588,31 +588,6 @@ fn build_pattern_fill(
     Ok(out)
 }
 
-/// Read a list-valued key of a nested option dict.
-fn list_field<'py>(
-    view: &OptionMap<'py, '_>,
-    key: &str,
-) -> Result<Option<Vec<Bound<'py, PyAny>>>, String> {
-    let Some(obj) = view.get(key) else {
-        return Ok(None);
-    };
-    let obj = obj.bind(view.py());
-    if obj.is_none() {
-        return Ok(None);
-    }
-    let list = crate::types::sequence_as_list(obj)
-        .map_err(|e| format!("{}: '{}': {}", view.context(), key, e))?
-        .ok_or_else(|| {
-            format!(
-                "{}: '{}' must be a list, got {}",
-                view.context(),
-                key,
-                pytype_name(obj)
-            )
-        })?;
-    Ok(Some(list.iter().collect()))
-}
-
 /// Build the `fill_gradient` of a textbox.
 ///
 /// rust_xlsxwriter only prints a warning to stderr for a stop count outside
@@ -627,7 +602,8 @@ fn build_gradient_fill(
     view.reject_unknown(&["colors", "positions", "type", "angle"])?;
     let ctx = view.context().to_string();
 
-    let colors: Vec<Color> = list_field(&view, "colors")?
+    let colors: Vec<Color> = view
+        .list("colors")?
         .ok_or_else(|| format!("{}: missing 'colors' key", ctx))?
         .iter()
         .enumerate()
@@ -651,7 +627,7 @@ fn build_gradient_fill(
         ));
     }
 
-    let positions: Vec<u8> = match list_field(&view, "positions")? {
+    let positions: Vec<u8> = match view.list("positions")? {
         Some(items) => {
             let mut positions = Vec::with_capacity(items.len());
             for (i, item) in items.iter().enumerate() {

@@ -2,12 +2,13 @@
 
 ``python/xlsxturbo/cli.py`` wraps ``csv_to_xlsx``. The Rust binary in
 ``src/main.rs`` does the same for source builds, and the two must accept the same
-options and exit with the same codes; ``TestParityWithRustBinary`` compares them.
+options and exit with the same codes. Both test suites check the documented command.
 """
 
 from __future__ import annotations
 
 import datetime as dt
+import os
 import re
 import subprocess
 import sys
@@ -140,41 +141,44 @@ class TestInstallation:
         assert result.stdout.strip() == f"xlsxturbo {xlsxturbo.__version__}"
 
 
-@pytest.mark.skipif(not repo_checkout_available(), reason="needs src/main.rs from a source checkout")
-class TestParityWithRustBinary:
-    """The Python command and ``src/main.rs`` offer the same options."""
+class TestDocumentedCommand:
+    """The Rust and Python CLI tests independently check the same public option list."""
 
-    @staticmethod
-    def rust_options() -> set[str]:
-        """The option strings clap derives from ``struct Args``.
+    @pytest.mark.skipif(not repo_checkout_available(), reason="reads the published CLI reference")
+    def test_published_flags_match_the_installed_command(self) -> None:
+        """Read flags from the real help output so parser implementation details are irrelevant."""
+        docs = (REPO_ROOT / "docs/csv-conversion.md").read_text(encoding="utf-8")
+        options = docs.split("### Options\n", 1)[1].split("\n### ", 1)[0]
+        declarations = re.findall(r"^- `([^`]+)`:", options, flags=re.MULTILINE)
+        result = subprocess.run(
+            [sys.executable, "-m", "xlsxturbo", "--help"], capture_output=True, text=True, check=True,
+            env={**os.environ, "PYTHON_COLORS": "0", "NO_COLOR": "1"},
+        )
+        lines = [line.strip().split("  ", 1)[0] for line in result.stdout.splitlines()
+                 if line.lstrip().startswith("-")]
 
-        Returns:
-            Every ``-x``/``--long-name`` the Rust binary accepts, ``--version`` and
-            ``--help`` included.
-        """
-        source = (REPO_ROOT / "src" / "main.rs").read_text(encoding="utf-8")
-        body = re.search(r"struct Args \{(.*?)\n\}", source, re.DOTALL)
-        assert body, "struct Args not found in src/main.rs"
-        options = {"-h", "--help"}
-        if "#[command(version)]" in source:
-            options |= {"-V", "--version"}
-        for attrs, field in re.findall(r"#\[arg\(([^)]*)\)\]\s*(\w+):", body.group(1)):
-            flags = {part.strip().split("=")[0].strip() for part in attrs.split(",")}
-            if "long" in flags:
-                options.add("--" + field.replace("_", "-"))
-            if "short" in flags:
-                options.add("-" + field[0])
-        assert len(options) > 4, f"parsed too few options from src/main.rs: {options}"
-        return options
+        def flags(rows: list[str]) -> set[str]:
+            return {flag for row in rows for flag in re.findall(r"(?<!\S)--?[\w-]+", row)}
 
-    def test_same_options(self) -> None:
-        """Both CLIs accept exactly the same flags."""
-        python_options = {opt for action in cli.build_parser()._actions for opt in action.option_strings}
-        assert python_options == self.rust_options()
+        assert "--compression-level" in flags(declarations)
+        assert flags(lines) == flags(declarations)
 
-    def test_same_positionals(self) -> None:
-        """Both take an input and an output path, in that order."""
-        python_positionals = [a.dest for a in cli.build_parser()._actions if not a.option_strings]
-        assert python_positionals == ["input", "output"]
-        source = (REPO_ROOT / "src" / "main.rs").read_text(encoding="utf-8")
-        assert re.search(r"struct Args \{\s*///[^\n]*\n\s*input: String,\s*///[^\n]*\n\s*output: String,", source)
+    def test_extra_positional_is_a_usage_error(self, csv_file: Path, tmp_path: Path) -> None:
+        """A third path exceeds the two documented positional arguments."""
+        result = subprocess.run(  # noqa: S603 - fixed CLI, synthetic fixture paths
+            [sys.executable, "-m", "xlsxturbo", str(csv_file), str(tmp_path / "out.xlsx"), "extra"],
+            capture_output=True, check=False,
+        )
+        assert result.returncode == 2
+
+    @pytest.mark.parametrize("level", ["+2", "002", "\N{FULLWIDTH DIGIT TWO}"])
+    def test_positive_compression_spellings(self, csv_file: Path, tmp_path: Path, level: str) -> None:
+        """Accept the binary's ASCII spellings and retain Python's decimal digits."""
+        target = tmp_path / "out.xlsx"
+        result = subprocess.run(  # noqa: S603 - fixed CLI, synthetic fixture paths
+            [sys.executable, "-m", "xlsxturbo", str(csv_file), str(target), "-c", level, "-v"],
+            capture_output=True, text=True, check=True,
+        )
+        assert "Compression: 2" in result.stderr.splitlines()
+        assert result.stdout.strip() == "OK 2 2"
+        assert active_ws(load_workbook(target))["A2"].value == 1

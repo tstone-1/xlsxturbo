@@ -179,7 +179,7 @@ pub(super) fn apply_series_style(
         series.set_invert_if_negative();
     }
 
-    if let Some(list) = list_field(view, "points")? {
+    if let Some(list) = view.list("points")? {
         let Some(count) = points else {
             return Err(format!(
                 "{}: 'points' needs a plain cell range in the values range, \
@@ -221,31 +221,6 @@ pub(super) fn apply_series_style(
     }
 
     Ok(info)
-}
-
-/// A list-valued key (`list`, `tuple` or another sequence, not `str`).
-pub(super) fn list_field<'py>(
-    view: &OptionMap<'py, '_>,
-    key: &str,
-) -> Result<Option<Vec<pyo3::Bound<'py, pyo3::PyAny>>>, String> {
-    let Some(obj) = view.get(key) else {
-        return Ok(None);
-    };
-    let bound = obj.bind(view.py());
-    if bound.is_none() {
-        return Ok(None);
-    }
-    let list = crate::types::sequence_as_list(bound)
-        .map_err(|e| format!("{}: '{}': {}", view.context(), key, e))?
-        .ok_or_else(|| {
-            format!(
-                "{}: '{}' must be a list, got {}",
-                view.context(),
-                key,
-                pytype_name(bound)
-            )
-        })?;
-    Ok(Some(list.iter().collect()))
 }
 
 const MARKER_KEYS: &[&str] = &["type", "size", "line", "border", "fill"];

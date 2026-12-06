@@ -4,9 +4,8 @@ Installed by ``pip install xlsxturbo`` as a console script, and runnable as
 ``python -m xlsxturbo``. It is a thin wrapper over :func:`xlsxturbo.csv_to_xlsx`
 and mirrors the Rust binary in ``src/main.rs`` (``cargo build --release``) flag
 for flag: the same options, the same ``OK <rows> <cols>`` line on stdout, and the
-same exit codes. ``tests/test_cli.py`` compares the two option lists, because the
-Rust binary is the one that exists without a Python install and the two must not
-drift apart.
+same exit codes. Both command suites compare their installed help output with
+the public CLI reference.
 
 Usage::
 
@@ -69,8 +68,11 @@ def _compression_level(value: str) -> int:
         argparse.ArgumentTypeError: For anything else, so it is reported as a
             usage error (exit 2), as the Rust binary reports it.
     """
-    if value.isdigit() and 1 <= int(value) <= 9:
-        return int(value)
+    digits = value.removeprefix("+")
+    if digits.isdecimal():
+        level = int(digits)
+        if 1 <= level <= 9:
+            return level
     raise argparse.ArgumentTypeError(f"must be an integer from 1 to 9, got {value!r}")
 
 

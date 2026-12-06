@@ -5,6 +5,8 @@ from __future__ import annotations
 import errno
 import os
 import stat
+import subprocess
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import ClassVar
@@ -528,13 +530,24 @@ class TestAtomicSave:
         assert stat.S_IMODE(Path(tmp_xlsx).stat().st_mode) == 0o640
 
     @pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits")
-    def test_new_file_is_group_readable(self, tmp_xlsx_factory: Callable[[str], str]) -> None:
-        """A brand-new export is readable, not locked down to the staging 0600."""
-        target = tmp_xlsx_factory(".xlsx")
-        Path(target).unlink(missing_ok=True)
-
-        xlsxturbo.df_to_xlsx(pd.DataFrame({"A": [1]}), target)
-        assert stat.S_IMODE(Path(target).stat().st_mode) & 0o044
+    @pytest.mark.parametrize("mask", [0o022, 0o027, 0o077])
+    def test_new_file_respects_the_process_umask(self, tmp_path: Path, mask: int) -> None:
+        """Compare ordinary file creation in the same directory, including any inherited ACL."""
+        csv = tmp_path / "input.csv"
+        csv.write_text("value\n1\n", encoding="utf-8")
+        target = tmp_path / "output.xlsx"
+        control = tmp_path / "control"
+        program = (
+            "import os, sys, xlsxturbo\n"
+            "os.close(os.open(sys.argv[3], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644))\n"
+            "xlsxturbo.csv_to_xlsx(sys.argv[1], sys.argv[2])"
+        )
+        subprocess.run(  # noqa: S603 - fixed Python source, synthetic fixture paths
+            [sys.executable, "-c", program, str(csv), str(target), str(control)],
+            umask=mask, capture_output=True, check=True,
+        )
+        assert stat.S_IMODE(target.stat().st_mode) == stat.S_IMODE(control.stat().st_mode)
+        assert set(tmp_path.iterdir()) == {csv, target, control}
 
     @pytest.mark.skipif(os.name == "nt", reason="symlink creation needs privileges on Windows")
     def test_symlink_destination_is_written_through(self, tmp_path: Path) -> None:

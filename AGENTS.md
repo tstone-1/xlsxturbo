@@ -55,6 +55,8 @@
 - Checkbox styles and rectangular sparkline groups: [dev-docs/testing.md](dev-docs/testing.md#checking-interactive-cells-and-in-cell-charts).
 - For multi-phase implementation work, run a deep diff review after each completed, verified phase before building the next phase on top of it.
 
+[Review decisions](dev-docs/testing.md#december-2026-review-decisions).
+
 ## Adding a Feature - the Touchpoint Checklist
 
 Read [dev-docs/adding-a-feature.md](dev-docs/adding-a-feature.md) in full before adding an option; each line here is a pointer, not the instruction.
@@ -202,4 +204,4 @@ Full text: [dev-docs/python-versions.md](dev-docs/python-versions.md#a-new-cpyth
 
 ### Two CLIs, one interface
 
-- *The wheel's `xlsxturbo` command is `python/xlsxturbo/cli.py`, not the Rust binary* -- a new option goes into both; `tests/test_cli.py::TestParityWithRustBinary` fails when their options differ. Full text: [dev-docs/cli.md](dev-docs/cli.md).
+- The Python and Rust CLIs both check their flags against the public reference. See [dev-docs/cli.md](dev-docs/cli.md).

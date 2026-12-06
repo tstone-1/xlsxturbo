@@ -57,9 +57,7 @@ struct Args {
     compression_level: u8,
 }
 
-/// Parse `--compression-level`. A named function rather than clap's
-/// `value_parser!(u8).range(1..=9)` inline, because `TestParityWithRustBinary`
-/// in `tests/test_cli.py` reads each `#[arg(...)]` only up to its first `)`.
+/// Accept the documented zip levels and report an actionable usage error.
 fn parse_compression_level(value: &str) -> Result<u8, String> {
     match value.parse::<u8>() {
         Ok(level) if (1..=9).contains(&level) => Ok(level),

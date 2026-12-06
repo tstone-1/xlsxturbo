@@ -10,35 +10,36 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use tempfile::NamedTempFile;
 
-/// Give the staged file the permissions the finished export should have.
-///
-/// A `NamedTempFile` is created 0600, so persisting it unchanged would make
-/// exports less readable than the 0644-style file `Workbook::save`'s
-/// `File::create` used to produce — enough to break a shared-drive workflow.
-/// When replacing an existing export we reuse its mode; otherwise we fall back
-/// to the usual data-file default. Best effort: a failure here affects only
-/// permissions, never contents, so it must not fail the export.
-///
-/// Note this does not consult the process umask (std exposes no race-free way
-/// to read it), so a new file under an unusually strict umask comes out more
-/// permissive than `File::create` would have made it. Replacing an existing
-/// file — the case this whole function exists for — is exact.
+/// Preserve an existing export's mode. For a new export, let the filesystem
+/// choose the mode for the usual 0644 default on an empty sibling (umask or directory ACL).
+/// The workbook itself stays private until serialization is complete.
 #[cfg(unix)]
-fn set_output_permissions(tmp: &NamedTempFile, dest: &Path) {
+fn set_output_permissions(tmp: &NamedTempFile, dest: &Path, dir: &Path) {
     use std::fs::Permissions;
     use std::os::unix::fs::PermissionsExt;
 
-    let mode = std::fs::metadata(dest)
-        .map(|m| m.permissions().mode() & 0o777)
-        .unwrap_or(0o644);
-    let _ = tmp.as_file().set_permissions(Permissions::from_mode(mode));
+    let metadata = std::fs::metadata(dest).or_else(|error| {
+        if error.kind() != std::io::ErrorKind::NotFound {
+            return Err(error);
+        }
+        tempfile::Builder::new()
+            .permissions(Permissions::from_mode(0o644))
+            .tempfile_in(dir)?
+            .as_file()
+            .metadata()
+    });
+    // If permissions cannot be determined, keep the private staging mode.
+    if let Ok(metadata) = metadata {
+        let mode = metadata.permissions().mode() & 0o777;
+        let _ = tmp.as_file().set_permissions(Permissions::from_mode(mode));
+    }
 }
 
 /// Windows counterpart: the staged file inherits the destination directory's
 /// inheritable ACEs and `persist` carries them across the rename, so there is
 /// nothing to fix up.
 #[cfg(not(unix))]
-fn set_output_permissions(_tmp: &NamedTempFile, _dest: &Path) {}
+fn set_output_permissions(_tmp: &NamedTempFile, _dest: &Path, _dir: &Path) {}
 
 /// Resolve a symlink destination to the file it points at, so an export
 /// replaces the *target* and leaves the link in place.
@@ -108,7 +109,7 @@ fn save_workbook(workbook: &mut Workbook, output_path: &str) -> Result<(), FileF
         .save_to_writer(tmp.as_file_mut())
         .map_err(|e| save_failure(&context, &e))?;
 
-    set_output_permissions(&tmp, dest);
+    set_output_permissions(&tmp, dest, dir);
 
     tmp.persist(dest)
         .map_err(|e| FileFailure::from_io(context, &e.error))?;

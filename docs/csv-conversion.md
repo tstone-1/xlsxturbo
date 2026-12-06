@@ -68,6 +68,7 @@ codes, for machines without Python: `cargo build --release` writes
 - `-c, --compression-level <LEVEL>`: Zip compression level, 1 (fastest, largest file) to 9
   (default: 6). See [Compression level](performance.md#compression-level).
 - `-v, --verbose`: Show progress information on stderr
+- `-h, --help`: Print the available options and exit
 - `-V, --version`: Print the version and exit
 
 ### Exit codes

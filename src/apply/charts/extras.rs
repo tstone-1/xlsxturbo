@@ -8,7 +8,7 @@ use super::format::{
     BoolOrDict, LineSpec,
 };
 use super::kind::{Family, Kind};
-use super::series::{list_field, SeriesInfo};
+use super::series::SeriesInfo;
 use crate::apply::media::{object_movement, MAX_OBJECT_PIXELS};
 use crate::types::{pytype_name, OptionMap};
 use pyo3::prelude::*;
@@ -356,7 +356,7 @@ fn legend_entries(
     series: &[SeriesInfo],
     combined: &[SeriesInfo],
 ) -> Result<Option<Vec<usize>>, String> {
-    let Some(list) = list_field(view, "legend_delete_series")? else {
+    let Some(list) = view.list("legend_delete_series")? else {
         return Ok(None);
     };
     let ctx = view.context();

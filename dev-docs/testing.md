@@ -140,9 +140,19 @@ index to the checkbox extension in styles.xml, with a plain Boolean in the same 
 a control. For grouped sparklines use a rectangular source. A square source produces the
 same destination count in both orientations and cannot detect a row/column mix-up.
 
-## Regression checks on saved output and repository gates
+## December 2026 review decisions
 
 - With a fixed creation timestamp, sheet-local names can still tie on both local name and formula. Reverse the input mapping and compare complete workbook bytes. Date-total checks should also exercise blanks and precision-protected integers stored as text.
 - An example can run successfully after overwriting an entire data row. The merged-title example is checked by reopening its synthetic workbook and comparing both the header and every source record.
 - Exercise the pre-push hook on synthetic Git objects through the installed hook entry point. Check intermediate commits, merged history, the complete proposed tip and tag messages. A later cleanup cannot remove content from earlier outgoing commits.
 - Enumerate the action references in the workflow before validating any SHA or version comment. A mixed fixture with one valid action and one invalid action detects a partial match.
+
+| Recommendation | Decision and verification |
+|---|---|
+| Share worksheet reference validation | Charts and sparklines use the same qualified-range parser. Textbox links share its bounded A1 parser. Ordinary placement keeps its existing error handling at the write site. Boundary tests exercise the last Excel row and the first row beyond it. |
+| Exercise both command lines | Each command suite compares real help output with the public option list and tests conversions and usage errors. The Python command also accepts the Rust command's signed positive compression levels. |
+| Check each CI requirement where it applies | The test-dependency check follows each job in execution order. The action-pin gate enumerates every remote reference before validating it. Both have a mixed valid/invalid control. Further workflow checks need a demonstrated gap. |
+| Inspect the history a push will publish | The pre-push check reads the proposed tips, new commit and tag messages, and intermediate versions of changed files. Its synthetic tests invoke the actual hook and include a clean tip over an earlier prohibited file. |
+| Reuse multi-frame sheet membership | Layout validation, table ID assignment and finalization share an index in input order. Paired exports with two interleaved frames per sheet produced identical bytes at 400 and 2,000 sheets. |
+| Respect Unix file-creation permissions | Calculate the permission bits for a new export using an empty sibling with a 0644 creation mode. The workbook stays private during serialization. Replacement preserves existing permissions. A subprocess compares the export with an ordinary control file under three umasks. |
+| Share sequence-valued option extraction | Chart points, legend exclusions and gradient-stop lists now use the same optional-sequence reader on `OptionMap`. Each feature still checks its own values. |

@@ -650,6 +650,28 @@ impl<'py, 'm> OptionMap<'py, 'm> {
             .ok_or_else(|| format!("{}: missing '{}' key", self.context, key))
     }
 
+    /// Extract a nested sequence, treating a missing key or None as absent.
+    pub(crate) fn list(&self, key: &str) -> Result<Option<Vec<Bound<'py, PyAny>>>, String> {
+        let Some(value) = self.get(key) else {
+            return Ok(None);
+        };
+        let value = value.bind(self.py);
+        if value.is_none() {
+            return Ok(None);
+        }
+        let list = sequence_as_list(value)
+            .map_err(|e| format!("{}: '{}': {}", self.context, key, e))?
+            .ok_or_else(|| {
+                format!(
+                    "{}: '{}' must be a list, got {}",
+                    self.context,
+                    key,
+                    pytype_name(value)
+                )
+            })?;
+        Ok(Some(list.iter().collect()))
+    }
+
     /// Extract an optional nested-dict field into a plain `HashMap`. Missing
     /// or `None` yields `Ok(None)`; a present non-dict value is a context-rich
     /// error naming the key and the received type.

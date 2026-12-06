@@ -537,20 +537,12 @@ fn reject_whole_sheet_options(
 /// to bottom.
 fn check_frame_layout(
     entries: &[SheetEntry<'_>],
+    sheet_members: &[Vec<usize>],
     opts: &ExtractedOptions,
     constant_memory: bool,
 ) -> PyResult<()> {
-    for (first, lead) in entries.iter().enumerate() {
-        if lead.first != first {
-            continue;
-        }
-        let members: Vec<usize> = (first..entries.len())
-            .filter(|&index| entries[index].first == first)
-            .collect();
-        if members.len() < 2 {
-            continue;
-        }
-
+    for members in sheet_members.iter().filter(|members| members.len() >= 2) {
+        let lead = &entries[members[0]];
         let filtered: Vec<usize> = members
             .iter()
             .copied()
@@ -566,7 +558,7 @@ fn check_frame_layout(
         }
 
         let mut spans = Vec::with_capacity(members.len());
-        for &index in &members {
+        for &index in members {
             let entry = &entries[index];
             let rows = dataframe_row_count(&entry.df)
                 .map_err(|e| errors::input_data(format!("sheet '{}': {}", entry.name, e)))?;
@@ -1553,6 +1545,8 @@ fn dfs_to_xlsx<'py>(
     // being written.
     let mut entries: Vec<SheetEntry<'py>> = Vec::with_capacity(sheets.len());
     let mut first_by_name: HashMap<String, usize> = HashMap::new();
+    // The slot for each first entry holds all frames on that sheet, in input order.
+    let mut sheet_members = vec![Vec::new(); sheets.len()];
 
     for (index, sheet_tuple) in sheets.into_iter().enumerate() {
         let (df, sheet_name, sheet_config) = extract_sheet_info(&sheet_tuple, index)?;
@@ -1564,6 +1558,7 @@ fn dfs_to_xlsx<'py>(
         let first = *first_by_name
             .entry(sheet_name.to_lowercase())
             .or_insert(index);
+        sheet_members[first].push(index);
         let is_first = first == index;
         if !is_first {
             reject_whole_sheet_options(&sheet_config, index, &sheet_name, first)?;
@@ -1606,11 +1601,8 @@ fn dfs_to_xlsx<'py>(
 
     // The writer assigns IDs in worksheet order, then frame order within a
     // worksheet, even when the caller interleaves entries for different sheets.
-    // Stable sorting by the first entry reproduces that order without changing
-    // the order in which frames are written.
-    let mut table_entries: Vec<_> = entries.iter().collect();
-    table_entries.sort_by_key(|entry| entry.first);
-    for entry in table_entries {
+    for &index in sheet_members.iter().flatten() {
+        let entry = &entries[index];
         // A table is only actually created when there's at least one data row
         // and one column (see the gate in `apply_frame_features`), so an
         // empty DataFrame never claims a table name here either — otherwise
@@ -1654,7 +1646,7 @@ fn dfs_to_xlsx<'py>(
         }
     }
 
-    check_frame_layout(&entries, &opts, constant_memory)?;
+    check_frame_layout(&entries, &sheet_members, &opts, constant_memory)?;
 
     // Merge per-sheet complex options with global defaults (references, no
     // cloning needed). A second or later frame on a sheet keeps the frame-bound
@@ -1735,12 +1727,6 @@ fn dfs_to_xlsx<'py>(
         let sheet_row_heights = entry.config.row_heights.as_ref().or(row_heights.as_ref());
         entry.write_config(sheet_row_heights, constant_memory)
     };
-    let last_on_sheet = |index: usize| {
-        let first = entries[index].first;
-        !entries[index + 1..]
-            .iter()
-            .any(|later| later.first == first)
-    };
 
     // Second pass: write the frames in list order, and finish a sheet as soon
     // as its last frame is on it.
@@ -1776,10 +1762,8 @@ fn dfs_to_xlsx<'py>(
         stats.push((frame.rows, frame.total_cols));
         frames.push(frame);
 
-        if last_on_sheet(index) {
-            let members: Vec<usize> = (entry.first..=index)
-                .filter(|&member| entries[member].first == entry.first)
-                .collect();
+        let members = &sheet_members[entry.first];
+        if members.last() == Some(&index) {
             let on_sheet: Vec<&FrameOutcome> = members.iter().map(|&m| &frames[m]).collect();
             let (col_count, content_widths) = sheet_extent(&on_sheet);
 
@@ -1794,7 +1778,7 @@ fn dfs_to_xlsx<'py>(
             .map_err(in_sheet)?;
             // The cell-addressed options come last, entry by entry, so that
             // `cells` can overwrite the data of any frame on the sheet.
-            for &member in &members {
+            for &member in members {
                 apply_cell_options(py, worksheet, &write_config(member), &effective[member])
                     .map_err(|e| {
                         errors::configuration(format!("sheet '{}': {}", entries[member].name, e))
