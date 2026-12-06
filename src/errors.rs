@@ -26,6 +26,19 @@ use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
 use pyo3::types::{PyDict, PyTuple, PyType};
 
+/// Report an option that cannot affect the saved workbook.
+pub(crate) fn runtime_warning(py: Python<'_>, message: String) -> Result<(), String> {
+    py.import("warnings")
+        .and_then(|warnings| {
+            warnings.call_method1(
+                "warn",
+                (message, py.get_type::<pyo3::exceptions::PyRuntimeWarning>()),
+            )
+        })
+        .map(|_| ())
+        .map_err(|e| format!("Failed to emit warning: {}", e))
+}
+
 /// The name the classes report as their `__module__`.
 ///
 /// The compiled extension is `xlsxturbo.xlsxturbo`, but `xlsxturbo/__init__.py`

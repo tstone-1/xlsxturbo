@@ -231,7 +231,8 @@ pub(super) fn parse_line(
     }
 
     let mut line = ChartLine::new();
-    if let Some(color) = color_field(&view, "color")? {
+    let color = color_field(&view, "color")?;
+    if let Some(color) = color {
         line.set_color(color);
     }
     if let Some(width) = view.non_negative_f64("width")? {
@@ -249,6 +250,12 @@ pub(super) fn parse_line(
         line.set_dash_type(dash);
     }
     if let Some(t) = int_in_range(&view, "transparency", 0, 100)? {
+        if t > 0 && color.is_none() {
+            crate::errors::runtime_warning(
+                view.py(),
+                format!("{}: line transparency is ignored with automatic color. Set 'color' to apply it", view.context()),
+            )?;
+        }
         line.set_transparency(t as u8);
     }
     Ok(LineSpec::Line(line))

@@ -960,12 +960,23 @@ class TestSparklines:
         assert group.findtext("{*}sparklines/{*}sparkline/{*}f") == ref + "A3:C3"
 
     @pytest.mark.parametrize("key", ["range", "date_range"])
-    @pytest.mark.parametrize("bad_ref", ["wrong", "A1$0:B1$0", "A$$1", "$$A1"])
+    @pytest.mark.parametrize("bad_ref", [
+        "wrong", "A1$0:B1$0", "A$$1", "$$A1", "A+2", "A1:A1048577", "$A$1048577",
+    ])
     def test_malformed_qualified_reference_names_the_key(self, tmp_xlsx: str, key: str, bad_ref: str) -> None:
         """A bad date reference cannot silently turn off the date axis."""
         options: Any = {"range": "Sheet1!A2:C2", key: "Sheet1!" + bad_ref}
         with pytest.raises(xlsxturbo.ConfigurationError, match=rf"sparklines\['D2'\]: '{key}'"):
             xlsxturbo.df_to_xlsx(pd.DataFrame({"a": [1]}), tmp_xlsx, sparklines={"D2": options})
+
+    def test_last_row_is_an_addressable_date_range(self, tmp_xlsx: str) -> None:
+        """The last row supplies the date axis for both data points."""
+        xlsxturbo.df_to_xlsx(
+            pd.DataFrame({"a": [1], "b": [2]}), tmp_xlsx,
+            sparklines={"D2": {"range": "Sheet1!A2:B2", "date_range": "Sheet1!A1048576:B1048576"}},
+        )
+        xml = ElementTree.fromstring(self._sheet_xml(tmp_xlsx))  # noqa: S314
+        assert xml.findtext(".//{*}sparklineGroup/{*}f") == "Sheet1!A1048576:B1048576"
 
     @pytest.mark.parametrize(("column_order", "locations"), [(False, "E2:E4"), (True, "E2:F2")])
     def test_group_size_must_match_the_selected_dimension(

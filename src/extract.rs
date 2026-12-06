@@ -14,7 +14,7 @@ use crate::types::{
 };
 use indexmap::IndexMap;
 use pyo3::prelude::*;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 const SHEET_OPTION_NAMES: &[&str] = &[
     "header",
@@ -462,8 +462,10 @@ pub(crate) fn extract_compression_level(value: &Bound<'_, PyAny>) -> PyResult<u8
 /// now one inside the hierarchy that names the entry.
 pub(crate) fn extract_defined_names(
     dict: &Bound<'_, pyo3::types::PyDict>,
-) -> PyResult<HashMap<String, String>> {
-    let mut names = HashMap::with_capacity(dict.len());
+) -> PyResult<BTreeMap<String, String>> {
+    // The writer sorts by local name and formula. Qualified names with the same
+    // formula tie across sheets, so give it a stable order for that tie.
+    let mut names = BTreeMap::new();
     for (key, value) in dict.iter() {
         let name: String = extract_typed!(key, "a string", "defined_names: name");
         let reference: String = extract_typed!(value, "a string", "defined_names['{}']", name);

@@ -1231,7 +1231,7 @@ class TableColumnOptions(TypedDict, total=False):
 class TableOptions(TypedDict, total=False):
     """Settings of the Excel table ``table_style`` writes for a frame. All keys are optional.
 
-    Needs ``table_style`` and the header row: a frame that writes no table refuses it.
+    Needs ``table_style`` and the header row. A frame with no data rows still validates the options and writes no table.
     A key left out keeps Excel's default, shown after it. ``{}`` changes nothing (per
     sheet it switches a workbook-wide ``table_options`` off).
     """
@@ -1268,13 +1268,13 @@ class SheetOptions(TypedDict, total=False):
     `column_widths` had been omitted.
     """
 
-    header: bool
-    autofit: bool
+    header: bool | None
+    autofit: bool | None
     table_style: str | None
-    freeze_panes: bool | tuple[int, int]  # True: below the header; (row, col): at that cell
-    autofilter: bool  # Filter buttons on the header row, without a table
+    freeze_panes: bool | tuple[int, int] | None  # True: below the header; (row, col): at that cell
+    autofilter: bool | None  # Filter buttons on the header row, without a table
     tab_color: str | None  # '#RRGGBB' or a named colour; None removes a workbook-wide colour
-    startrow: int  # Zero-based sheet row of the header; rows above stay free
+    startrow: int | None  # Zero-based sheet row of the header; rows above stay free
     # Keys: int index or '_all'. Three mappings, because a mapping is invariant in its key
     # type: `Mapping[int | str, float]` alone refuses a `dict[int, float]`.
     column_widths: Mapping[int, float] | Mapping[str, float] | Mapping[int | str, float] | None

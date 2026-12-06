@@ -981,6 +981,18 @@ class TestTotalCellFormat:
         xlsxturbo.df_to_xlsx(df, path, table_style="Medium2", table_options=options)
         assert _style(_cell(path, "A5")) == _style(_cell(path, "A2")) is not None
 
+    @pytest.mark.parametrize(
+        "value",
+        [float("nan"), float("inf"), np.float32("-inf"), 2**53 + 1, np.int64(-(2**53 + 1)), np.uint64(2**63)],
+    )
+    def test_numbers_written_as_text_or_blank_do_not_decide_the_format(self, value: Any, tmp_path: Path) -> None:
+        """SUBTOTAL ignores the text or blank, leaving a datetime as the only unit."""
+        df = pd.DataFrame({"d": [pd.Timestamp("2024-01-01"), value]}, dtype=object)
+        path = tmp_path / "t.xlsx"
+        options: TableOptions = {"total_row": True, "columns": {"d": {"total_function": "max"}}}
+        xlsxturbo.df_to_xlsx(df, path, table_style="Medium2", table_options=options)
+        assert _style(_cell(path, "A4")) == _style(_cell(path, "A2")) is not None
+
 
 class TestQuotedSheetNameInAFormula:
     """An '@' inside a quoted sheet name is part of the name, and the formula is written unchanged."""

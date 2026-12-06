@@ -180,3 +180,21 @@ class TestGeneratorParsers:
         assert not (df & csv) - {"sheet_name", "output_path", "compression_level"}, (
             "csv_to_xlsx unexpectedly shares feature options with df_to_xlsx"
         )
+
+    def test_applicability_matches_runtime_signatures(self) -> None:
+        """Compare the published combinations and totals with the installed extension."""
+        from inspect import signature
+
+        import xlsxturbo
+
+        gen = _load_generator()
+        page = gen.build_matrix()
+        multi = set(signature(xlsxturbo.dfs_to_xlsx).parameters) - {"sheets", "output_path"}
+        options = set(signature(xlsxturbo.df_to_xlsx).parameters) | multi
+        csv_only = set(signature(xlsxturbo.csv_to_xlsx).parameters) - options - {"input_path"}
+        assert {"date_order", "parallel"} <= csv_only
+        for line in page.splitlines():
+            if line.startswith("| `"):
+                name = line.split("`")[1]
+                assert (line.split("|")[-2].strip() == "n/a") == (name in csv_only or name == "constant_memory")
+        assert f"Of the {len(multi)} options accepted by `dfs_to_xlsx`" in page

@@ -471,6 +471,12 @@ class TestAnnotationsResolveOnEverySupportedPython:
         assert hints_by_shape, "no TypedDict shapes were resolved"
         assert typing.get_type_hints(types_module.SheetOptions)["table_style"] == (str | None)
 
+    def test_explicit_none_is_typed_for_inherited_scalar_options(self) -> None:
+        """The type hints admit the same inheritance sentinel as the extractor."""
+        hints = typing.get_type_hints(types_module.SheetOptions)
+        for key in ("header", "autofit", "autofilter", "startrow", "freeze_panes"):
+            assert type(None) in typing.get_args(hints[key]), key
+
     # `test_no_annotation_uses_a_pep_604_union` lived here until 1.1.0. It read
     # the source through `inspect.getsource` and failed on any `|` in an
     # annotation, because 3.9 could not evaluate one and the mistake was

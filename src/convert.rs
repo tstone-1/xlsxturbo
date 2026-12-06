@@ -29,7 +29,7 @@ use pyo3::prelude::*;
 use rayon::prelude::*;
 use rust_xlsxwriter::{Color, Format, Table, TableColumn, Workbook, Worksheet};
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::fs::File;
 
 /// A conversion failure, tagged with whether it came from the filesystem.
@@ -1320,22 +1320,14 @@ fn warn_constant_memory_skips(
     if disabled.is_empty() {
         return Ok(());
     }
-    let warnings = py
-        .import("warnings")
-        .map_err(|e| format!("Failed to import warnings: {}", e))?;
-    let msg = format!(
-        "sheet '{}': constant_memory=True disables these features: {}",
-        sheet_name,
-        disabled.join(", ")
-    );
-    let runtime_warning = py
-        .import("builtins")
-        .and_then(|b| b.getattr("RuntimeWarning"))
-        .map_err(|e| format!("Failed to get RuntimeWarning: {}", e))?;
-    warnings
-        .call_method1("warn", (msg, runtime_warning))
-        .map_err(|e| format!("Failed to emit warning: {}", e))?;
-    Ok(())
+    crate::errors::runtime_warning(
+        py,
+        format!(
+            "sheet '{}': constant_memory=True disables these features: {}",
+            sheet_name,
+            disabled.join(", ")
+        ),
+    )
 }
 
 /// Apply the features bound to one frame's position, after its data is written:
@@ -1618,7 +1610,7 @@ pub(crate) fn apply_cell_options(
 /// on every function between the binding and the save.
 #[derive(Clone, Copy)]
 pub(crate) struct WorkbookOptions<'a> {
-    pub(crate) defined_names: Option<&'a HashMap<String, String>>,
+    pub(crate) defined_names: Option<&'a BTreeMap<String, String>>,
     /// Zip compression level, already validated to 1..=9; `None` is the
     /// writer's default, 6.
     pub(crate) compression_level: Option<u8>,

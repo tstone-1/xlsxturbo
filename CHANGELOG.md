@@ -17,6 +17,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   such as `collections.UserList`, which previously exposed them in logs.
 - Filesystem errors retain their `errno` when sent between Python processes. Windows
   disk-full errors now set `errno.ENOSPC` so callers can handle them consistently.
+- With a fixed creation timestamp, equal sheet-scoped names referring to the same range
+  now have a stable order across exports. Previously the same inputs could yield different files.
+- Table date totals retain their format when the column also contains non-finite floats
+  written as blanks or precision-protected integers written as text. Previously those
+  inputs could display the total as a serial number.
+- A signed row such as `A+2` previously addressed A2. Malformed references and
+  out-of-grid sparkline date ranges and textbox links now raise configuration errors.
+- Chart size validation now applies the documented scaled-size cap to default dimensions
+  selected with zero. A chart line that requests nonzero transparency without an explicit
+  color now emits a `RuntimeWarning` and keeps its automatic color. Previously it stayed opaque silently.
+- The per-sheet type hints now allow explicit `None` to inherit `header`, `autofit`,
+  `autofilter`, `freeze_panes` and `startrow`.
 
 ## [1.15.0] - 2026-12-06
 

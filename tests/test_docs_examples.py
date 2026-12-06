@@ -249,3 +249,21 @@ def test_the_tables_are_current() -> None:
         assert re.search(rf"\b{re.escape(name)}\b", everything), f"no example uses the seeded name {name!r}"
     for name in (*CSV_INPUTS, *IMAGE_INPUTS):
         assert name in everything, f"no example reads {name}"
+
+
+def test_merged_title_example_preserves_the_frame(example_directory: Path) -> None:
+    """Both title rows precede the header and every source record in the saved example."""
+    from openpyxl import load_workbook
+
+    blocks = python_blocks((DOCS / "formatting.md").read_text(encoding="utf-8"))
+    example, = (code for code in blocks if "Q4 Sales Report" in code)
+    scope = seeded_namespace()
+    run_block(example, scope, "formatting.md merged title")
+    frame = scope["df"]
+    book = load_workbook(example_directory / "report.xlsx", read_only=True)
+    try:
+        rows = list(book["Sheet1"].values)
+        assert [row[0] for row in rows[:2]] == ["Q4 Sales Report", "Regional Data"]
+        assert rows[2:] == [tuple(frame.columns), *frame.itertuples(index=False, name=None)]
+    finally:
+        book.close()

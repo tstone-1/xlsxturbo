@@ -62,6 +62,10 @@ they identify the offending entry rather than just the option family:
 xlsxturbo.ConfigurationError: comments['B2']: unknown option 'txt'. Valid: text, author, visible, width, height, font_name, font_size, bg_color, show_author_prefix, alt_text
 ```
 
+An A1 reference uses ASCII column letters and unsigned row digits. A signed row such as
+`A+2` raises `ConfigurationError`. A chart or sparkline range and a textbox `text_link`
+must address cells within Excel's grid, ending at `XFD1048576`.
+
 ### Existing `except ValueError` and `except TypeError` still work
 
 The hierarchy arrived in 0.19.0 and changed nothing about which builtin any given failure

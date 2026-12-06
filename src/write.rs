@@ -147,11 +147,11 @@ fn write_int(
     col: u16,
     val: i64,
     fmt: Option<&Format>,
-) -> Result<(), String> {
+) -> Result<WrittenAs, String> {
     if int_fits_f64(val.unsigned_abs()) {
-        write_num(worksheet, row, col, val as f64, fmt)
+        write_num(worksheet, row, col, val as f64, fmt).map(|()| WrittenAs::Number)
     } else {
-        write_str(worksheet, row, col, val.to_string(), fmt)
+        write_str(worksheet, row, col, val.to_string(), fmt).map(|()| WrittenAs::Other)
     }
 }
 
@@ -161,11 +161,11 @@ fn write_uint(
     col: u16,
     val: u64,
     fmt: Option<&Format>,
-) -> Result<(), String> {
+) -> Result<WrittenAs, String> {
     if int_fits_f64(val) {
-        write_num(worksheet, row, col, val as f64, fmt)
+        write_num(worksheet, row, col, val as f64, fmt).map(|()| WrittenAs::Number)
     } else {
-        write_str(worksheet, row, col, val.to_string(), fmt)
+        write_str(worksheet, row, col, val.to_string(), fmt).map(|()| WrittenAs::Other)
     }
 }
 
@@ -176,11 +176,11 @@ fn write_float(
     col: u16,
     val: f64,
     fmt: Option<&Format>,
-) -> Result<(), String> {
+) -> Result<WrittenAs, String> {
     if val.is_nan() || val.is_infinite() {
-        write_str(worksheet, row, col, "", fmt)
+        write_str(worksheet, row, col, "", fmt).map(|()| WrittenAs::Other)
     } else {
-        write_num(worksheet, row, col, val, fmt)
+        write_num(worksheet, row, col, val, fmt).map(|()| WrittenAs::Number)
     }
 }
 
@@ -295,7 +295,7 @@ pub(crate) fn write_py_value_with_format(
 
     if let Ok(i) = value.cast::<PyInt>() {
         if let Ok(val) = i.extract::<i64>() {
-            return write_int(worksheet, row, col, val, column_format).map(|()| WrittenAs::Number);
+            return write_int(worksheet, row, col, val, column_format);
         }
         let s = i
             .str()
@@ -306,8 +306,7 @@ pub(crate) fn write_py_value_with_format(
 
     if let Ok(f) = value.cast::<PyFloat>() {
         if let Ok(val) = f.extract::<f64>() {
-            return write_float(worksheet, row, col, val, column_format)
-                .map(|()| WrittenAs::Number);
+            return write_float(worksheet, row, col, val, column_format);
         }
     }
 
@@ -471,11 +470,11 @@ pub(crate) fn write_py_value_with_format(
 
     // numpy scalar int (before f64 to avoid precision loss).
     if let Ok(val) = value.extract::<i64>() {
-        return write_int(worksheet, row, col, val, column_format).map(|()| WrittenAs::Number);
+        return write_int(worksheet, row, col, val, column_format);
     }
 
     if let Ok(val) = value.extract::<u64>() {
-        return write_uint(worksheet, row, col, val, column_format).map(|()| WrittenAs::Number);
+        return write_uint(worksheet, row, col, val, column_format);
     }
 
     // NumPy complex scalars implement float() by discarding the imaginary part.
@@ -494,7 +493,7 @@ pub(crate) fn write_py_value_with_format(
 
     // numpy scalar float.
     if let Ok(val) = value.extract::<f64>() {
-        return write_float(worksheet, row, col, val, column_format).map(|()| WrittenAs::Number);
+        return write_float(worksheet, row, col, val, column_format);
     }
 
     let s = value

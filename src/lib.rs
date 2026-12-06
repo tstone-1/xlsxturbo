@@ -50,7 +50,7 @@ use workbook::{
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 use rust_xlsxwriter::Workbook;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 fn path_arg_to_string(value: &Bound<'_, PyAny>, param_name: &str) -> PyResult<String> {
     if let Ok(path) = value.extract::<String>() {
@@ -198,7 +198,7 @@ fn require_dict<'py>(
 /// Extract the `defined_names` kwarg from any mapping.
 fn extract_defined_names_kwarg(
     value: Option<&Bound<'_, PyAny>>,
-) -> PyResult<Option<HashMap<String, String>>> {
+) -> PyResult<Option<BTreeMap<String, String>>> {
     match value {
         Some(v) if !v.is_none() => require_dict(v, "defined_names")
             .and_then(|d| extract::extract_defined_names(&d))
@@ -783,7 +783,7 @@ fn csv_to_xlsx(
 ///                  (-2147483648..=2147483647); a value outside that range raises
 ///                  ValueError naming the field and range.
 ///     rich_text: Dict mapping cell refs to lists of formatted text segments (default: None).
-///                Example: {"A1": [("Bold text", {"bold": True}), (" normal text",)]}
+///                Example: {"A1": [("Bold text", {"bold": True}), " normal text"]}
 ///     images: Dict mapping cell refs to image paths or config dicts; a config dict takes the
 ///             image from path or, as bytes, from data (default: None).
 ///             Example: {"A1": "logo.png"} or {"A1": {"path": "logo.png", "scale_width": 0.5}}
@@ -917,8 +917,8 @@ fn csv_to_xlsx(
 ///                 password is Excel's legacy 16-bit hash, not security: anyone with
 ///                 the file can remove it. No error message quotes a password.
 ///     table_options: Settings of the Excel table table_style writes (default: None).
-///                    Needs table_style and the header row; a frame that writes no
-///                    table refuses it. Keys: total_row (a total row below the
+///                    Needs table_style and the header row. A frame with no data rows
+///                    still validates the options and writes no table. Keys: total_row (a total row below the
 ///                    data), columns (dict of column name or pattern, matched as
 ///                    column_formats matches, to {"total_function": ...} or
 ///                    {"total_label": ...}; needs total_row), banded_rows (default
@@ -1371,8 +1371,8 @@ fn version() -> &'static str {
 ///                 password is Excel's legacy 16-bit hash, not security: anyone with
 ///                 the file can remove it. No error message quotes a password.
 ///     table_options: Settings of the Excel table table_style writes (default: None).
-///                    Needs table_style and the header row; a frame that writes no
-///                    table refuses it. Keys: total_row (a total row below the
+///                    Needs table_style and the header row. A frame with no data rows
+///                    still validates the options and writes no table. Keys: total_row (a total row below the
 ///                    data), columns (dict of column name or pattern, matched as
 ///                    column_formats matches, to {"total_function": ...} or
 ///                    {"total_label": ...}; needs total_row), banded_rows (default

@@ -222,6 +222,24 @@ class TestCreated:
         assert {name for name in a if a[name] != b[name]} == set()
         assert first.read_bytes() == second.read_bytes()
 
+    def test_scoped_names_with_equal_formulas_are_reproducible(self, tmp_path: Path) -> None:
+        """Local names can share both the name and formula across scopes."""
+        from xml.etree import ElementTree
+
+        frames = [(_frame(), f"Sheet{i}") for i in range(8)]
+        names = {f"{sheet}!Rate": "=Sheet0!$A$2" for _, sheet in frames}
+        props: DocumentProperties = {"created": datetime(2024, 1, 1, tzinfo=UTC)}
+        first = tmp_path / "first.xlsx"
+        second = tmp_path / "second.xlsx"
+        xlsxturbo.dfs_to_xlsx(frames, first, defined_names=names, properties=props)
+        xlsxturbo.dfs_to_xlsx(frames, second, defined_names=dict(reversed(names.items())), properties=props)
+        workbook = ElementTree.fromstring(_part(first, "xl/workbook.xml"))  # noqa: S314 - our own output
+        scoped = workbook.findall(".//{*}definedName")
+        assert [(n.get("name"), n.get("localSheetId"), n.text) for n in scoped] == [
+            ("Rate", str(i), "Sheet0!$A$2") for i in range(len(frames))
+        ]
+        assert first.read_bytes() == second.read_bytes()
+
     def test_control_differs_without_created(self, tmp_path: Path) -> None:
         """Without created, core.xml differs across a clock second: the test above can fail."""
         first = tmp_path / "first.xlsx"

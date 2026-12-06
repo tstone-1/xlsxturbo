@@ -1,6 +1,9 @@
 //! Image, checkbox, and textbox application helpers.
 
-use crate::parse::{parse_cell_ref, parse_color_enum, parse_column_format, WithOptionContext};
+use crate::parse::{
+    parse_anchored_cell_ref, parse_cell_ref, parse_color_enum, parse_column_format,
+    WithOptionContext,
+};
 use crate::types::{pytype_name, CheckboxConfig, ImageConfig, OptionMap, TextboxConfig};
 use indexmap::IndexMap;
 use pyo3::prelude::*;
@@ -761,17 +764,7 @@ fn check_text_link(context: &str, link: &str) -> Result<(), String> {
     if sheet.is_some_and(|s| s.is_empty() || s == "''") {
         return Err(bad());
     }
-    // At most one `$` before the column letters and one before the row digits.
-    let rest = cell.strip_prefix('$').unwrap_or(cell);
-    let digits = rest
-        .find(|c: char| c.is_ascii_digit())
-        .unwrap_or(rest.len());
-    let (letters, row) = rest.split_at(digits);
-    let letters = letters.strip_suffix('$').unwrap_or(letters);
-    if letters.contains('$') || parse_cell_ref(&format!("{letters}{row}")).is_err() {
-        return Err(bad());
-    }
-    Ok(())
+    parse_anchored_cell_ref(cell).map(|_| ()).map_err(|_| bad())
 }
 
 /// Keys that describe a textbox outline; `show_line: False` removes it.

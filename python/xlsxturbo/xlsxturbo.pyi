@@ -480,8 +480,8 @@ def df_to_xlsx(
             No error message quotes a password.
             Example: {'password': 'x', 'autofilter': True, 'unprotected_ranges': ['B2:B9']}
         table_options: Settings of the Excel table table_style writes (default: None).
-            Needs table_style and the header row; a frame that writes no table
-            refuses it. Keys: total_row (a total row below the data), columns (dict
+            Needs table_style and the header row. A frame with no data rows
+            still validates the options and writes no table. Keys: total_row (a total row below the data), columns (dict
             of column name or pattern, matched as column_formats matches, to
             {'total_function': ...} or {'total_label': ...}; needs total_row),
             banded_rows (default True), banded_columns, first_column, last_column,
@@ -735,8 +735,8 @@ def dfs_to_xlsx(
             No error message quotes a password.
             Example: {'password': 'x', 'autofilter': True, 'unprotected_ranges': ['B2:B9']}
         table_options: Settings of the Excel table table_style writes (default: None).
-            Needs table_style and the header row; a frame that writes no table
-            refuses it. Keys: total_row (a total row below the data), columns (dict
+            Needs table_style and the header row. A frame with no data rows
+            still validates the options and writes no table. Keys: total_row (a total row below the data), columns (dict
             of column name or pattern, matched as column_formats matches, to
             {'total_function': ...} or {'total_label': ...}; needs total_row),
             banded_rows (default True), banded_columns, first_column, last_column,

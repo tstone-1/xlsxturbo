@@ -73,7 +73,8 @@ appears:
 
 - **line** (`line`, or its alias `border`): `color`, `width` (points, 0-1584), `dash_type`
   (`solid`, `round_dot`, `square_dot`, `dash`, `dash_dot`, `long_dash`, `long_dash_dot`,
-  `long_dash_dot_dot`), `transparency` (0-100), `none` (`True` removes the line)
+  `long_dash_dot_dot`), `transparency` (0-100), `none` (`True` removes the line).
+  With automatic color, a transparency above zero emits a `RuntimeWarning` and the line stays opaque. Set `color` to apply the transparency.
 - **fill** (`fill`): `color`, `transparency` (0-100), `none` (`True` removes the fill).
   A fill needs `color` unless `none` is set
 - **font**: `name`, `size` (points, 1-4000), `bold`, `italic`, `underline`, `strikethrough`,
@@ -254,7 +255,8 @@ xlsxturbo.df_to_xlsx(df, "chart_level.xlsx",
 - `object_movement`: `move_and_size`, `move_but_dont_size`, `dont_move_or_size`,
   `move_and_size_after`
 - `scale_width`, `scale_height` (numbers above 0): multiply the size; the scaled chart may be
-  at most 100,000 pixels wide and high
+  at most 100,000 pixels wide and high. A zero width or height uses the default dimension
+  (480 pixels wide, 288 pixels high)
 - `data_table` (dict, area, bar, column, line and stock charts): `show_horizontal_borders`,
   `show_vertical_borders`, `show_outline_borders`, `show_legend_keys` (bools), `font`.
   Giving it shows the table; it cannot be combined with `show_data_table: False`

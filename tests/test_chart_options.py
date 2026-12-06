@@ -1347,6 +1347,18 @@ REFUSED: dict[str, tuple[dict[str, Any], str]] = {
         plain_chart("column", width=1000, scale_width=100.01),
         r"charts\['F2'\]: 'scale_width' 100\.01 makes the chart 100010 pixels wide",
     ),
+    "scale_width_counts_default_when_width_is_zero": (
+        plain_chart("column", width=0, scale_width=208.34),
+        r"'scale_width' 208\.34 makes the chart 100003\.\d+ pixels wide",
+    ),
+    "scale_height_counts_default_when_height_is_zero": (
+        plain_chart("column", height=0, scale_height=347.23),
+        r"'scale_height' 347\.23 makes the chart 100002\.\d+ pixels high",
+    ),
+    "values_range_outside_sheet": (
+        plain_chart("line", values_range="Sheet1!A1048576:A1048577"),
+        r"'values_range': .*exceeds Excel's last row",
+    ),
     "title_font_without_title": (
         plain_chart("column", title_font={"size": 12}),
         r"charts\['F2'\]: 'title_font' needs 'title'",
@@ -1444,6 +1456,23 @@ class TestRefusedValues:
 
 class TestCombinations:
     """Behaviour that a single fragment cannot show."""
+
+    @pytest.mark.parametrize("chart", [
+        series_chart("line", line={"transparency": 50}),
+        plain_chart("line", y_axis={"major_gridlines_line": {"transparency": 50}}),
+    ])
+    def test_automatic_line_color_warns_when_opacity_cannot_be_applied(self, chart: Any, tmp_xlsx: str) -> None:
+        """The export still succeeds with the original automatic color."""
+        with pytest.warns(RuntimeWarning, match="line transparency is ignored with automatic color"):
+            _write(tmp_xlsx, chart)
+        assert "<a:alpha" not in _part(tmp_xlsx, CHART)
+
+    def test_default_line_color_can_remain_opaque(self, tmp_xlsx: str) -> None:
+        """Zero transparency preserves the line's default color and opacity."""
+        _write(tmp_xlsx, series_chart("line", line={"width": 2}))
+        opaque = _part(tmp_xlsx, CHART)
+        _write(tmp_xlsx, series_chart("line", line={"width": 2, "transparency": 0}))
+        assert _part(tmp_xlsx, CHART) == opaque
 
     def test_combined_series_is_numbered_after_the_primary_series(self, tmp_xlsx: str) -> None:
         """The combined chart's series continue the primary chart's index."""
@@ -1553,6 +1582,7 @@ class TestChartSizeLimit:
         [
             # 208.33 x 480 = 99,998.4 px from F2 (col 5), at 64 px per column.
             (plain_chart("column", scale_width=208.33), 5 + 99998 // 64),
+            (plain_chart("column", width=0, scale_width=208.33), 5 + 99998 // 64),
             (plain_chart("column", width=1000, scale_width=100), 5 + 100000 // 64),
         ],
     )

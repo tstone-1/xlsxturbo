@@ -105,6 +105,22 @@ fn addresses(digits: &str, max_1based: u32) -> bool {
 
 /// Parse a cell reference like "A1" into (row, col) - 0-based
 pub(crate) fn parse_cell_ref(cell_ref: &str) -> Result<(u32, u16), String> {
+    parse_a1(cell_ref, false)
+}
+
+/// A formula reference can anchor its column and row with '$'. Its row
+/// must exist because some drawing writers store references verbatim.
+pub(crate) fn parse_anchored_cell_ref(cell_ref: &str) -> Result<(u32, u16), String> {
+    let (row, col) = parse_a1(cell_ref, true)?;
+    if row >= MAX_ROW_1BASED {
+        return Err(format!(
+            "Cell '{cell_ref}' exceeds Excel's last row ({MAX_ROW_1BASED})"
+        ));
+    }
+    Ok((row, col))
+}
+
+fn parse_a1(cell_ref: &str, allow_anchors: bool) -> Result<(u32, u16), String> {
     // ASCII-only fold: `to_uppercase` maps `ß` to `SS` and `ı` (dotless i) to
     // `I`, so `"ß1"` was accepted as column SS and `"ı1"` as I1. With an ASCII
     // fold a non-ASCII letter stays as it is and fails the letter check below
@@ -115,10 +131,12 @@ pub(crate) fn parse_cell_ref(cell_ref: &str) -> Result<(u32, u16), String> {
     }
 
     // Find where letters end and numbers begin
-    let col_end = cell_ref
-        .chars()
-        .take_while(|c| c.is_ascii_alphabetic())
-        .count();
+    let body = if allow_anchors {
+        cell_ref.strip_prefix('$').unwrap_or(&cell_ref)
+    } else {
+        &cell_ref
+    };
+    let col_end = body.chars().take_while(|c| c.is_ascii_alphabetic()).count();
     if col_end == 0 {
         return Err(format!(
             "Invalid cell reference '{}': no column letters",
@@ -126,8 +144,12 @@ pub(crate) fn parse_cell_ref(cell_ref: &str) -> Result<(u32, u16), String> {
         ));
     }
 
-    let col_str = &cell_ref[..col_end];
-    let row_str = &cell_ref[col_end..];
+    let (col_str, row_str) = body.split_at(col_end);
+    let row_str = if allow_anchors {
+        row_str.strip_prefix('$').unwrap_or(row_str)
+    } else {
+        row_str
+    };
 
     if row_str.is_empty() {
         return Err(format!(
@@ -154,9 +176,11 @@ pub(crate) fn parse_cell_ref(cell_ref: &str) -> Result<(u32, u16), String> {
     let col = col_u32 as u16;
 
     // Parse row number (Excel rows are 1-based, so must be >= 1)
-    let row_1based: u32 = row_str
-        .parse::<u32>()
-        .map_err(|_| format!("Invalid row number in cell reference '{}'", cell_ref))?;
+    let invalid_row = || format!("Invalid row number in cell reference '{}'", cell_ref);
+    if !row_str.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(invalid_row());
+    }
+    let row_1based: u32 = row_str.parse().map_err(|_| invalid_row())?;
 
     if row_1based == 0 {
         return Err(format!(
@@ -173,6 +197,22 @@ pub(crate) fn parse_cell_ref(cell_ref: &str) -> Result<(u32, u16), String> {
 
 /// Parse a cell range like "A1:D1" into (first_row, first_col, last_row, last_col) - 0-based
 pub(crate) fn parse_cell_range(range_str: &str) -> Result<(u32, u16, u32, u16), String> {
+    parse_range_with(range_str, parse_cell_ref)
+}
+
+/// Parse a single cell or range used in a chart or sparkline formula.
+pub(crate) fn parse_anchored_range(range_str: &str) -> Result<(u32, u16, u32, u16), String> {
+    if range_str.contains(':') {
+        parse_range_with(range_str, parse_anchored_cell_ref)
+    } else {
+        parse_anchored_cell_ref(range_str).map(|(r, c)| (r, c, r, c))
+    }
+}
+
+fn parse_range_with(
+    range_str: &str,
+    parse: fn(&str) -> Result<(u32, u16), String>,
+) -> Result<(u32, u16, u32, u16), String> {
     let parts: Vec<&str> = range_str.split(':').collect();
     if parts.len() != 2 {
         return Err(format!(
@@ -181,8 +221,8 @@ pub(crate) fn parse_cell_range(range_str: &str) -> Result<(u32, u16, u32, u16), 
         ));
     }
 
-    let (first_row, first_col) = parse_cell_ref(parts[0])?;
-    let (last_row, last_col) = parse_cell_ref(parts[1])?;
+    let (first_row, first_col) = parse(parts[0])?;
+    let (last_row, last_col) = parse(parts[1])?;
 
     if first_row > last_row || first_col > last_col {
         return Err(format!(

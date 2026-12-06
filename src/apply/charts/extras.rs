@@ -201,7 +201,11 @@ pub(super) fn apply_extras(
             }
             // Checked here, before the writer places the chart: a huge scale
             // makes its column walk run for minutes (see MAX_OBJECT_PIXELS).
-            let size = view.u32(size_key)?.unwrap_or(default_size);
+            // The writer keeps its default when set_width/set_height receives zero.
+            let size = view
+                .u32(size_key)?
+                .filter(|&n| n != 0)
+                .unwrap_or(default_size);
             let pixels = scale * f64::from(size);
             if pixels > f64::from(MAX_OBJECT_PIXELS) {
                 return Err(format!(

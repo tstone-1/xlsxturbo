@@ -264,8 +264,10 @@ def build_matrix() -> str:
     ]
 
     for option in ordered:
-        if option == "constant_memory":
-            # The switch itself is not one of the things it switches off.
+        if option == "constant_memory" or not any(
+            option in params and "constant_memory" in params for params in signatures.values()
+        ):
+            # A CSV-only option cannot be combined with this switch.
             cm = "n/a"
         elif option in cm_disabled:
             cm = "skipped"
@@ -285,6 +287,7 @@ def build_matrix() -> str:
             f"| {cm} |"
         )
 
+    multi_options = set(signatures["dfs_to_xlsx"]) - NON_OPTION_PARAMS
     csv_only = [p for p in signatures["csv_to_xlsx"] if p not in NON_OPTION_PARAMS]
     lines += [
         "",
@@ -301,8 +304,8 @@ def build_matrix() -> str:
         "everything else does, which streaming output cannot do. A new option defaults to skipped,",
         "so this list only grows deliberately.",
         "",
-        f"Of the {len(ordered)} options, {len(per_sheet)} can be overridden per sheet in `dfs_to_xlsx`. The rest are",
-        "workbook-wide.",
+        f"Of the {len(multi_options)} options accepted by `dfs_to_xlsx`, {len(per_sheet & multi_options)} can be",
+        f"overridden per sheet. The other {len(multi_options - per_sheet)} apply workbook-wide.",
         "",
     ]
     return "\n".join(lines)

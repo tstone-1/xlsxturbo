@@ -532,6 +532,15 @@ jobs:
       # Dependabot bumps the SHA but rewrites the comment only when it matches
       # the tag being replaced, so a stale label survives a fully green build --
       # which is how `# v4` ended up labelling v5.0.0 here.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Install workflow YAML parser
+        run: |
+          python .github/scripts/pip_bootstrap.py
+          pip install pyyaml
+
       - name: Check action pin comments match their SHAs
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

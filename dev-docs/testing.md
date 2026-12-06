@@ -139,3 +139,10 @@ A checkbox and an ordinary Boolean cell both read as True or False. Follow the c
 index to the checkbox extension in styles.xml, with a plain Boolean in the same workbook as
 a control. For grouped sparklines use a rectangular source. A square source produces the
 same destination count in both orientations and cannot detect a row/column mix-up.
+
+## Regression checks on saved output and repository gates
+
+- With a fixed creation timestamp, sheet-local names can still tie on both local name and formula. Reverse the input mapping and compare complete workbook bytes. Date-total checks should also exercise blanks and precision-protected integers stored as text.
+- An example can run successfully after overwriting an entire data row. The merged-title example is checked by reopening its synthetic workbook and comparing both the header and every source record.
+- Exercise the pre-push hook on synthetic Git objects through the installed hook entry point. Check intermediate commits, merged history, the complete proposed tip and tag messages. A later cleanup cannot remove content from earlier outgoing commits.
+- Enumerate the action references in the workflow before validating any SHA or version comment. A mixed fixture with one valid action and one invalid action detects a partial match.

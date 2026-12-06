@@ -558,9 +558,12 @@ class TestTextboxOptions:
         """Key text_link is the shape's textlink formula, without the leading '='."""
         assert '<xdr:sp macro="" textlink="Sheet1!$A$2">' in self._drawing(tmp_path, text_link="=Sheet1!$A$2")
         assert '<xdr:sp macro="" textlink="A2">' in self._drawing(tmp_path, text_link="A2")
+        assert 'textlink="Sheet1!$XFD$1048576"' in self._drawing(tmp_path, text_link="Sheet1!$XFD$1048576")
         assert '<xdr:sp macro="" textlink="">' in self._drawing(tmp_path)
 
-    @pytest.mark.parametrize("link", ["A0", "Sheet1!", "!A1", "A1:B2", "$$A1", "A$$1", "hello"])
+    @pytest.mark.parametrize("link", [
+        "A0", "Sheet1!", "!A1", "A1:B2", "$$A1", "A$$1", "hello", "Sheet1!$A$1048577", "A+2",
+    ])
     def test_text_link_is_validated(self, tmp_path: Path, link: str) -> None:
         """Anything but one cell reference is refused.
 

@@ -50,8 +50,8 @@ drift from the implementation -- see `scripts/gen_capability_matrix.py`.
 | `properties` | yes | yes | -- | -- | applies |
 | `protection` | yes | yes | -- | yes | applies |
 | `table_options` | yes | yes | -- | yes | skipped |
-| `parallel` | -- | -- | yes | -- | applies |
-| `date_order` | -- | -- | yes | -- | applies |
+| `parallel` | -- | -- | yes | -- | n/a |
+| `date_order` | -- | -- | yes | -- | n/a |
 
 ## What the shape of this table says
 
@@ -65,5 +65,5 @@ DataFrame and use `df_to_xlsx`.
 everything else does, which streaming output cannot do. A new option defaults to skipped,
 so this list only grows deliberately.
 
-Of the 37 options, 30 can be overridden per sheet in `dfs_to_xlsx`. The rest are
-workbook-wide.
+Of the 34 options accepted by `dfs_to_xlsx`, 30 can be
+overridden per sheet. The other 4 apply workbook-wide.

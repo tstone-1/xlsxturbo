@@ -6,7 +6,7 @@ use crate::types::{
     CustomPropertyValue, DocumentProperties, PageSetup, PageView, SheetView, UtcSecond,
 };
 use rust_xlsxwriter::{DocProperties, ExcelDateTime, Workbook, XlsxError};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use tempfile::NamedTempFile;
 
@@ -248,7 +248,7 @@ pub(crate) fn auto_table_name_hint(auto: bool) -> &'static str {
 /// that is the half the crate stores and compares.
 pub(crate) fn reject_table_name_collisions(
     tables: &HashMap<String, ClaimedTableName>,
-    defined_names: Option<&HashMap<String, String>>,
+    defined_names: Option<&BTreeMap<String, String>>,
 ) -> Result<(), String> {
     let Some(names) = defined_names else {
         return Ok(());
@@ -256,12 +256,7 @@ pub(crate) fn reject_table_name_collisions(
     if tables.is_empty() {
         return Ok(());
     }
-    // Sorted, so a workbook with two collisions reports the same one every run:
-    // a `HashMap` iterates in an arbitrary order, and a message that moves
-    // between runs is one nobody can write a test against.
-    let mut keys: Vec<&String> = names.keys().collect();
-    keys.sort();
-    for name in keys {
+    for name in names.keys() {
         if let Some(claim) = tables.get(&local_part(name).to_lowercase()) {
             return Err(format!(
                 "defined_names['{}'] collides with the table name '{}' on sheet '{}'. \
@@ -311,7 +306,7 @@ fn name_scope(name: &str) -> Option<String> {
 pub(crate) fn reject_print_name_collisions(
     sheet: &str,
     setup: &PageSetup,
-    defined_names: Option<&HashMap<String, String>>,
+    defined_names: Option<&BTreeMap<String, String>>,
 ) -> Result<(), String> {
     let Some(names) = defined_names else {
         return Ok(());
@@ -323,9 +318,7 @@ pub(crate) fn reject_print_name_collisions(
             setup.repeat_rows.is_some() || setup.repeat_columns.is_some(),
         ),
     ];
-    let mut keys: Vec<&String> = names.keys().collect();
-    keys.sort();
-    for name in keys {
+    for name in names.keys() {
         if name_scope(name).as_deref() != Some(sheet) {
             continue;
         }
@@ -554,7 +547,7 @@ pub(crate) fn reject_sheet_state_conflicts(
 
 pub(crate) fn apply_defined_names(
     workbook: &mut Workbook,
-    defined_names: Option<&HashMap<String, String>>,
+    defined_names: Option<&BTreeMap<String, String>>,
 ) -> Result<(), String> {
     if let Some(names) = defined_names {
         for (name, reference) in names {

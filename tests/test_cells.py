@@ -108,6 +108,16 @@ class TestCells:
         with pytest.raises(ValueError):  # noqa: PT011
             xlsxturbo.df_to_xlsx(df, tmp_xlsx, cells={"ZZZZ1": "x"})
 
+    def test_signed_row_cannot_overwrite_a_data_cell(self, tmp_xlsx: str) -> None:
+        """A+2 is not A2; a zero-padded A02 is."""
+        df = pd.DataFrame({"a": [1]})
+        with pytest.raises(xlsxturbo.ConfigurationError, match=r"cells\['A\+2'\]: Invalid row number"):
+            xlsxturbo.df_to_xlsx(df, tmp_xlsx, cells={"A+2": "override"})
+        xlsxturbo.df_to_xlsx(df, tmp_xlsx, cells={" a02 ": "override"})
+        wb = load_workbook(tmp_xlsx)
+        assert active_ws(wb)["A2"].value == "override"
+        wb.close()
+
     def test_cells_per_sheet_override(self, tmp_xlsx: str) -> None:
         """Per-sheet cells override global cells in dfs_to_xlsx."""
         df1 = pd.DataFrame({"a": [1]})

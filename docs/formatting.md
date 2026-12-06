@@ -313,6 +313,7 @@ df = pd.DataFrame({
 # Merge cells for a title above the data
 xlsxturbo.df_to_xlsx(df, "report.xlsx",
     header=True,
+    startrow=2,
     merged_ranges=[
         # Simple merge with text (auto-centered)
         ('A1:C1', 'Q4 Sales Report'),
@@ -338,7 +339,7 @@ xlsxturbo.df_to_xlsx(df, "report.xlsx",
 
 **Notes:**
 - Merged cells are applied after data is written, so plan row positions accordingly
-- When using with `header=True`, data starts at row 2 (Excel row 2)
+- With `header=True`, the header goes at Excel row `startrow + 1` and the first record goes at `startrow + 2`
 - Works with both `df_to_xlsx` and `dfs_to_xlsx` (global or per-sheet)
 
 ## Rich Text
