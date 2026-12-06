@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import zipfile
+
 import pandas as pd
+import pytest
 import xlsxturbo
 
 from tests.helpers import active_ws, load_workbook
@@ -149,3 +152,41 @@ class TestFormulaColumnHeaderFormat:
         assert ws["A1"].font.bold is True
         assert ws["C1"].font.bold is True, "the formula column header lost header_format"
         assert ws["C2"].font.bold is not True, "header_format leaked into the formula cells"
+
+
+class TestFormulaEndingInAnArrayConstant:
+    """The writer strips one trailing brace; xlsxturbo hands it the formula so that none is lost.
+
+    These pin the written text. Once the writer keeps the brace itself
+    (jmcnamara/rust_xlsxwriter#233) they fail with a doubled brace, and
+    `types::whole_formula` is deleted.
+    """
+
+    @pytest.mark.parametrize(
+        ("template", "written"),
+        [
+            ("=SUM({1,2})*{2}", "SUM({1,2})*{2}"),
+            ("=A{row}+{1}", "A2+{1}"),
+            ("=SUM({1,2})", "SUM({1,2})"),
+            ("=A{row}*2", "A2*2"),
+        ],
+    )
+    def test_formula_column_is_written_whole(self, tmp_xlsx: str, template: str, written: str) -> None:
+        """A template ending in a brace keeps it; one that does not is unchanged."""
+        df = pd.DataFrame({"a": [1]})
+        xlsxturbo.df_to_xlsx(df, tmp_xlsx, formula_columns={"t": template})
+        with zipfile.ZipFile(tmp_xlsx) as archive:
+            sheet = archive.read("xl/worksheets/sheet1.xml").decode("utf-8")
+        assert f"<f>{written}</f>" in sheet
+
+    def test_conditional_format_formula_is_written_whole(self, tmp_xlsx: str) -> None:
+        """The same for the formula of a conditional format rule."""
+        df = pd.DataFrame({"a": [1, 2]})
+        xlsxturbo.df_to_xlsx(
+            df,
+            tmp_xlsx,
+            conditional_formats={"a": {"type": "formula", "formula": "=A2={1}", "format": {"bold": True}}},
+        )
+        with zipfile.ZipFile(tmp_xlsx) as archive:
+            sheet = archive.read("xl/worksheets/sheet1.xml").decode("utf-8")
+        assert "<formula>A2={1}</formula>" in sheet

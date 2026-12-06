@@ -5,6 +5,96 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- Formats: `underline` also takes a style name (`'single'`, `'double'`,
+  `'single_accounting'`, `'double_accounting'`); `True` still means a single underline.
+- Formats: new keys `strikethrough` and `font_script` (`'superscript'` / `'subscript'`),
+  also in `rich_text` segments.
+- Formats: `border_left_color`, `border_right_color`, `border_top_color` and
+  `border_bottom_color` colour one side over `border_color`; `border_diagonal`,
+  `border_diagonal_type` (`'up'`, `'down'`, `'up_down'`) and `border_diagonal_color` draw a
+  diagonal border.
+- Formats: `pattern` (18 fill patterns) with `fg_color` as the pattern colour; `bg_color`
+  stays the background.
+- Formats: `rotation` (-90 to 90, or 270 for vertical text), `indent` (0 to 250), `shrink`
+  and `reading_order` (`'context'`, `'left_to_right'`, `'right_to_left'`).
+- Formats: `locked` and `hidden`, the cell protection flags. They take effect once the
+  sheet is protected.
+- Conditional format rules take `strikethrough`, `underline` `'single'`/`'double'`, the
+  side border colours, `pattern` and `fg_color` in their `format`.
+- Charts: `x_axis`, `y_axis`, `x2_axis` and `y2_axis` take a dict with the axis title and
+  its font, the tick-label font and number format, min/max, major/minor units and date unit
+  types, log base, display units, reverse, hidden, gridlines and their lines, label
+  position, alignment and interval, tick marks, crossing, date or text axis, and the axis
+  line and fill. `x_axis_name` and `y_axis_name` keep working.
+- Charts: `series` items take `line`/`border`, `fill`, `marker`, `smooth`, `data_labels`,
+  `trendline`, `y_error_bars`, `x_error_bars`, `gap`, `overlap`, `secondary_axis`,
+  `invert_if_negative`, `invert_if_negative_color`, `points` (per-point formats such as pie
+  slice colours) and `show_in_legend`.
+- Charts: `title_font`, `title_overlay`, `show_title`, `legend_font`, `legend_overlay`,
+  `legend_delete_series`, `chart_area`, `plot_area`, `show_empty_cells_as`,
+  `show_hidden_data`, `show_na_as_empty_cell`, `up_down_bars`, `high_low_lines`,
+  `drop_lines`, `hole_size`, `rotation`, `alt_text`, `decorative`, `object_movement`,
+  `scale_width`, `scale_height` and `data_table` options.
+- Charts: `combine` draws a second chart type on the same plot, for example a line on the
+  secondary axis over columns.
+- Charts: a key the chart type or axis cannot show raises instead of being dropped.
+- Data validations: new types `date` and `time` (bounds given as Python `date`, `datetime`
+  or `time` values), `custom` (a `formula` that must be true) and `any` (shows only an input
+  or error message).
+- Data validations: `criteria` with `value` gives every comparison (`equal_to`,
+  `not_equal_to`, `greater_than`, `less_than`, `greater_than_or_equal_to`,
+  `less_than_or_equal_to`, `between`, `not_between`).
+- Data validations: a bound or value may be a formula starting with `=`, such as `'=$H$1'`
+  or `'=TODAY()'`, and a `list` can take its entries from cells or a defined name with
+  `source`.
+- Data validations: `error_style` (`stop`, `warning`, `information`), `ignore_blank`,
+  `show_input_message`, `show_error_message` and, for lists, `show_dropdown`.
+- Conditional formats: new types `top` and `bottom` (with `percent`), `average`,
+  `duplicate`, `unique`, `time_period` and `formula`, and the `cell` criteria `errors` and
+  `no_errors`; `stop_if_true` on all rule-based types.
+- Conditional formats: colour scales and data bars take `min_type` and `max_type` (number,
+  percent, percentile, formula, lowest, highest, and `automatic` for data bars); a 3-colour
+  scale also takes `mid_type` and `mid_value`.
+- Conditional formats: data bars take `negative_bar_color`, `negative_border_color`,
+  `show_border`, `axis_position`, `axis_color` and `bar_only`; icon sets take `icons` for
+  per-icon thresholds, icons from another set, or no icon.
+- Images: `data` takes the image as bytes instead of a `path`. New keys `x_offset`,
+  `y_offset`, `width`, `height` (pixels, the image's resolution taken into account),
+  `keep_aspect_ratio`, `fit_to_cell` (`stretch` or `keep_aspect_ratio`), `url` and `tip`,
+  `decorative` and `object_movement`.
+- Textboxes: `align_horizontal`, `align_vertical` and `text_direction`; border keys
+  `line_width`, `line_dash_type`, `line_transparency` and `show_line`; fill keys
+  `fill_transparency`, `show_fill`, `fill_pattern` and `fill_gradient`; also `url` and
+  `tip`, `text_link` (show a cell's value), `object_movement`, and `strikethrough` in `font`.
+- Comments: `visible`, `width`, `height`, `font_name`, `font_size`, `bg_color`,
+  `show_author_prefix` and `alt_text`.
+- Hyperlinks: an entry may be a dict `{'cell', 'url', 'text', 'tip', 'format'}`, adding a
+  screen tip and a cell format. Tuples are unchanged and the two forms can be mixed.
+- Sparklines: `show_empty_cells_as` (`gaps`, `zero` or `connected`), with the names of the
+  chart key of the same name.
+- New shapes in `xlsxturbo.types`: `ChartFont`, `ChartLine`, `ChartFill`,
+  `ChartElementFormat`, `ChartMarkerOptions`, `ChartDataLabelOptions`,
+  `ChartTrendlineOptions`, `ChartErrorBarsOptions`, `ChartAxisOptions`, `ChartUpDownBars`,
+  `ChartDataTableOptions`, `ChartCombineOptions`, `ConditionalIcon`, `HyperlinkOptions`,
+  `ImageDataOptions`, `ObjectMovement`, `TextboxGradientFill` and `TextboxPatternFill`.
+
+### Fixed
+- A `formula_columns` template that ends with an array constant, such as
+  `'=SUM(A{row}*{1,2})+{3}'`, keeps its closing brace. It was written without it, and
+  Excel offered to repair the file (rust_xlsxwriter strips a trailing `}`; reported
+  upstream).
+
+### Changed
+- The message for an unknown key in a chart, series, comment or hyperlink entry lists the
+  new keys in its "Valid:" part. The exception classes are unchanged.
+- A hyperlink entry given as a dict with an unknown key raises `ValueError`
+  (`ConfigurationError`) where any dict raised `TypeError` before, because a dict is now a
+  valid entry. A dict without `cell` or `url` still raises `TypeError`
+  (`ConfigurationTypeError`).
+
 ## [1.14.2] - 2026-12-06
 
 ### Fixed

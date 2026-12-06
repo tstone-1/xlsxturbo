@@ -71,6 +71,8 @@ from xlsxturbo.types import (
     CommentOptions,
     ConditionalFormat,
     HeaderFormat,
+    HyperlinkOptions,
+    ImageDataOptions,
     ImageOptions,
     PivotTableOptions,
     RichTextFormat,
@@ -143,13 +145,13 @@ class ExportOptions:
     cells: Mapping[str, str | int | float | bool | date | datetime | CellValueOptions | None] | None = _UNSET
     formula_columns: Mapping[str, str] | None = _UNSET
     merged_ranges: Sequence[tuple[str, str] | tuple[str, str, HeaderFormat]] | None = _UNSET
-    hyperlinks: Sequence[tuple[str, str] | tuple[str, str, str]] | None = _UNSET
+    hyperlinks: Sequence[tuple[str, str] | tuple[str, str, str] | HyperlinkOptions] | None = _UNSET
     comments: Mapping[str, str | CommentOptions] | None = _UNSET
     rich_text: Mapping[str, Sequence[tuple[str, RichTextFormat] | str]] | None = _UNSET
     validations: Mapping[str, ValidationOptions] | None = _UNSET
 
     # Media and charts
-    images: Mapping[str, str | ImageOptions] | None = _UNSET
+    images: Mapping[str, str | ImageOptions | ImageDataOptions] | None = _UNSET
     checkboxes: Mapping[str, bool | CheckboxOptions] | None = _UNSET
     textboxes: Mapping[str, str | TextboxOptions] | None = _UNSET
     charts: Mapping[str, ChartOptions] | None = _UNSET

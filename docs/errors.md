@@ -59,7 +59,7 @@ they identify the offending entry rather than just the option family:
 
 ```python
 >>> df_to_xlsx(df, "out.xlsx", comments={"B2": {"txt": "note"}})
-xlsxturbo.ConfigurationError: comments['B2']: unknown option 'txt'. Valid: text, author
+xlsxturbo.ConfigurationError: comments['B2']: unknown option 'txt'. Valid: text, author, visible, width, height, font_name, font_size, bg_color, show_author_prefix, alt_text
 ```
 
 ### Existing `except ValueError` and `except TypeError` still work

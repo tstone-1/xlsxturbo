@@ -9,7 +9,7 @@ use crate::parse::{parse_cell_range, parse_cell_ref, parse_color_enum, WithOptio
 use crate::types::{OptionMap, SparklineConfig};
 use indexmap::IndexMap;
 use pyo3::prelude::*;
-use rust_xlsxwriter::{Sparkline, SparklineType, Worksheet};
+use rust_xlsxwriter::{ChartEmptyCells, Sparkline, SparklineType, Worksheet};
 
 const SPARKLINE_KEYS: &[&str] = &[
     "range",
@@ -38,7 +38,23 @@ const SPARKLINE_KEYS: &[&str] = &[
     "custom_max",
     "custom_min",
     "date_range",
+    "show_empty_cells_as",
 ];
+
+/// How a sparkline plots empty cells in its data range. The key and its
+/// value names are the chart key `show_empty_cells_as`, which sets the same
+/// writer option.
+fn parse_empty_cells(value: &str) -> Result<ChartEmptyCells, String> {
+    match value.to_lowercase().as_str() {
+        "gaps" => Ok(ChartEmptyCells::Gaps),
+        "zero" => Ok(ChartEmptyCells::Zero),
+        "connected" => Ok(ChartEmptyCells::Connected),
+        _ => Err(format!(
+            "unknown 'show_empty_cells_as' value '{}'. Valid: gaps, zero, connected",
+            value
+        )),
+    }
+}
 
 fn parse_sparkline_type(sparkline_type: &str) -> Result<SparklineType, String> {
     match sparkline_type.to_lowercase().as_str() {
@@ -145,6 +161,10 @@ fn build_sparkline(
             ));
         }
         sparkline = sparkline.set_date_range(date_range.as_str());
+    }
+    if let Some(empty_cells) = view.string("show_empty_cells_as")? {
+        sparkline = sparkline
+            .show_empty_cells_as(parse_empty_cells(&empty_cells).in_option(view.context())?);
     }
 
     Ok(sparkline)

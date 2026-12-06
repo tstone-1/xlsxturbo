@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import re
 import zipfile
 from typing import TYPE_CHECKING, Any
@@ -643,3 +644,430 @@ class TestEmptyFrame:
             conditional_formats={"a": [{"type": "data_bar"}, {"type": "cell", "criteria": "equal_to", "value": 1}]},
         )
         assert _ranges(tmp_xlsx) == {}
+
+
+def _sheet_xml(path: str) -> str:
+    with zipfile.ZipFile(path) as archive:
+        return archive.read("xl/worksheets/sheet1.xml").decode("utf-8")
+
+
+def _cf_rules(path: str) -> list[str]:
+    """Each main ``<cfRule>`` element of the first sheet, in file order."""
+    # The main part only: the Excel 2010 rules follow the page margins.
+    xml = _sheet_xml(path).split("<pageMargins")[0]
+    return re.findall(r"<cfRule [^>]*?(?:/>|>.*?</cfRule>)", xml, re.DOTALL)
+
+
+def _one_rule(tmp_xlsx: str, config: Any, values: list[Any] | None = None) -> str:
+    df = pd.DataFrame({"a": values if values is not None else [1, -2, 3]})
+    xlsxturbo.df_to_xlsx(df, tmp_xlsx, conditional_formats={"a": config})
+    rules = _cf_rules(tmp_xlsx)
+    assert len(rules) == 1, rules
+    return rules[0]
+
+
+def _cf_refused(tmp_xlsx: str, config: Any, pattern: str) -> None:
+    with pytest.raises(xlsxturbo.ConfigurationError, match=rf"conditional_formats\['a'\].*{pattern}"):
+        xlsxturbo.df_to_xlsx(pd.DataFrame({"a": [1, 2]}), tmp_xlsx, conditional_formats={"a": config})
+
+
+class TestStopIfTrue:
+    """`stop_if_true` on rule types; scales, bars and icon sets refuse it."""
+
+    @pytest.mark.parametrize("config", [
+        {"type": "cell", "criteria": "greater_than", "value": 1},
+        {"type": "cell", "criteria": "between", "min_value": 0, "max_value": 1},
+        {"type": "cell", "criteria": "containing", "value": "x"},
+        {"type": "cell", "criteria": "blanks"},
+        {"type": "top", "value": 1},
+        {"type": "average"},
+        {"type": "duplicate"},
+        {"type": "time_period", "criteria": "today"},
+        {"type": "formula", "formula": "=A2>0"},
+    ])
+    def test_stop_if_true_is_written(self, tmp_xlsx: str, config: dict[str, Any]) -> None:
+        """Stop if true is written."""
+        rule = _one_rule(tmp_xlsx, {**config, "stop_if_true": True})
+        assert 'stopIfTrue="1"' in rule
+
+    def test_off_by_default(self, tmp_xlsx: str) -> None:
+        """Off by default."""
+        rule = _one_rule(tmp_xlsx, {"type": "cell", "criteria": "greater_than", "value": 1, "stop_if_true": False})
+        assert "stopIfTrue" not in rule
+
+    def test_must_be_a_bool(self, tmp_xlsx: str) -> None:
+        """Must be a bool."""
+        bad: Any = {"type": "cell", "criteria": "blanks", "stop_if_true": 1}
+        _cf_refused(tmp_xlsx, bad, "'stop_if_true' must be a bool")
+
+    @pytest.mark.parametrize("cf_type", ["data_bar", "2_color_scale", "icon_set"])
+    def test_visual_types_refuse_it(self, tmp_xlsx: str, cf_type: str) -> None:
+        """Visual types refuse it."""
+        _cf_refused(tmp_xlsx, {"type": cf_type, "stop_if_true": True}, "unknown option 'stop_if_true'")
+
+
+class TestErrorCriteria:
+    """`errors` and `no_errors` criteria of the cell type."""
+
+    @pytest.mark.parametrize(("criteria", "rule_type"), [
+        ("errors", "containsErrors"), ("no_errors", "notContainsErrors"),
+    ])
+    def test_error_rules(self, tmp_xlsx: str, criteria: str, rule_type: str) -> None:
+        """Error rules."""
+        rule = _one_rule(tmp_xlsx, {"type": "cell", "criteria": criteria, "format": {"bold": True}})
+        assert f'type="{rule_type}"' in rule
+        assert 'dxfId="0"' in rule
+
+
+class TestTopBottom:
+    """`top` and `bottom`: the N highest or lowest values, or N percent."""
+
+    @pytest.mark.parametrize(("config", "attributes"), [
+        ({"type": "top", "value": 3}, ['rank="3"']),
+        ({"type": "bottom", "value": 2}, ['bottom="1"', 'rank="2"']),
+        ({"type": "top", "value": 10, "percent": True}, ['percent="1"', 'rank="10"']),
+        ({"type": "bottom", "value": 5, "percent": True}, ['bottom="1"', 'percent="1"', 'rank="5"']),
+    ])
+    def test_rule(self, tmp_xlsx: str, config: dict[str, Any], attributes: list[str]) -> None:
+        """Rule."""
+        rule = _one_rule(tmp_xlsx, config)
+        assert 'type="top10"' in rule
+        for attribute in attributes:
+            assert attribute in rule
+        if "bottom" not in config["type"]:
+            assert "bottom=" not in rule
+
+    @pytest.mark.parametrize(("value", "percent"), [(0, False), (1001, False), (101, True), (-1, True)])
+    def test_out_of_range_is_refused(self, tmp_xlsx: str, value: int, percent: bool) -> None:
+        """Out of range is refused."""
+        _cf_refused(tmp_xlsx, {"type": "top", "value": value, "percent": percent}, "'value' must be 1 to")
+
+    @pytest.mark.parametrize("bad", [True, 2.5, "3"])
+    def test_value_must_be_an_integer(self, tmp_xlsx: str, bad: object) -> None:
+        """Value must be an integer."""
+        _cf_refused(tmp_xlsx, {"type": "top", "value": bad}, "'value' must be an integer")
+
+    def test_value_is_required(self, tmp_xlsx: str) -> None:
+        """Value is required."""
+        _cf_refused(tmp_xlsx, {"type": "bottom"}, "missing 'value'")
+
+    def test_percent_must_be_a_bool(self, tmp_xlsx: str) -> None:
+        """Percent must be a bool."""
+        _cf_refused(tmp_xlsx, {"type": "top", "value": 1, "percent": "yes"}, "'percent' must be a bool")
+
+
+class TestAverage:
+    """`average`: above or below the average, or standard deviations from it."""
+
+    @pytest.mark.parametrize(("criteria", "expected", "absent"), [
+        (None, [], ["aboveAverage=", "stdDev", "equalAverage"]),
+        ("below", ['aboveAverage="0"'], ["stdDev"]),
+        ("equal_or_above", ['equalAverage="1"'], ["aboveAverage="]),
+        ("2_std_dev_below", ['aboveAverage="0"', 'stdDev="2"'], []),
+        ("3 std dev above", ['stdDev="3"'], ["aboveAverage="]),
+    ])
+    def test_rule(self, tmp_xlsx: str, criteria: str | None, expected: list[str], absent: list[str]) -> None:
+        """Rule."""
+        config: dict[str, Any] = {"type": "average"}
+        if criteria is not None:
+            config["criteria"] = criteria
+        rule = _one_rule(tmp_xlsx, config)
+        assert 'type="aboveAverage"' in rule
+        for attribute in expected:
+            assert attribute in rule
+        for attribute in absent:
+            assert attribute not in rule
+
+    def test_unknown_criteria_is_refused(self, tmp_xlsx: str) -> None:
+        """Unknown criteria is refused."""
+        _cf_refused(tmp_xlsx, {"type": "average", "criteria": "middle"}, "Unknown criteria 'middle'")
+
+
+class TestDuplicateUnique:
+    """`duplicate` and `unique`: values that occur more than once, or once."""
+
+    @pytest.mark.parametrize(("cf_type", "rule_type"), [("duplicate", "duplicateValues"), ("unique", "uniqueValues")])
+    def test_rule(self, tmp_xlsx: str, cf_type: str, rule_type: str) -> None:
+        """Rule."""
+        rule = _one_rule(tmp_xlsx, {"type": cf_type, "format": {"bg_color": "#FFC7CE"}})
+        assert f'type="{rule_type}"' in rule
+        assert 'dxfId="0"' in rule
+
+    def test_unknown_key_is_refused(self, tmp_xlsx: str) -> None:
+        """Unknown key is refused."""
+        _cf_refused(tmp_xlsx, {"type": "unique", "value": 1}, "unknown option 'value'")
+
+
+class TestTimePeriod:
+    """`time_period`: dates relative to the day the file is opened."""
+
+    @pytest.mark.parametrize(("criteria", "period"), [
+        ("yesterday", "yesterday"), ("last_7_days", "last7Days"),
+        ("this month", "thisMonth"), ("next_week", "nextWeek"),
+    ])
+    def test_rule(self, tmp_xlsx: str, criteria: str, period: str) -> None:
+        """Rule."""
+        rule = _one_rule(tmp_xlsx, {"type": "time_period", "criteria": criteria}, values=[dt.date(2025, 1, 1)])
+        assert 'type="timePeriod"' in rule
+        assert f'timePeriod="{period}"' in rule
+
+    def test_criteria_is_required(self, tmp_xlsx: str) -> None:
+        """Criteria is required."""
+        _cf_refused(tmp_xlsx, {"type": "time_period"}, "missing 'criteria'")
+
+    def test_unknown_criteria_is_refused(self, tmp_xlsx: str) -> None:
+        """Unknown criteria is refused."""
+        _cf_refused(tmp_xlsx, {"type": "time_period", "criteria": "last_year"}, "Unknown criteria 'last_year'")
+
+
+class TestFormulaRule:
+    """`formula`: cells for which a formula is true."""
+
+    def test_rule(self, tmp_xlsx: str) -> None:
+        """Rule."""
+        rule = _one_rule(tmp_xlsx, {"type": "formula", "formula": "=AND(A2>0,A2<3)", "format": {"italic": True}})
+        assert 'type="expression"' in rule
+        assert "<formula>AND(A2&gt;0,A2&lt;3)</formula>" in rule
+
+    @pytest.mark.parametrize(("formula", "message"), [
+        ("A2>0", "must be a formula starting with '='"),
+        ("=", "is an empty formula"),
+        ("=" + "1+" * 4096 + "1", "Excel allows at most 8192"),
+    ])
+    def test_bad_formula_is_refused(self, tmp_xlsx: str, formula: str, message: str) -> None:
+        """Bad formula is refused."""
+        _cf_refused(tmp_xlsx, {"type": "formula", "formula": formula}, message)
+
+    def test_formula_is_required(self, tmp_xlsx: str) -> None:
+        """Formula is required."""
+        _cf_refused(tmp_xlsx, {"type": "formula"}, "missing 'formula'")
+
+
+class TestDataBarExtras:
+    """Negative bar colours, the axis, bar_only and show_border."""
+
+    @staticmethod
+    def _x14_bar(path: str) -> str:
+        match = re.search(r"<x14:dataBar .*?</x14:dataBar>", _sheet_xml(path), re.DOTALL)
+        assert match is not None
+        return match.group(0)
+
+    def test_negative_colors(self, tmp_xlsx: str) -> None:
+        """Negative colors."""
+        _one_rule(tmp_xlsx, {"type": "data_bar", "negative_bar_color": "#00FF00", "negative_border_color": "#0000FF"})
+        bar = self._x14_bar(tmp_xlsx)
+        assert '<x14:negativeFillColor rgb="FF00FF00"/>' in bar
+        assert '<x14:negativeBorderColor rgb="FF0000FF"/>' in bar
+
+    def test_axis(self, tmp_xlsx: str) -> None:
+        """Axis."""
+        _one_rule(tmp_xlsx, {"type": "data_bar", "axis_position": "midpoint", "axis_color": "#FF00FF"})
+        bar = self._x14_bar(tmp_xlsx)
+        assert 'axisPosition="middle"' in bar
+        assert '<x14:axisColor rgb="FFFF00FF"/>' in bar
+
+    def test_no_axis(self, tmp_xlsx: str) -> None:
+        """No axis."""
+        _one_rule(tmp_xlsx, {"type": "data_bar", "axis_position": "none"})
+        bar = self._x14_bar(tmp_xlsx)
+        assert 'axisPosition="none"' in bar
+        assert "axisColor" not in bar
+
+    def test_bar_only(self, tmp_xlsx: str) -> None:
+        """Bar only."""
+        rule = _one_rule(tmp_xlsx, {"type": "data_bar", "bar_only": True})
+        assert '<dataBar showValue="0">' in rule
+
+    def test_show_border_off(self, tmp_xlsx: str) -> None:
+        """Show border off."""
+        _one_rule(tmp_xlsx, {"type": "data_bar", "show_border": False})
+        bar = self._x14_bar(tmp_xlsx)
+        assert 'border="1"' not in bar
+        assert "borderColor" not in bar
+
+    @pytest.mark.parametrize("key", ["border_color", "negative_border_color"])
+    def test_a_border_color_without_a_border_is_refused(self, tmp_xlsx: str, key: str) -> None:
+        """A border color without a border is refused."""
+        _cf_refused(tmp_xlsx, {"type": "data_bar", "show_border": False, key: "red"}, f"'{key}' has no effect")
+
+    def test_an_axis_color_without_an_axis_is_refused(self, tmp_xlsx: str) -> None:
+        """An axis color without an axis is refused."""
+        _cf_refused(
+            tmp_xlsx, {"type": "data_bar", "axis_position": "none", "axis_color": "red"}, "'axis_color' has no effect",
+        )
+
+    def test_unknown_axis_position_is_refused(self, tmp_xlsx: str) -> None:
+        """Unknown axis position is refused."""
+        _cf_refused(tmp_xlsx, {"type": "data_bar", "axis_position": "left"}, "Unknown axis position 'left'")
+
+    @pytest.mark.parametrize("key", ["negative_bar_color", "negative_border_color", "axis_color"])
+    def test_a_bad_color_is_refused(self, tmp_xlsx: str, key: str) -> None:
+        """A bad color is refused."""
+        _cf_refused(tmp_xlsx, {"type": "data_bar", key: "not-a-colour"}, key)
+
+    @pytest.mark.parametrize("key", ["bar_only", "show_border"])
+    def test_a_switch_must_be_a_bool(self, tmp_xlsx: str, key: str) -> None:
+        """A switch must be a bool."""
+        _cf_refused(tmp_xlsx, {"type": "data_bar", key: "yes"}, f"'{key}' must be a bool")
+
+
+class TestScaleRuleTypes:
+    """`min_type`, `mid_type` and `max_type` on colour scales and data bars."""
+
+    @staticmethod
+    def _cfvos(rule: str) -> list[str]:
+        return re.findall(r"<cfvo [^>]*/>", rule)
+
+    def test_percent_and_formula_ends(self, tmp_xlsx: str) -> None:
+        """Percent and formula ends."""
+        rule = _one_rule(tmp_xlsx, {
+            "type": "2_color_scale", "min_type": "percent", "min_value": 10,
+            "max_type": "formula", "max_value": "=MAX($A$2:$A$4)",
+        })
+        assert self._cfvos(rule) == ['<cfvo type="percent" val="10"/>', '<cfvo type="formula" val="MAX($A$2:$A$4)"/>']
+
+    def test_3_color_scale_midpoint(self, tmp_xlsx: str) -> None:
+        """3 color scale midpoint."""
+        rule = _one_rule(tmp_xlsx, {"type": "3_color_scale", "mid_type": "number", "mid_value": 0})
+        assert self._cfvos(rule)[1] == '<cfvo type="num" val="0"/>'
+
+    def test_3_color_scale_percentile_ends(self, tmp_xlsx: str) -> None:
+        """3 color scale percentile ends."""
+        rule = _one_rule(tmp_xlsx, {
+            "type": "3_color_scale", "min_type": "percentile", "min_value": 5,
+            "max_type": "percentile", "max_value": 95,
+        })
+        cfvos = self._cfvos(rule)
+        assert cfvos[0] == '<cfvo type="percentile" val="5"/>'
+        assert cfvos[2] == '<cfvo type="percentile" val="95"/>'
+
+    def test_data_bar_lowest_end(self, tmp_xlsx: str) -> None:
+        """Data bar lowest end."""
+        _one_rule(tmp_xlsx, {"type": "data_bar", "min_type": "lowest", "max_type": "percentile", "max_value": 90})
+        x14 = _sheet_xml(tmp_xlsx).split("<x14:dataBar ")[1]
+        assert '<x14:cfvo type="min"/>' in x14
+        assert '<x14:cfvo type="percentile"><xm:f>90</xm:f></x14:cfvo>' in x14
+
+    def test_explicit_default_end_writes_the_default(self, tmp_xlsx_factory: Any) -> None:
+        """Explicit default end writes the default."""
+        plain = _one_rule(tmp_xlsx_factory("plain.xlsx"), {"type": "2_color_scale"})
+        explicit = _one_rule(tmp_xlsx_factory("explicit.xlsx"), {"type": "2_color_scale", "min_type": "lowest"})
+        assert plain == explicit
+
+    @pytest.mark.parametrize("cf_type", ["2_color_scale", "data_bar"])
+    def test_a_percent_outside_0_to_100_is_refused(self, tmp_xlsx: str, cf_type: str) -> None:
+        """A percent outside 0 to 100 is refused."""
+        _cf_refused(tmp_xlsx, {"type": cf_type, "min_type": "percent", "min_value": 120}, "between 0 and 100")
+
+    def test_a_typed_end_needs_its_value(self, tmp_xlsx: str) -> None:
+        """A typed end needs its value."""
+        _cf_refused(tmp_xlsx, {"type": "2_color_scale", "max_type": "number"}, "missing 'max_value'")
+
+    def test_a_formula_end_needs_equals(self, tmp_xlsx: str) -> None:
+        """A formula end needs equals."""
+        _cf_refused(
+            tmp_xlsx, {"type": "data_bar", "max_type": "formula", "max_value": "A1"}, "must be a formula starting",
+        )
+
+    def test_a_formula_without_its_type_keeps_the_number_error(self, tmp_xlsx: str) -> None:
+        """A formula without its type keeps the number error."""
+        _cf_refused(tmp_xlsx, {"type": "data_bar", "max_value": "=A1"}, "'max_value' must be a number")
+
+    def test_an_extreme_takes_no_value(self, tmp_xlsx: str) -> None:
+        """An extreme takes no value."""
+        _cf_refused(tmp_xlsx, {"type": "data_bar", "min_type": "lowest", "min_value": 3}, "takes no 'min_value'")
+
+    @pytest.mark.parametrize(("cf_type", "key", "value"), [
+        ("2_color_scale", "min_type", "automatic"),
+        ("2_color_scale", "min_type", "highest"),
+        ("3_color_scale", "mid_type", "lowest"),
+        ("data_bar", "max_type", "lowest"),
+        ("data_bar", "min_type", "num"),
+    ])
+    def test_a_type_not_valid_at_that_end_is_refused(self, tmp_xlsx: str, cf_type: str, key: str, value: str) -> None:
+        """A type not valid at that end is refused."""
+        _cf_refused(tmp_xlsx, {"type": cf_type, key: value}, f"'{key}': Unknown type '{value}'")
+
+    def test_reversed_percents_are_refused(self, tmp_xlsx: str) -> None:
+        """Reversed percents are refused."""
+        _cf_refused(tmp_xlsx, {
+            "type": "data_bar", "min_type": "percent", "min_value": 80, "max_type": "percent", "max_value": 20,
+        }, "must not be greater than")
+
+    def test_mixed_types_are_not_compared(self, tmp_xlsx: str) -> None:
+        """Mixed types are not compared."""
+        rule = _one_rule(tmp_xlsx, {"type": "2_color_scale", "min_value": 80, "max_type": "percent", "max_value": 20})
+        assert '<cfvo type="num" val="80"/>' in rule
+
+
+class TestCustomIcons:
+    """`icons`: per-icon thresholds and icons of an icon set."""
+
+    def test_thresholds_and_icons(self, tmp_xlsx: str) -> None:
+        """Thresholds and icons."""
+        xlsxturbo.df_to_xlsx(pd.DataFrame({"a": [1, 2, 3]}), tmp_xlsx, conditional_formats={"a": {
+            "type": "icon_set", "icon_type": "3_arrows", "icons": [
+                {"icon_type": "3_flags", "icon_index": 0},
+                {"type": "number", "value": 2, "criteria": ">"},
+                {"type": "formula", "value": "=$A$2", "no_icon": True},
+            ],
+        }})
+        # A replaced icon is an Excel 2010 extension, written only in the x14 part.
+        assert _cf_rules(tmp_xlsx) == []
+        x14 = _sheet_xml(tmp_xlsx).split("<x14:iconSet ")[1]
+        assert x14.startswith('iconSet="3Arrows" custom="1">')
+        assert '<x14:cfvo type="num" gte="0"><xm:f>2</xm:f></x14:cfvo>' in x14
+        assert '<x14:cfvo type="formula"><xm:f>$A$2</xm:f></x14:cfvo>' in x14
+        assert '<x14:cfIcon iconSet="3Flags" iconId="0"/>' in x14
+        assert '<x14:cfIcon iconSet="NoIcons" iconId="0"/>' in x14
+
+    def test_thresholds_only(self, tmp_xlsx: str) -> None:
+        """Thresholds only."""
+        rule = _one_rule(tmp_xlsx, {"type": "icon_set", "icon_type": "3_traffic_lights", "icons": [
+            {}, {"value": 50}, {"type": "percentile", "value": 90},
+        ]})
+        assert '<cfvo type="percent" val="50"/>' in rule
+        assert '<cfvo type="percentile" val="90"/>' in rule
+
+    def test_wrong_number_of_icons_is_refused(self, tmp_xlsx: str) -> None:
+        """Wrong number of icons is refused."""
+        _cf_refused(tmp_xlsx, {"type": "icon_set", "icon_type": "4_arrows", "icons": [{}, {"value": 1}]},
+                    "'icons' has 2 entries; this icon set has 4")
+
+    def test_a_threshold_on_the_first_icon_is_refused(self, tmp_xlsx: str) -> None:
+        """A threshold on the first icon is refused."""
+        _cf_refused(tmp_xlsx, {"type": "icon_set", "icons": [{"value": 5}, {"value": 1}, {"value": 2}]},
+                    r"icons\[0\]: 'value' is not allowed on the first icon")
+
+    def test_a_later_icon_needs_a_value(self, tmp_xlsx: str) -> None:
+        """A later icon needs a value."""
+        _cf_refused(tmp_xlsx, {"type": "icon_set", "icons": [{}, {}, {"value": 2}]}, r"icons\[1\]: missing 'value'")
+
+    def test_an_icon_index_out_of_range_is_refused(self, tmp_xlsx: str) -> None:
+        """An icon index out of range is refused."""
+        _cf_refused(tmp_xlsx, {"type": "icon_set", "icons": [{"icon_type": "3_flags", "icon_index": 3}, {"value": 1},
+                                                                 {"value": 2}]}, "'icon_index' must be 0 to 2")
+
+    def test_icon_type_needs_an_index(self, tmp_xlsx: str) -> None:
+        """Icon type needs an index."""
+        _cf_refused(tmp_xlsx, {"type": "icon_set", "icons": [{"icon_type": "3_flags"}, {"value": 1}, {"value": 2}]},
+                    "'icon_type' needs 'icon_index'")
+
+    def test_no_icon_with_an_icon_is_refused(self, tmp_xlsx: str) -> None:
+        """No icon with an icon is refused."""
+        _cf_refused(tmp_xlsx, {"type": "icon_set", "icons": [{"no_icon": True, "icon_type": "3_flags", "icon_index": 0},
+                                                                 {"value": 1}, {"value": 2}]}, "'no_icon' cannot be")
+
+    def test_unknown_icon_criteria_is_refused(self, tmp_xlsx: str) -> None:
+        """Unknown icon criteria is refused."""
+        _cf_refused(tmp_xlsx, {"type": "icon_set", "icons": [{}, {"value": 1, "criteria": "<"}, {"value": 2}]},
+                    "Unknown criteria '<'")
+
+    def test_an_unknown_icon_key_is_refused(self, tmp_xlsx: str) -> None:
+        """An unknown icon key is refused."""
+        _cf_refused(tmp_xlsx, {"type": "icon_set", "icons": [{}, {"value": 1, "colour": 1}, {"value": 2}]},
+                    "unknown option 'colour'")
+
+    def test_icons_must_be_a_list(self, tmp_xlsx: str) -> None:
+        """Icons must be a list."""
+        _cf_refused(tmp_xlsx, {"type": "icon_set", "icons": "3_flags"}, "'icons' must be a list of dicts")

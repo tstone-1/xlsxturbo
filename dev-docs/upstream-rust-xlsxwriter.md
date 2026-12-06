@@ -326,6 +326,15 @@ both generalise. A COM "refused" is not yet a repair prompt, which is why
 control in two things proves nothing about either: three of the first cases needed a second
 control before the claim held.
 
+**Open since 2026-12-06, filed against 0.105.0, each with a workaround here that goes when the fix is released:**
+
+- **#232, `insert_chart()` refuses `Polynomial(6)` and `MovingAverage(4)`**, although the crate documents 2-6 and 2-4 (`(2..6)` and `(2..4)` in `Chart::validate()`). `src/apply/charts/series.rs` caps a trendline `order` at 5 and `period` at 3. After the fix, raise both caps by one, with the docs page and `types.py` comments.
+- **#233, `Formula::new()` strips a trailing `}` from every formula**, so `={1,2,3}` is written as `{1,2,3` and Excel shows its repair prompt. `formula_columns` had written such a template broken since 0.9.0. `types::whole_formula` appends a second `}` for the writer to strip, in formula columns, validation formulas and conditional-format formulas. `TestFormulaEndingInAnArrayConstant` pins the written text, so it fails with a doubled brace once the writer is fixed; delete the function then.
+- **#234, `insert_image_fit_to_cell_centered()` underflows for a row of height 0** (panic in a debug build, an anchor in row 107374184 in a release build). `fit_to_cell` on images therefore offers `stretch` and `keep_aspect_ratio` only, not a centred mode.
+- **#235, six error messages print `{num_rules}` or `{name}` literally** (icon set rule count, VBA name). xlsxturbo checks the icon count itself, so its users never see the first; it does not set VBA names.
+
+A draft is audited independently before it is posted (stated 2026-12-06). The audit of these four changed all of them: a first sentence that named the wrong function as the source of the error, a proposed fix that would still have broken a bare `{1,2}`, an "expected" result that the suggested change would not have produced, and a second place with the same mistake (the VBA name messages). Each audit finding was checked against the source or by a run before it went into the text; two that could not be measured here were left out.
+
 ## Name validation is ours now — upstream has drawn its line
 
 On 2026-08-21 the rust_xlsxwriter maintainer closed the validation half of

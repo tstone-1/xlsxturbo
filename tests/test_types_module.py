@@ -249,6 +249,10 @@ REQUIRED_FIELDS: dict[str, tuple[str, dict[str, object]]] = {
     "CommentOptions": ("text", {"comments": {"D1": {}}}),
     "ValidationOptions": ("type", {"validations": {"Name": {}}}),
     "ImageOptions": ("path", {"images": {"D1": {}}}),
+    "ImageDataOptions": ("data", {"images": {"D1": {}}}),
+    "HyperlinkOptions": ("url", {"hyperlinks": [{"cell": "D1"}]}),
+    "TextboxPatternFill": ("pattern", {"textboxes": {"D1": {"text": "x", "fill_pattern": {}}}}),
+    "TextboxGradientFill": ("colors", {"textboxes": {"D1": {"text": "x", "fill_gradient": {}}}}),
     "CheckboxOptions": ("checked", {"checkboxes": {"D1": {}}}),
     "TextboxOptions": ("text", {"textboxes": {"D1": {}}}),
     "ConditionalFormat": ("type", {"conditional_formats": {"Score": {}}}),
@@ -262,8 +266,72 @@ REQUIRED_FIELDS: dict[str, tuple[str, dict[str, object]]] = {
 # correct. Listed rather than inferred, so that a shape gaining a required field
 # and not gaining a required base fails the partition check below.
 FULLY_OPTIONAL = frozenset(
-    {"HeaderFormat", "ColumnFormat", "RichTextFormat", "TextboxFont", "SheetOptions", "PivotTableOptions"}
+    {
+        "HeaderFormat",
+        "ColumnFormat",
+        "RichTextFormat",
+        "TextboxFont",
+        "SheetOptions",
+        "PivotTableOptions",
+        # The first icon of an icon set takes no key at all, so `{}` is valid.
+        "ConditionalIcon",
+    }
 )
+
+# The nested shapes of a chart dict.
+_CHART_SERIES = "Sheet1!$B$2:$B$2"
+REQUIRED_FIELDS.update(
+    {
+        "ChartMarkerOptions": (
+            "type",
+            {"charts": {"D2": {"type": "line", "series": [{"values_range": _CHART_SERIES, "marker": {}}]}}},
+        ),
+        "ChartTrendlineOptions": (
+            "type",
+            {"charts": {"D2": {"type": "line", "series": [{"values_range": _CHART_SERIES, "trendline": {}}]}}},
+        ),
+        "ChartErrorBarsOptions": (
+            "type",
+            {"charts": {"D2": {"type": "line", "series": [{"values_range": _CHART_SERIES, "y_error_bars": {}}]}}},
+        ),
+        "ChartCombineOptions": (
+            "type",
+            {"charts": {"D2": {"type": "column", "values_range": _CHART_SERIES, "combine": {}}}},
+        ),
+    }
+)
+
+# Shape -> a further required field and a call that omits only it. A shape
+# whose runtime demands two keys has its second probe here, so both are
+# asserted in the type and at runtime.
+MORE_REQUIRED_FIELDS: dict[str, tuple[str, dict[str, object]]] = {
+    "HyperlinkOptions": ("cell", {"hyperlinks": [{"url": "https://example.com"}]}),
+}
+REQUIRED_PROBES = [(shape, *probe) for shape, probe in REQUIRED_FIELDS.items()] + [
+    (shape, *probe) for shape, probe in MORE_REQUIRED_FIELDS.items()
+]
+REQUIRED_PROBE_IDS = [f"{shape}.{field}" for shape, field, _ in REQUIRED_PROBES]
+
+# Shapes whose requirement is a one-of, which a TypedDict cannot express, so
+# every field is optional in the type -> a call with the shape empty, which
+# the runtime refuses. ``ChartSeriesOptions`` needs one of
+# ``values_range``/``values``/``data_range``; ``ChartFill`` needs ``color``
+# unless ``none`` is True.
+CONDITIONAL_REQUIRED: dict[str, dict[str, object]] = {
+    "ChartSeriesOptions": {"charts": {"D2": {"type": "line", "series": [{}]}}},
+    "ChartFill": {
+        "charts": {"D2": {"type": "column", "series": [{"values_range": _CHART_SERIES, "fill": {}}]}}
+    },
+}
+FULLY_OPTIONAL = FULLY_OPTIONAL | {
+    "ChartFont",
+    "ChartLine",
+    "ChartElementFormat",
+    "ChartDataLabelOptions",
+    "ChartAxisOptions",
+    "ChartUpDownBars",
+    "ChartDataTableOptions",
+}
 
 
 class TestRequiredFieldsAreTyped:
@@ -276,21 +344,25 @@ class TestRequiredFieldsAreTyped:
     Until 0.19.1 a type checker accepted ``images={"D1": {}}``, which raises.
     """
 
-    @pytest.mark.parametrize("shape", sorted(REQUIRED_FIELDS))
-    def test_shape_marks_the_field_required(self, shape: str) -> None:
+    @pytest.mark.parametrize(("shape", "field", "call"), REQUIRED_PROBES, ids=REQUIRED_PROBE_IDS)
+    def test_shape_marks_the_field_required(self, shape: str, field: str, call: dict[str, object]) -> None:
         """``__required_keys__`` contains the field.
 
         Args:
             shape: The TypedDict under test.
+            field: The field it must mark required.
+            call: Unused here; the runtime half below takes it.
         """
-        field, _ = REQUIRED_FIELDS[shape]
+        del call
         cls = getattr(types_module, shape)
         assert field in cls.__required_keys__, (
             f"{shape}.__required_keys__ is {set(cls.__required_keys__)}, missing {field!r}"
         )
 
-    @pytest.mark.parametrize("shape", sorted(REQUIRED_FIELDS))
-    def test_runtime_rejects_the_dict_without_it(self, shape: str, tmp_path: Path) -> None:
+    @pytest.mark.parametrize(("shape", "field", "call"), REQUIRED_PROBES, ids=REQUIRED_PROBE_IDS)
+    def test_runtime_rejects_the_dict_without_it(
+        self, shape: str, field: str, call: dict[str, object], tmp_path: Path
+    ) -> None:
         """Omitting the field is a real error, so requiring it is not overreach.
 
         Without this half, the shapes could mark a field required that the
@@ -299,21 +371,37 @@ class TestRequiredFieldsAreTyped:
 
         Args:
             shape: The TypedDict under test.
+            field: The field the call omits.
+            call: Keyword options that omit the field.
             tmp_path: pytest's per-test temporary directory.
         """
-        _, call = REQUIRED_FIELDS[shape]
-        with pytest.raises(xlsxturbo.XlsxTurboError, match=r"(?i)missing|require"):
+        del shape
+        with pytest.raises(xlsxturbo.XlsxTurboError, match=rf"(?i)(missing|require)s? .*'{field}'"):
             xlsxturbo.df_to_xlsx(_frame(), tmp_path / "o.xlsx", **call)  # type: ignore[arg-type]
+
+    @pytest.mark.parametrize("shape", sorted(CONDITIONAL_REQUIRED))
+    def test_runtime_rejects_an_empty_one_of_shape(self, shape: str, tmp_path: Path) -> None:
+        """A one-of shape is all optional in the type, but the runtime refuses it empty.
+
+        So it belongs in neither ``REQUIRED_FIELDS`` (no single field is
+        required) nor ``FULLY_OPTIONAL`` (``{}`` is not valid).
+
+        Args:
+            shape: The TypedDict under test.
+            tmp_path: pytest's per-test temporary directory.
+        """
+        assert not getattr(types_module, shape).__required_keys__
+        with pytest.raises(xlsxturbo.ConfigurationError, match=r"(?i)requires|needs"):
+            xlsxturbo.df_to_xlsx(_frame(), tmp_path / "o.xlsx", **CONDITIONAL_REQUIRED[shape])  # type: ignore[arg-type]
 
     def test_every_shape_is_classified(self) -> None:
         """The two tables partition the shapes; none is silently unexamined.
 
         A new shape lands in neither table and fails here, rather than defaulting
-        to unchecked. ``ChartSeriesOptions`` is the one deliberate exclusion: its
-        requirement is a one-of across ``values_range``/``values``/``data_range``,
-        which a TypedDict cannot express, and it is documented as such.
+        to unchecked. ``CONDITIONAL_REQUIRED`` holds the shapes whose requirement
+        is a one-of, which a TypedDict cannot express.
         """
-        conditional = {"ChartSeriesOptions"}
+        conditional = set(CONDITIONAL_REQUIRED)
         classified = set(REQUIRED_FIELDS) | FULLY_OPTIONAL | conditional
         # TypedDicts only: `BinaryWriter` is a class too, but a Protocol for the
         # output target, with no keys to classify.

@@ -31,7 +31,11 @@ compiled extension, so it is safe to import from anywhere.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from datetime import date, datetime
+from datetime import (
+    date,
+    datetime,
+    time as _time,  # private, so it stays out of the public namespace
+)
 from os import PathLike
 from typing import Literal, Protocol, TypedDict
 
@@ -45,16 +49,32 @@ from typing import Literal, Protocol, TypedDict
 __all__ = [
     "BinaryWriter",
     "CellValueOptions",
+    "ChartAxisOptions",
+    "ChartCombineOptions",
+    "ChartDataLabelOptions",
+    "ChartDataTableOptions",
+    "ChartElementFormat",
+    "ChartErrorBarsOptions",
+    "ChartFill",
+    "ChartFont",
+    "ChartLine",
+    "ChartMarkerOptions",
     "ChartOptions",
     "ChartSeriesOptions",
+    "ChartTrendlineOptions",
     "ChartType",
+    "ChartUpDownBars",
     "CheckboxOptions",
     "ColumnFormat",
     "CommentOptions",
     "ConditionalFormat",
+    "ConditionalIcon",
     "DateOrder",
     "HeaderFormat",
+    "HyperlinkOptions",
+    "ImageDataOptions",
     "ImageOptions",
+    "ObjectMovement",
     "OutputTarget",
     "PathArg",
     "PivotFunction",
@@ -66,7 +86,9 @@ __all__ = [
     "SparklineOptions",
     "SparklineType",
     "TextboxFont",
+    "TextboxGradientFill",
     "TextboxOptions",
+    "TextboxPatternFill",
     "ValidationOptions",
     "ValidationType",
 ]
@@ -99,6 +121,34 @@ ValidationType = Literal[
     "text_length",
     "textlength",
     "length",
+    "date",
+    "time",
+    "custom",
+    "any",
+]
+
+
+_UnderlineStyle = Literal["single", "double", "single_accounting", "double_accounting"]
+_FontScript = Literal["superscript", "subscript"]
+_FillPattern = Literal[
+    "solid",
+    "medium_gray",
+    "dark_gray",
+    "light_gray",
+    "dark_horizontal",
+    "dark_vertical",
+    "dark_down",
+    "dark_up",
+    "dark_grid",
+    "dark_trellis",
+    "light_horizontal",
+    "light_vertical",
+    "light_down",
+    "light_up",
+    "light_grid",
+    "light_trellis",
+    "gray125",
+    "gray0625",
 ]
 
 
@@ -109,13 +159,24 @@ class _CellFormat(TypedDict, total=False):
     italic: bool
     font_color: str  # '#RRGGBB' or named color (white, black, red, blue, etc.)
     bg_color: str  # '#RRGGBB' or named color
-    underline: bool
+    underline: bool | _UnderlineStyle  # True = single; conditional formats refuse the accounting styles
     border: bool | str  # True = thin all sides, str = named style all sides
     border_left: bool | str  # True = thin, or a named style (thin, medium, thick, dashed, ...)
     border_right: bool | str  # True = thin, or named style for right side only
     border_top: bool | str  # True = thin, or named style for top side only
     border_bottom: bool | str  # True = thin, or named style for bottom side only
     border_color: str  # Color for all borders. Requires a border to be set for a visible effect
+    strikethrough: bool  # Strike the text through
+    border_left_color: str  # Left border colour, overrides border_color; needs a left border
+    border_right_color: str  # Right border colour, overrides border_color; needs a right border
+    border_top_color: str  # Top border colour, overrides border_color; needs a top border
+    border_bottom_color: str  # Bottom border colour, overrides border_color; needs a bottom border
+    pattern: _FillPattern  # Fill pattern; bg_color is its background, fg_color its lines or dots
+    fg_color: str  # Colour of the fill pattern; needs 'pattern'
+
+
+_DiagonalBorderType = Literal["up", "down", "up_down"]
+_ReadingOrder = Literal["context", "left_to_right", "right_to_left"]
 
 
 class HeaderFormat(_CellFormat, total=False):
@@ -127,6 +188,16 @@ class HeaderFormat(_CellFormat, total=False):
     align_vertical: str  # 'top', 'center', 'bottom', 'justify', 'distributed'
     wrap_text: bool  # Enable text wrapping within cell
     quote_prefix: bool  # Excel quote marker; does not change the cell value or type
+    font_script: _FontScript  # Superscript or subscript text
+    border_diagonal: bool | str  # True = thin, or a border style name; needs border_diagonal_type
+    border_diagonal_type: _DiagonalBorderType  # Direction of the diagonal; needs border_diagonal
+    border_diagonal_color: str  # Colour of the diagonal border
+    rotation: int  # Text angle, -90 to 90, or 270 for vertical text
+    indent: int  # Indent level 0-250; needs align_horizontal left, right, distributed or none
+    shrink: bool  # Shrink text to fit the cell; not with wrap_text or a filling alignment
+    reading_order: _ReadingOrder  # Text direction; 'context' is Excel's default
+    locked: bool  # False unlocks the cell; takes effect once the sheet is protected
+    hidden: bool  # Hide the formula; takes effect once the sheet is protected
 
 
 class ColumnFormat(HeaderFormat, total=False):
@@ -149,7 +220,23 @@ class _ConditionalRequired(TypedDict):
     an empty dict, which the runtime rejects.
     """
 
-    type: str  # Required: '2_color_scale', '3_color_scale', 'data_bar', 'icon_set', 'cell'
+    # Required: '2_color_scale', '3_color_scale', 'data_bar', 'icon_set', 'cell',
+    # 'top', 'bottom', 'average', 'duplicate', 'unique', 'time_period', 'formula'
+    type: str
+
+
+class ConditionalIcon(TypedDict, total=False):
+    """One icon of an icon set's ``icons`` list, lowest band first.
+
+    The first icon takes no threshold; every later one needs ``value``.
+    """
+
+    criteria: str  # '>=' (default) or '>': how the value is compared with the threshold
+    type: str  # Threshold type: 'percent' (default), 'number', 'percentile', 'formula'
+    value: int | float | str  # Threshold; a formula string starting with '=' for type 'formula'
+    icon_type: str  # Take the icon from this icon set instead, e.g. '3_flags'
+    icon_index: int  # Position of the icon in icon_type's set, from 0
+    no_icon: bool  # Show no icon in this band
 
 
 class ConditionalFormat(_ConditionalRequired, total=False):
@@ -161,6 +248,11 @@ class ConditionalFormat(_ConditionalRequired, total=False):
     - 'data_bar': In-cell bar chart
     - 'icon_set': Traffic lights, arrows, or other icons
     - 'cell': Rule-based formatting (highlight cells matching a condition)
+    - 'top' / 'bottom': The highest or lowest N values, or N percent
+    - 'average': Above or below the average, or N standard deviations from it
+    - 'duplicate' / 'unique': Values that occur more than once, or once
+    - 'time_period': Dates such as yesterday, last_7_days or this_month
+    - 'formula': Cells for which a formula is true
 
     For 'cell' type, use 'criteria' to specify the condition and 'format' for styling.
     Multiple rules on one column: pass a list of ConditionalFormat dicts instead of a single dict.
@@ -170,25 +262,46 @@ class ConditionalFormat(_ConditionalRequired, total=False):
     min_color: str  # '#RRGGBB' or named color for minimum value
     mid_color: str  # '#RRGGBB' or named color for midpoint (3_color_scale only)
     max_color: str  # '#RRGGBB' or named color for maximum value
+    # Rule type of a scale end: 'number' (default when the value is given),
+    # 'percent', 'percentile', 'formula'; 'lowest'/'highest' for min/max, and
+    # 'automatic' for a data bar's min/max.
+    min_type: str
+    mid_type: str  # 3_color_scale only; no 'lowest', 'highest' or 'automatic'
+    max_type: str
+    mid_value: int | float | str  # 3_color_scale midpoint, with mid_type
     # For data bars:
     bar_color: str  # '#RRGGBB' or named color for the bar fill
     border_color: str  # '#RRGGBB' or named color for bar border
     solid: bool  # True for solid fill, False for gradient (default)
     direction: str  # 'left_to_right', 'right_to_left', or 'context' (default)
+    negative_bar_color: str  # '#RRGGBB' or named color for bars of negative values
+    negative_border_color: str  # '#RRGGBB' or named color for their border
+    show_border: bool  # False draws the bars without a border
+    axis_position: str  # 'automatic' (default), 'midpoint' or 'none'
+    axis_color: str  # '#RRGGBB' or named color for the axis between negative and positive bars
+    bar_only: bool  # Show only the bars, hide values
     # For icon sets:
     # '3_arrows', '3_traffic_lights', '3_flags', '4_arrows', '5_arrows', ...
     # Full list: https://tstone-1.github.io/xlsxturbo/conditional-formatting/
     icon_type: str
     reverse: bool  # Reverse icon order
     icons_only: bool  # Show only icons, hide values
+    icons: Sequence[ConditionalIcon]  # One entry per icon: custom thresholds and icons
     # For cell rules (type='cell'):
-    criteria: str  # 'equal_to', 'not_equal_to', 'greater_than', 'less_than', 'between', 'containing', etc.
-    value: str | int | float  # Target value for comparison criteria
+    # 'equal_to', 'not_equal_to', 'greater_than', 'less_than', 'between', 'containing',
+    # 'errors', etc.; for 'average' 'above', 'below', '1_std_dev_above', ...; for
+    # 'time_period' 'yesterday', 'last_7_days', 'this_month', ...
+    criteria: str
+    value: str | int | float  # Target value for comparison criteria; N for 'top'/'bottom'
     # Min/max value for 'between'/'not_between' criteria; on colour scales and
-    # data bars, a fixed scale end instead of the column's lowest/highest value.
-    min_value: int | float
-    max_value: int | float
+    # data bars, a fixed scale end instead of the column's lowest/highest value
+    # (a formula string starting with '=' with min_type/max_type 'formula').
+    min_value: int | float | str
+    max_value: int | float | str
     format: _ConditionalCellFormat  # Format to apply when condition is met (bg_color, font_color, bold, etc.)
+    stop_if_true: bool  # Rule types only: when this rule applies, Excel skips the later ones
+    percent: bool  # 'top'/'bottom': value is a percentage of the cells
+    formula: str  # 'formula' type: the condition, starting with '='
 
 
 class _CommentRequired(TypedDict):
@@ -202,10 +315,46 @@ class _CommentRequired(TypedDict):
     text: str  # The comment text (required)
 
 
+ObjectMovement = Literal[
+    "move_and_size",
+    "move_but_dont_size",
+    "dont_move_or_size",
+    "move_and_size_after",
+]
+
+
 class CommentOptions(_CommentRequired, total=False):
     """Options for cell comments/notes."""
 
     author: str  # Author name for the comment
+    visible: bool  # Show the note permanently instead of only on hover
+    width: int  # Note width in pixels, at least 1 (default 128)
+    height: int  # Note height in pixels, at least 1 (default 74)
+    font_name: str  # Note font (default 'Tahoma')
+    font_size: float  # Note font size in points, above 0 (default 8)
+    bg_color: str  # Note background ('#RRGGBB' or named; default '#FFFFE1')
+    show_author_prefix: bool  # Start the note text with the bold author name (default True)
+    alt_text: str  # Alternative text for accessibility
+
+
+class _HyperlinkRequired(TypedDict):
+    """Required fields of :class:`HyperlinkOptions`; see there for the full shape.
+
+    Split out so the requirement is expressed in the type rather than only
+    in prose. A single ``total=False`` TypedDict would let a checker accept
+    an empty dict, which the runtime rejects.
+    """
+
+    cell: str  # Cell reference, e.g. 'B2' (required)
+    url: str  # Link target: 'https://...', 'mailto:...', 'file:///...' or 'internal:Sheet2!A1' (required)
+
+
+class HyperlinkOptions(_HyperlinkRequired, total=False):
+    """One hyperlink in the dict form, an alternative to the ``(cell, url[, text])`` tuple."""
+
+    text: str  # Text shown in the cell (default: the URL)
+    tip: str  # Screen tip shown on hover, at most 255 characters
+    format: ColumnFormat  # Cell format; replaces the default blue, underlined hyperlink style
 
 
 class _ValidationRequired(TypedDict):
@@ -227,6 +376,14 @@ class ValidationOptions(_ValidationRequired, total=False):
     - 'whole_number': Integer between min and max
     - 'decimal': Decimal number between min and max
     - 'text_length': Text length between min and max
+    - 'date': A date between min and max (date or datetime values)
+    - 'time': A time of day between min and max (time values)
+    - 'custom': Input for which 'formula' is true
+    - 'any': No restriction, only an input or error message
+
+    'criteria' with 'value' (or with 'min' and 'max' for 'between' and
+    'not_between') gives any comparison instead. A bound or value may be a
+    formula string starting with '=', such as '=$H$1'.
 
     With only 'min' or only 'max' the rule is one-sided (at least / at most).
     'decimal' needs at least one of the two. A 'list' needs at least one
@@ -239,12 +396,21 @@ class ValidationOptions(_ValidationRequired, total=False):
     """
 
     values: list[str]  # For 'list' type: dropdown options
-    min: int | float  # For number/text_length: minimum value (defaults to type minimum if omitted)
-    max: int | float  # For number/text_length: maximum value (defaults to type maximum if omitted)
+    source: str  # For 'list' type, instead of values: a range or name, e.g. '=$H$1:$H$9'
+    min: int | float | date | _time | str  # Lower bound; alone it gives a one-sided rule
+    max: int | float | date | _time | str  # Upper bound; alone it gives a one-sided rule
+    criteria: str  # 'between', 'not_between', 'equal_to', 'greater_than', 'less_than_or_equal_to', ...
+    value: int | float | date | _time | str  # The operand of a single-value criteria
+    formula: str  # For 'custom' type: the condition, starting with '='
     input_title: str  # Title for input prompt
     input_message: str  # Message for input prompt
     error_title: str  # Title for error message
     error_message: str  # Message for error message
+    error_style: str  # 'stop' (default) refuses the entry, 'warning' and 'information' only warn
+    ignore_blank: bool  # False refuses an empty entry (default True)
+    show_input_message: bool  # False hides the input message (default True)
+    show_error_message: bool  # False accepts invalid entries silently (default True)
+    show_dropdown: bool  # For 'list' type: False hides the in-cell dropdown arrow (default True)
 
 
 class RichTextFormat(TypedDict, total=False):
@@ -261,7 +427,9 @@ class RichTextFormat(TypedDict, total=False):
     font_color: str  # '#RRGGBB' or named color
     font_size: float
     font_name: str  # Font family for this run
-    underline: bool
+    underline: bool | _UnderlineStyle  # True = single
+    strikethrough: bool  # Strike this run through
+    font_script: _FontScript  # Superscript or subscript, e.g. the 2 in H2O
 
 
 class _ImageRequired(TypedDict):
@@ -275,12 +443,41 @@ class _ImageRequired(TypedDict):
     path: str  # Path to image file - PNG, JPEG, GIF, BMP (required)
 
 
-class ImageOptions(_ImageRequired, total=False):
-    """Options for embedding images."""
+class _ImageOptionalKeys(TypedDict, total=False):
+    """The optional keys :class:`ImageOptions` and :class:`ImageDataOptions` share."""
 
     scale_width: float  # Scale factor for width (1.0 = original)
     scale_height: float  # Scale factor for height (1.0 = original)
     alt_text: str  # Alternative text for accessibility
+    x_offset: int  # Horizontal offset within the anchor cell (pixels)
+    y_offset: int  # Vertical offset within the anchor cell (pixels)
+    width: int  # Displayed width in pixels, at least 1 (not with scale_width)
+    height: int  # Displayed height in pixels, at least 1 (not with scale_height)
+    keep_aspect_ratio: bool  # With width and height: fit inside that box, keeping the proportions
+    fit_to_cell: Literal["stretch", "keep_aspect_ratio"]  # Scale the image to its cell
+    url: str  # Hyperlink opened by clicking the image
+    tip: str  # Screen tip of the image's hyperlink (needs url)
+    decorative: bool  # Mark the image as decorative for screen readers
+    object_movement: ObjectMovement  # How the image follows cells that move or resize
+
+
+class ImageOptions(_ImageRequired, _ImageOptionalKeys, total=False):
+    """Options for embedding images."""
+
+
+class _ImageDataRequired(TypedDict):
+    """Required field of :class:`ImageDataOptions`; see there for the full shape.
+
+    Split out so the requirement is expressed in the type rather than only
+    in prose. A single ``total=False`` TypedDict would let a checker accept
+    an empty dict, which the runtime rejects.
+    """
+
+    data: bytes  # Image file contents - PNG, JPEG, GIF, BMP (required; not with path)
+
+
+class ImageDataOptions(_ImageDataRequired, _ImageOptionalKeys, total=False):
+    """Options for an image given as bytes in ``data`` instead of a ``path``."""
 
 
 class _CheckboxRequired(TypedDict):
@@ -309,6 +506,55 @@ class TextboxFont(TypedDict, total=False):
     italic: bool
     underline: bool
     color: str  # '#RRGGBB' or named color
+    strikethrough: bool  # Strike the text through
+
+
+class _TextboxPatternFillRequired(TypedDict):
+    """Required field of :class:`TextboxPatternFill`; see there for the full shape.
+
+    Split out so the requirement is expressed in the type rather than only
+    in prose. A single ``total=False`` TypedDict would let a checker accept
+    an empty dict, which the runtime rejects.
+    """
+
+    pattern: Literal[
+        "percent_5", "percent_10", "percent_20", "percent_25", "percent_30", "percent_40",
+        "percent_50", "percent_60", "percent_70", "percent_75", "percent_80", "percent_90",
+        "light_downward_diagonal", "light_upward_diagonal", "dark_downward_diagonal",
+        "dark_upward_diagonal", "wide_downward_diagonal", "wide_upward_diagonal",
+        "light_vertical", "light_horizontal", "narrow_vertical", "narrow_horizontal",
+        "dark_vertical", "dark_horizontal", "dashed_downward_diagonal", "dashed_upward_diagonal",
+        "dashed_horizontal", "dashed_vertical", "small_confetti", "large_confetti", "zigzag",
+        "wave", "diagonal_brick", "horizontal_brick", "weave", "plaid", "divot", "dotted_grid",
+        "dotted_diamond", "shingle", "trellis", "sphere", "small_grid", "large_grid",
+        "small_check", "large_check", "outlined_diamond", "solid_diamond",
+    ]  # Excel's pattern name (required)
+
+
+class TextboxPatternFill(_TextboxPatternFillRequired, total=False):
+    """A pattern fill for a textbox (``fill_pattern``)."""
+
+    fg_color: str  # Pattern color ('#RRGGBB' or named)
+    bg_color: str  # Color behind the pattern (default white when fg_color is set)
+
+
+class _TextboxGradientFillRequired(TypedDict):
+    """Required field of :class:`TextboxGradientFill`; see there for the full shape.
+
+    Split out so the requirement is expressed in the type rather than only
+    in prose. A single ``total=False`` TypedDict would let a checker accept
+    an empty dict, which the runtime rejects.
+    """
+
+    colors: list[str]  # 2 to 10 colors ('#RRGGBB' or named) (required)
+
+
+class TextboxGradientFill(_TextboxGradientFillRequired, total=False):
+    """A gradient fill for a textbox (``fill_gradient``)."""
+
+    positions: list[int]  # Stop positions 0-100, ascending, one per color (default for 2-4 colors)
+    type: Literal["linear", "radial", "rectangular", "path"]  # Gradient shape (default 'linear')
+    angle: int  # Direction of a linear gradient in degrees, 0-359
 
 
 class _TextboxRequired(TypedDict):
@@ -333,6 +579,28 @@ class TextboxOptions(_TextboxRequired, total=False):
     fill_color: str  # Background fill color ('#RRGGBB' or named)
     line_color: str  # Border line color ('#RRGGBB' or named)
     alt_text: str  # Alternative text for accessibility
+    align_horizontal: Literal["left", "center", "right"]  # Text alignment across the box
+    align_vertical: Literal[
+        "top", "middle", "bottom", "top_centered", "middle_centered", "bottom_centered"
+    ]  # Text alignment down the box; *_centered also centres the text block across it
+    text_direction: Literal[
+        "horizontal", "rotate_90", "rotate_270", "rotate_90_east_asian", "stacked"
+    ]  # Text direction
+    line_width: float  # Border width in points, 0-1584
+    line_dash_type: Literal[
+        "solid", "round_dot", "square_dot", "dash", "dash_dot", "long_dash", "long_dash_dot",
+        "long_dash_dot_dot",
+    ]  # Border dash style
+    line_transparency: int  # Border transparency in percent, 0-100 (needs line_color)
+    show_line: bool  # False removes the border (not with the other line_* keys)
+    fill_transparency: int  # Fill transparency in percent, 0-100 (needs fill_color)
+    show_fill: bool  # False leaves the box unfilled (not with a fill_* key)
+    fill_pattern: TextboxPatternFill  # Pattern fill (not with fill_color or fill_gradient)
+    fill_gradient: TextboxGradientFill  # Gradient fill (not with fill_color or fill_pattern)
+    url: str  # Hyperlink opened by clicking the textbox
+    tip: str  # Screen tip of the textbox's hyperlink (needs url)
+    text_link: str  # Show the value of this cell instead of text, e.g. 'A1' or 'Sheet1!$B$2'
+    object_movement: ObjectMovement  # How the textbox follows cells that move or resize
 
 ChartType = Literal[
     "area", "area_stacked", "area_percent_stacked",
@@ -350,12 +618,136 @@ ChartType = Literal[
 ]
 
 
+class ChartFont(TypedDict, total=False):
+    """Font of a chart title, axis, legend, data label or data table."""
+
+    name: str  # Font family name (e.g. 'Arial', 'Calibri')
+    size: float  # Font size in points, 1-4000
+    bold: bool  # False writes not-bold, which matters for titles (bold by default)
+    italic: bool
+    underline: bool
+    strikethrough: bool
+    color: str  # '#RRGGBB' or named color
+    rotation: int  # Text angle -90..90, or 270/271 for stacked text
+
+
+class ChartLine(TypedDict, total=False):
+    """A line or border of a chart element."""
+
+    color: str  # '#RRGGBB' or named color
+    width: float  # Width in points, 0-1584
+    dash_type: Literal[
+        "solid", "round_dot", "square_dot", "dash", "dash_dot",
+        "long_dash", "long_dash_dot", "long_dash_dot_dot",
+    ]
+    transparency: int  # 0 (opaque) to 100 (invisible)
+    none: bool  # True removes the line; no other key may be given with it
+
+
+class ChartFill(TypedDict, total=False):
+    """A solid fill of a chart element. 'color' is needed unless 'none' is True."""
+
+    color: str  # '#RRGGBB' or named color
+    transparency: int  # 0 (opaque) to 100 (invisible)
+    none: bool  # True removes the fill; no other key may be given with it
+
+
+class ChartElementFormat(TypedDict, total=False):
+    """Line and fill of a chart element (chart area, plot area, a point, an up/down bar)."""
+
+    fill: ChartFill
+    line: ChartLine
+    border: ChartLine  # Alias for line; give only one
+
+
+class _ChartMarkerRequired(TypedDict):
+    """Required field of :class:`ChartMarkerOptions`; see there for the full shape."""
+
+    type: Literal[
+        "automatic", "none", "square", "diamond", "triangle", "x", "star",
+        "short_dash", "long_dash", "circle", "plus",
+    ]
+
+
+class ChartMarkerOptions(_ChartMarkerRequired, total=False):
+    """Marker of a line, scatter, radar or stock series. 'type' is required."""
+
+    size: int  # 2-72
+    fill: ChartFill
+    line: ChartLine
+    border: ChartLine  # Alias for line
+
+
+class ChartDataLabelOptions(TypedDict, total=False):
+    """Data labels of a series. An empty dict shows the values."""
+
+    show_value: bool
+    show_category: bool  # Category name (the X value on a scatter chart)
+    show_series_name: bool
+    show_percentage: bool  # Pie and doughnut charts only
+    show_leader_lines: bool
+    show_legend_key: bool
+    position: Literal[
+        "center", "right", "left", "above", "below",
+        "inside_base", "inside_end", "outside_end", "best_fit",
+    ]  # Which positions a chart type allows: see the charts page
+    num_format: str  # Excel number format, e.g. '0.0%'
+    font: ChartFont
+    separator: Literal[",", ";", ".", "\n", " "]
+    fill: ChartFill
+    line: ChartLine
+    border: ChartLine  # Alias for line
+
+
+class _ChartTrendlineRequired(TypedDict):
+    """Required field of :class:`ChartTrendlineOptions`; see there for the full shape."""
+
+    type: Literal["linear", "exponential", "logarithmic", "polynomial", "power", "moving_average"]
+
+
+class ChartTrendlineOptions(_ChartTrendlineRequired, total=False):
+    """Trendline of a series. 'type' is required."""
+
+    order: int  # Polynomial only, 2-5 (required for it)
+    period: int  # Moving average only, 2-3 (required for it)
+    name: str  # Legend name of the trendline
+    forward: float  # Extend forward by this many periods (not for moving average)
+    backward: float  # Extend backward by this many periods (not for moving average)
+    intercept: float  # Linear, exponential (> 0) or polynomial only
+    display_equation: bool
+    display_r_squared: bool
+    label_font: ChartFont  # Font of the equation / R-squared label
+    line: ChartLine
+    show_in_legend: bool  # False removes the trendline's legend entry
+
+
+class _ChartErrorBarsRequired(TypedDict):
+    """Required field of :class:`ChartErrorBarsOptions`; see there for the full shape."""
+
+    type: Literal["fixed", "percentage", "standard_deviation", "standard_error", "custom"]
+
+
+class ChartErrorBarsOptions(_ChartErrorBarsRequired, total=False):
+    """Error bars of a series. 'type' is required."""
+
+    value: float  # Required for fixed (> 0), percentage and standard_deviation (>= 0)
+    plus_values: str  # Custom only: sheet-qualified range of the plus amounts
+    minus_values: str  # Custom only: sheet-qualified range of the minus amounts
+    direction: Literal["both", "plus", "minus"]
+    end_cap: bool  # Default True
+    line: ChartLine
+
+
 class ChartSeriesOptions(TypedDict, total=False):
     """Options for one chart data series.
 
     Note: 'values_range'/'values'/'data_range' and 'categories_range'/'categories'
     must include a sheet name (e.g. 'Sheet1!$B$2:$B$10'); a bare range like
     '$B$2:$B$10' raises ValueError.
+
+    The styling keys below the ranges are accepted inside a 'series' item only,
+    not at chart level, and several apply only to some chart types; a key the
+    chart type cannot show is refused.
     """
 
     data_range: str  # Alias for values_range
@@ -364,6 +756,105 @@ class ChartSeriesOptions(TypedDict, total=False):
     categories_range: str  # Excel range for categories/X values
     categories: str  # Alias for categories_range
     name: str  # Series name or formula reference
+    series_name: str  # Alias for name
+    line: ChartLine  # Series line (line, scatter, radar) or column/bar/area border
+    border: ChartLine  # Alias for line
+    fill: ChartFill  # Fill of a column, bar, area or pie series
+    marker: ChartMarkerOptions  # Line, scatter, radar and stock charts
+    smooth: bool  # Smoothed line; line and scatter charts
+    data_labels: ChartDataLabelOptions
+    trendline: ChartTrendlineOptions  # Not on pie, doughnut, radar, stock or stacked charts
+    y_error_bars: ChartErrorBarsOptions  # Area, column, line, scatter and stock charts
+    x_error_bars: ChartErrorBarsOptions  # Bar and scatter charts
+    gap: int  # Gap between bar/column clusters, 0-500 (percent of a bar width)
+    overlap: int  # Overlap of bars/columns in a cluster, -100-100
+    secondary_axis: bool  # Plot on the secondary axes
+    invert_if_negative: bool  # Bar and column charts
+    invert_if_negative_color: str  # Fill for negative bars; implies invert_if_negative
+    points: Sequence[ChartElementFormat | None]  # Per-point format, e.g. pie slices; None keeps a point's default
+    show_in_legend: bool  # False removes the series' legend entry
+
+
+class ChartAxisOptions(TypedDict, total=False):
+    """One chart axis ('x_axis', 'y_axis', 'x2_axis', 'y2_axis').
+
+    A key the axis cannot show is refused: the scale keys need a value or date
+    axis, the label skipping and alignment keys a category axis.
+    """
+
+    name: str  # Axis title; not together with the chart's x_axis_name/y_axis_name
+    name_font: ChartFont  # Needs name (or the chart's x_axis_name/y_axis_name)
+    font: ChartFont  # Font of the tick labels
+    num_format: str  # Number format of the tick labels
+    min: float  # Value or date axis
+    max: float  # Value or date axis
+    major_unit: float  # Value or date axis, > 0
+    minor_unit: float  # Value or date axis, > 0
+    major_unit_type: Literal["days", "months", "years"]  # Date axis
+    minor_unit_type: Literal["days", "months", "years"]  # Date axis
+    log_base: int  # Value axis, 2-1000
+    reverse: bool  # Reverse the axis direction
+    hidden: bool  # Hide the axis
+    major_gridlines: bool
+    minor_gridlines: bool
+    major_gridlines_line: ChartLine  # Turns the major gridlines on
+    minor_gridlines_line: ChartLine  # Turns the minor gridlines on
+    label_position: Literal["next_to", "high", "low", "none"]
+    label_alignment: Literal["center", "left", "right"]  # Category axis
+    label_interval: int  # Category axis: label every n-th category, 1-31999
+    tick_interval: int  # Category axis: tick mark every n-th category, 1-31999
+    major_tick_type: Literal["none", "inside", "outside", "cross"]
+    minor_tick_type: Literal["none", "inside", "outside", "cross"]
+    crossing: Literal["automatic", "min", "max"] | float  # Where the other axis crosses this one
+    position_between_ticks: bool  # Category or date axis
+    display_units: Literal[
+        "hundreds", "thousands", "ten_thousands", "hundred_thousands", "millions",
+        "ten_millions", "hundred_millions", "billions", "trillions",
+    ]  # Value axis
+    display_units_visible: bool  # Show the units label (default True)
+    date_axis: bool  # x_axis of an area, column, line or stock chart
+    text_axis: bool  # Category or date axis
+    line: ChartLine  # The axis line
+    fill: ChartFill  # Fill behind the tick labels
+
+
+class ChartUpDownBars(TypedDict, total=False):
+    """Formats of the up and down bars of a line or stock chart."""
+
+    up: ChartElementFormat
+    down: ChartElementFormat
+
+
+class ChartDataTableOptions(TypedDict, total=False):
+    """Data table below the chart; giving the dict shows the table."""
+
+    show_horizontal_borders: bool
+    show_vertical_borders: bool
+    show_outline_borders: bool
+    show_legend_keys: bool
+    font: ChartFont
+
+
+class _ChartCombineRequired(TypedDict):
+    """Required field of :class:`ChartCombineOptions`; see there for the full shape."""
+
+    type: ChartType
+
+
+class ChartCombineOptions(_ChartCombineRequired, total=False):
+    """A second chart drawn on the same plot ('combine'). 'type' is required.
+
+    It takes its series the same two ways a chart does; everything else (title,
+    axes, legend) is set on the primary chart.
+    """
+
+    data_range: str  # Alias for values_range
+    values_range: str  # Excel range for a single series values
+    values: str  # Alias for values_range
+    categories_range: str  # Excel range for categories/X values
+    categories: str  # Alias for categories_range
+    series: list[ChartSeriesOptions]  # Multiple series
+    name: str  # Single-series name or formula reference
     series_name: str  # Alias for name
 
 
@@ -407,6 +898,33 @@ class ChartOptions(_ChartRequired, total=False):
     show_data_table: bool  # Show data table under the chart
     show_legend: bool  # Show chart legend (default True)
     legend_position: Literal["right", "left", "top", "bottom", "top_right"]
+    x_axis: ChartAxisOptions  # X axis (the value axis of a bar chart)
+    y_axis: ChartAxisOptions  # Y axis (the category axis of a bar chart)
+    x2_axis: ChartAxisOptions  # Secondary X axis; needs a series with secondary_axis
+    y2_axis: ChartAxisOptions  # Secondary Y axis; needs a series with secondary_axis
+    title_font: ChartFont  # Needs title
+    title_overlay: bool  # Draw the title over the plot area; needs title
+    show_title: bool  # False hides the title, including Excel's automatic one
+    legend_font: ChartFont
+    legend_overlay: bool  # Draw the legend over the plot area
+    legend_delete_series: Sequence[int]  # Legend entries to hide, by position
+    chart_area: ChartElementFormat  # Border and fill of the whole chart
+    plot_area: ChartElementFormat  # Border and fill of the plot area
+    show_empty_cells_as: Literal["gaps", "zero", "connected"]
+    show_hidden_data: bool  # Plot data in hidden rows and columns
+    show_na_as_empty_cell: bool  # Treat #N/A as an empty cell
+    up_down_bars: bool | ChartUpDownBars  # Line and stock charts
+    high_low_lines: bool | ChartLine  # Line and stock charts
+    drop_lines: bool | ChartLine  # Area, line and stock charts
+    hole_size: int  # Doughnut hole size, 10-90 (percent)
+    rotation: int  # Angle of the first pie/doughnut slice, 0-360
+    alt_text: str  # Alternative text, at most 255 characters
+    decorative: bool  # Mark the chart as decorative for screen readers
+    object_movement: ObjectMovement
+    scale_width: float  # Multiply the width, > 0
+    scale_height: float  # Multiply the height, > 0
+    data_table: ChartDataTableOptions  # Data table with options; implies show_data_table
+    combine: ChartCombineOptions  # A second chart type on the same plot
 
 
 PivotFunction = Literal[
@@ -494,6 +1012,7 @@ class SparklineOptions(_SparklineRequired, total=False):
     custom_max: float  # Custom vertical-axis maximum
     custom_min: float  # Custom vertical-axis minimum
     date_range: str  # Sheet-qualified range supplying X-axis date values, e.g. 'Sheet1!A1:C1'
+    show_empty_cells_as: Literal["gaps", "zero", "connected"]  # As the chart key; default 'gaps'
 
 
 class _CellValueRequired(TypedDict):
@@ -556,11 +1075,11 @@ class SheetOptions(TypedDict, total=False):
     conditional_formats: Mapping[str, ConditionalFormat | Sequence[ConditionalFormat]] | None  # Column -> config
     formula_columns: Mapping[str, str] | None  # Column name -> Excel formula template with {row} placeholder
     merged_ranges: Sequence[tuple[str, str] | tuple[str, str, HeaderFormat]] | None  # (range, text[, format])
-    hyperlinks: Sequence[tuple[str, str] | tuple[str, str, str]] | None  # (cell, url[, display_text])
+    hyperlinks: Sequence[tuple[str, str] | tuple[str, str, str] | HyperlinkOptions] | None  # Tuples or dicts
     comments: Mapping[str, str | CommentOptions] | None  # Cell ref -> comment text or options
     validations: Mapping[str, ValidationOptions] | None  # Column name/pattern -> validation options
     rich_text: Mapping[str, Sequence[tuple[str, RichTextFormat] | str]] | None  # Cell ref -> segments
-    images: Mapping[str, str | ImageOptions] | None  # Cell ref -> image path or options
+    images: Mapping[str, str | ImageOptions | ImageDataOptions] | None  # Cell ref -> image path or options
     checkboxes: Mapping[str, bool | CheckboxOptions] | None  # Cell ref -> checked state or options
     textboxes: Mapping[str, str | TextboxOptions] | None  # Cell ref -> text or textbox options
     charts: Mapping[str, ChartOptions] | None  # Cell ref -> native Excel chart options

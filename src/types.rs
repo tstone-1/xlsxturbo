@@ -88,11 +88,21 @@ pub(crate) enum CellValue {
 /// Type alias for merged range tuple: (range_str, text, optional format_dict)
 pub(crate) type MergedRange = (String, String, Option<HashMap<String, Py<PyAny>>>);
 
-/// Type alias for hyperlink tuple: (cell_ref, url, optional display_text)
-pub(crate) type Hyperlink = (String, String, Option<String>);
+/// Type alias for hyperlink: (cell_ref, url, optional display_text, further
+/// options). The fourth element holds the keys of the dict form beyond `cell`,
+/// `url` and `text` (`tip`, `format`), validated in `apply::annotations`; it is
+/// `None` for the tuple form.
+pub(crate) type Hyperlink = (
+    String,
+    String,
+    Option<String>,
+    Option<HashMap<String, Py<PyAny>>>,
+);
 
-/// Type alias for comment: either simple text or dict with 'text' and optionally 'author'
-pub(crate) type Comment = (String, Option<String>); // (text, author)
+/// Type alias for comment: either simple text or dict with 'text' and optionally
+/// 'author'. The third element holds the dict form's other keys (`visible`,
+/// `width`, ...), validated in `apply::annotations`.
+pub(crate) type Comment = (String, Option<String>, Option<HashMap<String, Py<PyAny>>>); // (text, author, options)
 
 /// Type alias for validation: column name/pattern -> validation config
 pub(crate) type ValidationConfig = HashMap<String, Py<PyAny>>;
@@ -103,7 +113,8 @@ pub(crate) type RichTextSegment = (String, Option<HashMap<String, Py<PyAny>>>);
 /// Image insertion config extracted from the Python API.
 #[derive(Debug)]
 pub(crate) struct ImageConfig {
-    pub(crate) path: String,
+    /// `None` when the image comes from the `data` key (bytes) instead.
+    pub(crate) path: Option<String>,
     pub(crate) options: Option<HashMap<String, Py<PyAny>>>,
 }
 
@@ -157,6 +168,22 @@ pub(crate) struct CellWrite {
 /// Infallible variant of `PyAny::get_type().name()` returning "unknown" on failure.
 /// Used for error-message construction where we must produce a String even if the
 /// name lookup itself errors (e.g., during another exception's formatting).
+/// The text to hand to the writer for a formula, so that it is written whole.
+///
+/// rust_xlsxwriter 0.105.0 strips one trailing `}` from every formula, as the
+/// end of an array formula's `{=...}` wrapper, also when the formula has no
+/// such wrapper (jmcnamara/rust_xlsxwriter#233). `={1,2}` was written as
+/// `{1,2`, which Excel offers to repair. A second `}` gives the writer one to
+/// strip. Tests pin the written text, so they fail with `}}` once the writer
+/// is fixed; delete this function then.
+pub(crate) fn whole_formula(formula: &str) -> std::borrow::Cow<'_, str> {
+    if formula.ends_with('}') && !formula.starts_with('{') {
+        std::borrow::Cow::Owned(format!("{formula}}}"))
+    } else {
+        std::borrow::Cow::Borrowed(formula)
+    }
+}
+
 pub(crate) fn pytype_name(v: &Bound<'_, PyAny>) -> String {
     v.get_type()
         .name()

@@ -180,7 +180,7 @@ pub(crate) fn table_headers<'a>(
                         HeaderValue::Rich(parts) => Some(Cow::Owned(
                             parts.iter().map(|(text, _)| text.as_str()).collect(),
                         )),
-                        HeaderValue::Link((_, url, label)) => {
+                        HeaderValue::Link((_, url, label, _)) => {
                             // Excel displays mail addresses, internal anchors and file paths without their URL scheme.
                             Some(match label.as_deref().filter(|s| !s.is_empty()) {
                                 Some(label) => Cow::Borrowed(label),

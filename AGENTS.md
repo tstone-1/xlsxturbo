@@ -72,6 +72,7 @@ Read [dev-docs/adding-a-feature.md](dev-docs/adding-a-feature.md) in full before
 - *A sheet property runs on the constant-memory path too* -- tab colour, freeze panes and the autofilter are set after the data.
 - *Several entries may name one sheet; each option is frame-bound, whole-sheet or cell-addressed* -- two guard tests force the choice.
 - *Never `Py*Error::new_err` in `src/`* -- raise through `crate::errors::*`.
+- *A new key in an existing option dict still touches `tests/test_types_module.py`, `docs/errors.md`, the typed tuples in `src/types.rs` and the docstrings* -- and a key shared by two options has one set of values (`ObjectMovement`).
 - *Then regenerate the capability matrix* -- `python scripts/gen_capability_matrix.py --write`; never hand-edit `docs/capability-matrix.md`.
 
 ## Upstream defects belong upstream — file them
@@ -80,7 +81,9 @@ Read [dev-docs/adding-a-feature.md](dev-docs/adding-a-feature.md) in full before
 - *A report lands with a reproducer that needs no Excel, controls in the same program, and only what was measured* -- review the draft against what you actually ran.
 - *Pin an unreachable upstream defect in a test that fails when it is fixed* -- delete that test together with the workaround.
 - *A performance report upstream needs a real-world case first* -- #227 (list-autofilter rescans per row, measured at 1,024 to 4,096 choices) got "Is there a real world case?" back; xlsxturbo never adds list filters, so it had none. File a speed-up only for a path xlsxturbo or a user actually hits.
-- *Closed: #213, `TempFileError` drops the `io::Error`* -- fixed in rust_xlsxwriter 0.101.0; `temp_file_failure` now maps the `io::Error`, so a refused temporary folder is `FilePermissionError`. No open upstream defect is pinned now.
+- *Closed: #213, `TempFileError` drops the `io::Error`* -- fixed in rust_xlsxwriter 0.101.0; `temp_file_failure` now maps the `io::Error`, so a refused temporary folder is `FilePermissionError`.
+- *Have a draft audited independently before posting it* -- stated 2026-12-06; the audit of #232-#235 changed all four drafts. Verify each audit finding yourself before it goes into the text.
+- *Open since 2026-12-06: #232 (trendline order 6 / period 4 refused), #233 (`Formula::new()` strips a trailing `}`), #234 (centred fit-to-cell image underflows), #235 (literal `{num_rules}` in errors)* -- each has a cap, refusal or workaround here (`types::whole_formula` for #233) that goes with the fix. Full text: [dev-docs/upstream-rust-xlsxwriter.md](dev-docs/upstream-rust-xlsxwriter.md#upstream-defects-belong-upstream--file-them).
 - *Closed by rust_xlsxwriter 0.103.0: #216, #217 and the unquoted `TRUE`/`FALSE` sheet name* -- `tests/test_attribute_escaping.py` and `tests/test_table_headers.py` pin the escaped output; `unwritable_table_header` keeps only the 255-unit length rule, for its clearer message.
 - *Filed as #221, fixed in 0.103.0: a failed `Workbook::save(path)` leaves a 0-byte file and replaces an existing workbook* -- xlsxturbo saves through `save_to_writer()` into a temporary file and renames it; keep that path.
 - *Pivot tables are `pivot_tables`, on rust_xlsxwriter 0.103.0's `PivotTable`: read the branch findings before changing `src/apply/pivot.rs`* -- the field names are always passed with `set_field_names()` (wrong ones give an empty table), and the crate checks placement in the first column only. The crate compares names and captions with the header cells only at the save, which would surface as `FileError`: `plan_pivot_tables` therefore refuses a cell-addressed write into a pivot source's header row and a caption equal to a column name; a new save-time pivot rule upstream needs the same pre-check.

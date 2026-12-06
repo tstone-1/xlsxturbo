@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import datetime as dt
+import re
 import sys
+import zipfile
 from typing import Any
 
 import pandas as pd
@@ -386,3 +389,287 @@ class TestEmptyFrame:
         wb = load_workbook(tmp_xlsx)
         assert active_ws(wb).data_validations.dataValidation == []
         wb.close()
+
+
+def _validation_xml(path: str) -> list[str]:
+    """Each ``<dataValidation>`` element of the first sheet, in file order."""
+    with zipfile.ZipFile(path) as archive:
+        xml = archive.read("xl/worksheets/sheet1.xml").decode("utf-8")
+    return re.findall(r"<dataValidation[ >].*?(?:</dataValidation>|/>)", xml, re.DOTALL)
+
+
+def _one_validation(tmp_xlsx: str, config: Any, df: pd.DataFrame | None = None) -> str:
+    frame = pd.DataFrame({"a": [1]}) if df is None else df
+    xlsxturbo.df_to_xlsx(frame, tmp_xlsx, validations={"a": config})
+    elements = _validation_xml(tmp_xlsx)
+    assert len(elements) == 1, elements
+    return elements[0]
+
+
+def _refused(tmp_xlsx: str, config: Any, pattern: str) -> None:
+    with pytest.raises(xlsxturbo.ConfigurationError, match=rf"validations\['a'\].*{pattern}"):
+        xlsxturbo.df_to_xlsx(pd.DataFrame({"a": [1]}), tmp_xlsx, validations={"a": config})
+
+
+class TestValidationCriteria:
+    """`criteria` gives every comparison, not only the min/max range."""
+
+    @pytest.mark.parametrize(("criteria", "operator"), [
+        ("equal_to", "equal"),
+        ("not_equal_to", "notEqual"),
+        ("greater_than", "greaterThan"),
+        ("less_than", "lessThan"),
+        ("greater_than_or_equal_to", "greaterThanOrEqual"),
+        ("less_than_or_equal_to", "lessThanOrEqual"),
+        (">", "greaterThan"),
+    ])
+    def test_a_single_value_criteria_writes_its_operator(self, tmp_xlsx: str, criteria: str, operator: str) -> None:
+        """A single value criteria writes its operator."""
+        xml = _one_validation(tmp_xlsx, {"type": "whole_number", "criteria": criteria, "value": 5})
+        assert f'operator="{operator}"' in xml
+        assert "<formula1>5</formula1>" in xml
+        assert "formula2" not in xml
+
+    def test_not_between_writes_both_bounds(self, tmp_xlsx: str) -> None:
+        """Not between writes both bounds."""
+        xml = _one_validation(tmp_xlsx, {"type": "decimal", "criteria": "not_between", "min": 1.5, "max": 2.5})
+        assert 'operator="notBetween"' in xml
+        assert "<formula1>1.5</formula1><formula2>2.5</formula2>" in xml
+
+    def test_between_is_the_range_written_without_criteria(self, tmp_xlsx_factory: Any) -> None:
+        """Between is the range written without criteria."""
+        with_criteria = tmp_xlsx_factory("with.xlsx")
+        without = tmp_xlsx_factory("without.xlsx")
+        a = _one_validation(with_criteria, {"type": "text_length", "criteria": "between", "min": 1, "max": 9})
+        b = _one_validation(without, {"type": "text_length", "min": 1, "max": 9})
+        assert a == b
+
+    def test_an_unknown_criteria_is_refused(self, tmp_xlsx: str) -> None:
+        """An unknown criteria is refused."""
+        _refused(tmp_xlsx, {"type": "whole_number", "criteria": "bigger", "value": 1}, "Unknown criteria 'bigger'")
+
+    def test_value_without_criteria_is_refused(self, tmp_xlsx: str) -> None:
+        """Value without criteria is refused."""
+        _refused(tmp_xlsx, {"type": "whole_number", "value": 1}, "'value' needs 'criteria'")
+
+    def test_a_range_criteria_needs_both_bounds(self, tmp_xlsx: str) -> None:
+        """A range criteria needs both bounds."""
+        _refused(tmp_xlsx, {"type": "whole_number", "criteria": "between", "min": 1}, "requires both 'min' and 'max'")
+
+    def test_a_single_value_criteria_takes_no_bounds(self, tmp_xlsx: str) -> None:
+        """A single value criteria takes no bounds."""
+        _refused(tmp_xlsx, {"type": "whole_number", "criteria": "equal_to", "value": 1, "min": 0}, "takes 'value', not")
+
+    def test_a_single_value_criteria_needs_a_value(self, tmp_xlsx: str) -> None:
+        """A single value criteria needs a value."""
+        _refused(tmp_xlsx, {"type": "whole_number", "criteria": "equal_to"}, "requires 'value'")
+
+    def test_value_is_checked_like_the_bounds(self, tmp_xlsx: str) -> None:
+        """Value is checked like the bounds."""
+        config = {"type": "decimal", "criteria": "less_than", "value": float("nan")}
+        _refused(tmp_xlsx, config, "'value' must be a finite")
+
+
+class TestValidationFormulaOperands:
+    """A bound or value starting with '=' is a formula: a cell reference or an expression."""
+
+    def test_a_formula_bound_is_written_as_the_formula(self, tmp_xlsx: str) -> None:
+        """A formula bound is written as the formula."""
+        xml = _one_validation(tmp_xlsx, {"type": "decimal", "min": "=$H$1", "max": 10.5})
+        assert 'type="decimal"' in xml
+        assert "<formula1>$H$1</formula1><formula2>10.5</formula2>" in xml
+
+    def test_a_formula_value(self, tmp_xlsx: str) -> None:
+        """A formula value."""
+        xml = _one_validation(tmp_xlsx, {"type": "whole_number", "criteria": "less_than", "value": "=MAX($H:$H)"})
+        assert "<formula1>MAX($H:$H)</formula1>" in xml
+
+    def test_a_formula_text_length_bound(self, tmp_xlsx: str) -> None:
+        """A formula text length bound."""
+        xml = _one_validation(tmp_xlsx, {"type": "text_length", "max": "=$H$2"})
+        assert 'operator="lessThanOrEqual"' in xml
+        assert "<formula1>$H$2</formula1>" in xml
+
+    def test_a_string_without_equals_keeps_its_type_error(self, tmp_xlsx: str) -> None:
+        """A string without equals keeps its type error."""
+        _refused(tmp_xlsx, {"type": "whole_number", "min": "H1"}, "'min' must be an integer, got str")
+
+    def test_an_empty_formula_is_refused(self, tmp_xlsx: str) -> None:
+        """An empty formula is refused."""
+        _refused(tmp_xlsx, {"type": "whole_number", "min": "= "}, "'min' is an empty formula")
+
+    def test_an_over_long_formula_is_refused(self, tmp_xlsx: str) -> None:
+        """An over long formula is refused."""
+        _refused(tmp_xlsx, {"type": "decimal", "max": "=" + "1+" * 130 + "1"}, "Excel allows at most 255")
+
+    def test_the_formula_limit_is_exactly_255_characters(self, tmp_xlsx: str) -> None:
+        """A body of 255 characters is written, one of 256 is refused."""
+        body = "1+" * 127 + "1"
+        assert len(body) == 255
+        xml = _one_validation(tmp_xlsx, {"type": "decimal", "max": "=" + body})
+        assert f"<formula1>{body}</formula1>" in xml
+        _refused(tmp_xlsx, {"type": "decimal", "max": "=" + body + "1"}, "Excel allows at most 255")
+
+    def test_a_formula_ending_in_an_array_constant_is_written_whole(self, tmp_xlsx: str) -> None:
+        """The closing brace survives; this fails with a doubled brace once the writer keeps it itself."""
+        xml = _one_validation(tmp_xlsx, {"type": "custom", "formula": "=A2={1,2}"})
+        assert "<formula1>A2={1,2}</formula1>" in xml
+
+
+class TestListSource:
+    """`source` takes the dropdown entries from cells or a defined name."""
+
+    def test_source_is_written_as_the_list_formula(self, tmp_xlsx: str) -> None:
+        """Source is written as the list formula."""
+        xml = _one_validation(tmp_xlsx, {"type": "list", "source": "=$H$1:$H$5"})
+        assert 'type="list"' in xml
+
+    def test_values_none_beside_source_counts_as_absent(self, tmp_xlsx: str) -> None:
+        """An explicit None for `values` is the same as leaving it out."""
+        xml = _one_validation(tmp_xlsx, {"type": "list", "source": "=$H$1:$H$5", "values": None})
+        assert "<formula1>$H$1:$H$5</formula1>" in xml
+        assert "<formula1>$H$1:$H$5</formula1>" in xml
+
+    def test_source_must_be_a_formula(self, tmp_xlsx: str) -> None:
+        """Source must be a formula."""
+        _refused(tmp_xlsx, {"type": "list", "source": "a,b"}, "'source' must be a formula starting with '='")
+
+    def test_source_must_be_a_string(self, tmp_xlsx: str) -> None:
+        """Source must be a string."""
+        _refused(tmp_xlsx, {"type": "list", "source": ["a"]}, "'source' must be a string")
+
+    def test_values_and_source_together_are_refused(self, tmp_xlsx: str) -> None:
+        """Values and source together are refused."""
+        _refused(tmp_xlsx, {"type": "list", "values": ["a"], "source": "=$H$1"}, "either 'values' or 'source'")
+
+
+class TestDateAndTimeValidation:
+    """`date` and `time` validations take Python date, datetime and time values."""
+
+    def test_date_bounds_are_written_as_serials(self, tmp_xlsx: str) -> None:
+        """Date bounds are written as serials."""
+        xml = _one_validation(tmp_xlsx, {
+            "type": "date", "min": dt.date(2025, 1, 1), "max": dt.datetime(2025, 12, 31, 12, 0),
+        })
+        assert 'type="date"' in xml
+        assert "<formula1>45658</formula1><formula2>46022.5</formula2>" in xml
+
+    def test_a_date_criteria_with_a_formula(self, tmp_xlsx: str) -> None:
+        """A date criteria with a formula."""
+        xml = _one_validation(tmp_xlsx, {"type": "date", "criteria": "greater_than", "value": "=TODAY()"})
+        assert 'operator="greaterThan"' in xml
+        assert "<formula1>TODAY()</formula1>" in xml
+
+    def test_time_bounds_are_fractions_of_a_day(self, tmp_xlsx: str) -> None:
+        """Time bounds are fractions of a day."""
+        xml = _one_validation(tmp_xlsx, {"type": "time", "min": dt.time(6), "max": dt.time(18)})
+        assert 'type="time"' in xml
+        assert "<formula1>0.25</formula1><formula2>0.75</formula2>" in xml
+
+    @pytest.mark.parametrize("bad", [45658, "2025-01-01", dt.time(6)])
+    def test_a_date_bound_must_be_a_date(self, tmp_xlsx: str, bad: object) -> None:
+        """A date bound must be a date."""
+        _refused(tmp_xlsx, {"type": "date", "min": bad}, "'min' must be a date, a datetime or a formula")
+
+    @pytest.mark.parametrize("bad", [0.25, dt.date(2025, 1, 1)])
+    def test_a_time_bound_must_be_a_time(self, tmp_xlsx: str, bad: object) -> None:
+        """A time bound must be a time."""
+        _refused(tmp_xlsx, {"type": "time", "max": bad}, "'max' must be a time or a formula")
+
+    def test_a_date_before_excels_range_is_refused(self, tmp_xlsx: str) -> None:
+        """A date before excels range is refused."""
+        _refused(tmp_xlsx, {"type": "date", "min": dt.date(1899, 1, 1)}, "outside Excel's date range")
+
+    def test_a_date_validation_needs_a_rule(self, tmp_xlsx: str) -> None:
+        """A date validation needs a rule."""
+        _refused(tmp_xlsx, {"type": "date"}, "date validation requires")
+
+
+class TestCustomAndAnyValidation:
+    """`custom` takes a formula; `any` carries only a message."""
+
+    def test_custom_writes_its_formula(self, tmp_xlsx: str) -> None:
+        """Custom writes its formula."""
+        xml = _one_validation(tmp_xlsx, {"type": "custom", "formula": "=LEN(A2)>2"})
+        assert 'type="custom"' in xml
+        assert "<formula1>LEN(A2)&gt;2</formula1>" in xml
+        assert "operator" not in xml
+
+    def test_custom_needs_a_formula(self, tmp_xlsx: str) -> None:
+        """Custom needs a formula."""
+        _refused(tmp_xlsx, {"type": "custom"}, "custom validation requires 'formula'")
+
+    def test_custom_formula_must_start_with_equals(self, tmp_xlsx: str) -> None:
+        """Custom formula must start with equals."""
+        _refused(tmp_xlsx, {"type": "custom", "formula": "A2>1"}, "must be a formula starting with '='")
+
+    def test_any_writes_the_message_without_a_type(self, tmp_xlsx: str) -> None:
+        """Any writes the message without a type."""
+        xml = _one_validation(tmp_xlsx, {"type": "any", "input_message": "Enter a note"})
+        assert 'prompt="Enter a note"' in xml
+        assert "type=" not in xml
+
+    def test_any_without_a_message_is_refused(self, tmp_xlsx: str) -> None:
+        """Any without a message is refused."""
+        _refused(tmp_xlsx, {"type": "any"}, "'any' validation needs an input or error title or message")
+
+    @pytest.mark.parametrize(
+        "texts",
+        [{"input_title": ""}, {"input_title": "", "error_message": ""}, {"input_message": None}],
+    )
+    def test_any_with_only_empty_texts_is_refused(self, tmp_xlsx: str, texts: dict[str, str | None]) -> None:
+        """An empty title or message would be dropped with the whole rule."""
+        _refused(tmp_xlsx, {"type": "any", **texts}, "'any' validation needs an input or error title or message")
+
+
+class TestValidationSwitches:
+    """error_style, ignore_blank and the show_* switches."""
+
+    @pytest.mark.parametrize("style", ["warning", "information"])
+    def test_error_style(self, tmp_xlsx: str, style: str) -> None:
+        """Error style."""
+        xml = _one_validation(tmp_xlsx, {"type": "whole_number", "min": 0, "error_style": style})
+        assert f'errorStyle="{style}"' in xml
+
+    def test_error_style_stop_is_the_default(self, tmp_xlsx: str) -> None:
+        """Error style stop is the default."""
+        xml = _one_validation(tmp_xlsx, {"type": "whole_number", "min": 0, "error_style": "stop"})
+        assert "errorStyle" not in xml
+
+    def test_error_style_wins_over_the_error_message_default(self, tmp_xlsx: str) -> None:
+        """Error style wins over the error message default."""
+        xml = _one_validation(tmp_xlsx, {
+            "type": "whole_number", "min": 0, "error_message": "Too small", "error_style": "warning",
+        })
+        assert 'errorStyle="warning"' in xml
+
+    def test_an_unknown_error_style_is_refused(self, tmp_xlsx: str) -> None:
+        """An unknown error style is refused."""
+        _refused(tmp_xlsx, {"type": "whole_number", "min": 0, "error_style": "loud"}, "Unknown error style 'loud'")
+
+    @pytest.mark.parametrize(("key", "attribute"), [
+        ("ignore_blank", "allowBlank"),
+        ("show_input_message", "showInputMessage"),
+        ("show_error_message", "showErrorMessage"),
+    ])
+    def test_a_switch_turned_off_drops_its_attribute(self, tmp_xlsx_factory: Any, key: str, attribute: str) -> None:
+        """A switch turned off drops its attribute."""
+        on = _one_validation(tmp_xlsx_factory("on.xlsx"), {"type": "whole_number", "min": 0})
+        off = _one_validation(tmp_xlsx_factory("off.xlsx"), {"type": "whole_number", "min": 0, key: False})
+        assert f'{attribute}="1"' in on
+        assert attribute not in off
+
+    def test_show_dropdown_off(self, tmp_xlsx: str) -> None:
+        """Show dropdown off."""
+        xml = _one_validation(tmp_xlsx, {"type": "list", "values": ["a"], "show_dropdown": False})
+        # Excel's attribute is inverted: showDropDown="1" hides the arrow.
+        assert 'showDropDown="1"' in xml
+
+    def test_show_dropdown_is_for_lists_only(self, tmp_xlsx: str) -> None:
+        """Show dropdown is for lists only."""
+        _refused(tmp_xlsx, {"type": "whole_number", "min": 0, "show_dropdown": False}, "unknown option 'show_dropdown'")
+
+    @pytest.mark.parametrize("key", ["ignore_blank", "show_input_message", "show_error_message", "show_dropdown"])
+    def test_a_switch_must_be_a_bool(self, tmp_xlsx: str, key: str) -> None:
+        """A switch must be a bool."""
+        _refused(tmp_xlsx, {"type": "list", "values": ["a"], key: "no"}, f"'{key}' must be a bool")

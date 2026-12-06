@@ -859,18 +859,63 @@ pub(crate) fn extract_merged_ranges(
     Ok(ranges)
 }
 
-/// Extract hyperlinks from Python list of tuples
+/// Extract hyperlinks from Python list of tuples or dicts
 /// Each tuple: (cell_ref, url) or (cell_ref, url, display_text)
+/// Each dict: {'cell': ..., 'url': ..., 'text': ..., 'tip': ..., 'format': {...}}
 pub(crate) fn extract_hyperlinks(
     py_list: &Bound<'_, pyo3::types::PyList>,
 ) -> PyResult<Vec<Hyperlink>> {
     let mut links = Vec::new();
 
     for (index, item) in py_list.iter().enumerate() {
+        // The dict form carries keys a tuple cannot grow (`tip`, `format`).
+        // `cell`, `url` and `text` are typed here like the tuple's elements;
+        // the rest stays a blob that `apply_hyperlinks` validates.
+        if let Ok(inner_dict) = item.cast::<pyo3::types::PyDict>() {
+            let context = format!("hyperlinks[{}]", index);
+            // A dict without `cell` or `url` is not a hyperlink entry at all,
+            // so it stays the `TypeError` every dict raised before the dict
+            // form existed. An unknown key in a complete dict is a
+            // `ValueError`, as in every other option dict.
+            let cell_item = inner_dict.get_item("cell")?.ok_or_else(|| {
+                crate::errors::configuration_type(format!("{}: missing 'cell' key", context))
+            })?;
+            let url_item = inner_dict.get_item("url")?.ok_or_else(|| {
+                crate::errors::configuration_type(format!("{}: missing 'url' key", context))
+            })?;
+            reject_unknown_dict_keys(
+                inner_dict,
+                &context,
+                &["cell", "url", "text", "tip", "format"],
+            )?;
+            let cell_ref: String =
+                extract_typed!(cell_item, "a string cell reference", "{}['cell']", context);
+            let url: String = extract_typed!(
+                url_item,
+                "a string URL",
+                "hyperlinks['{}']['url']",
+                cell_ref
+            );
+            let display_text = match inner_dict.get_item("text")? {
+                Some(text_item) if !text_item.is_none() => Some(extract_typed!(
+                    text_item,
+                    "a string",
+                    "hyperlinks['{}']['text']",
+                    cell_ref
+                )),
+                _ => None,
+            };
+            let mut options = pydict_to_hashmap(inner_dict, &context)?;
+            for key in ["cell", "url", "text"] {
+                options.remove(key);
+            }
+            links.push((cell_ref, url, display_text, Some(options)));
+            continue;
+        }
         require_tuple_item(
             &item,
             &format!("hyperlinks[{}]", index),
-            "a (cell_ref, url[, display_text]) tuple",
+            "a (cell_ref, url[, display_text]) tuple or a dict with 'cell' and 'url' keys",
         )?;
         let tuple_len = item.len()?;
         if !(2..=3).contains(&tuple_len) {
@@ -908,7 +953,7 @@ pub(crate) fn extract_hyperlinks(
             None
         };
 
-        links.push((cell_ref, url, display_text));
+        links.push((cell_ref, url, display_text, None));
     }
 
     Ok(links)
@@ -920,6 +965,20 @@ pub(crate) fn extract_hyperlinks(
 pub(crate) fn extract_comments(
     py_dict: &Bound<'_, pyo3::types::PyDict>,
 ) -> PyResult<IndexMap<String, Comment>> {
+    // `text` and `author` are typed here; `apply_comments` validates the
+    // others and refuses any it does not know, so a key added here alone fails.
+    const COMMENT_KEYS: &[&str] = &[
+        "text",
+        "author",
+        "visible",
+        "width",
+        "height",
+        "font_name",
+        "font_size",
+        "bg_color",
+        "show_author_prefix",
+        "alt_text",
+    ];
     let mut comments: IndexMap<String, Comment> = IndexMap::new();
 
     for (cell_ref, value) in py_dict.iter() {
@@ -930,7 +989,7 @@ pub(crate) fn extract_comments(
             reject_unknown_dict_keys(
                 inner_dict,
                 &format!("comments['{}']", cell_str),
-                &["text", "author"],
+                COMMENT_KEYS,
             )?;
             // Dict format: {'text': '...', 'author': '...'}
             let text_item = inner_dict.get_item("text")?.ok_or_else(|| {
@@ -955,7 +1014,14 @@ pub(crate) fn extract_comments(
             } else {
                 None
             };
-            comments.insert(cell_str, (text, author));
+            // The keys beyond text and author stay a blob for `apply_comments`,
+            // which validates them; `None` when there are none keeps the plain
+            // path identical to what it was before they existed.
+            let mut options = pydict_to_hashmap(inner_dict, &format!("comments['{}']", cell_str))?;
+            options.remove("text");
+            options.remove("author");
+            let options = (!options.is_empty()).then_some(options);
+            comments.insert(cell_str, (text, author, options));
         } else {
             // Simple string format
             let text: String = extract_typed!(
@@ -964,7 +1030,7 @@ pub(crate) fn extract_comments(
                 "comments['{}']",
                 cell_str
             );
-            comments.insert(cell_str, (text, None));
+            comments.insert(cell_str, (text, None, None));
         }
     }
 
@@ -1091,12 +1157,32 @@ pub(crate) fn extract_images(
 
         // Check if value is a dict or simple string (path)
         if let Ok(inner_dict) = value.cast::<pyo3::types::PyDict>() {
-            // Dict format: {'path': '...', 'scale_width': 0.5, ...}
-            let path_item = inner_dict.get_item("path")?.ok_or_else(|| {
-                crate::errors::configuration(format!("Image at '{}' missing 'path' key", cell_str))
-            })?;
-            let path: String =
-                extract_typed!(path_item, "a string path", "images['{}']['path']", cell_str);
+            // Dict format: {'path': '...', 'scale_width': 0.5, ...}, or
+            // {'data': b'...', ...} with the image bytes in place of a path.
+            // `data` stays in the options blob for `apply_images`.
+            let path_item = inner_dict.get_item("path")?;
+            let has_data = inner_dict.get_item("data")?.is_some();
+            let path: Option<String> = match path_item {
+                Some(_) if has_data => {
+                    return Err(crate::errors::configuration(format!(
+                        "images['{}']: give either 'path' or 'data', not both",
+                        cell_str
+                    )));
+                }
+                Some(path_item) => Some(extract_typed!(
+                    path_item,
+                    "a string path",
+                    "images['{}']['path']",
+                    cell_str
+                )),
+                None if has_data => None,
+                None => {
+                    return Err(crate::errors::configuration(format!(
+                        "Image at '{}' missing 'path' key (or 'data' with the image bytes)",
+                        cell_str
+                    )));
+                }
+            };
             let mut options = pydict_to_hashmap(inner_dict, &format!("images['{}']", cell_str))?;
             options.remove("path");
             images.insert(
@@ -1117,7 +1203,7 @@ pub(crate) fn extract_images(
             images.insert(
                 cell_str,
                 ImageConfig {
-                    path,
+                    path: Some(path),
                     options: None,
                 },
             );

@@ -13,16 +13,32 @@ from datetime import date, datetime
 from xlsxturbo.types import (
     BinaryWriter as BinaryWriter,
     CellValueOptions as CellValueOptions,
+    ChartAxisOptions as ChartAxisOptions,
+    ChartCombineOptions as ChartCombineOptions,
+    ChartDataLabelOptions as ChartDataLabelOptions,
+    ChartDataTableOptions as ChartDataTableOptions,
+    ChartElementFormat as ChartElementFormat,
+    ChartErrorBarsOptions as ChartErrorBarsOptions,
+    ChartFill as ChartFill,
+    ChartFont as ChartFont,
+    ChartLine as ChartLine,
+    ChartMarkerOptions as ChartMarkerOptions,
     ChartOptions as ChartOptions,
     ChartSeriesOptions as ChartSeriesOptions,
+    ChartTrendlineOptions as ChartTrendlineOptions,
     ChartType as ChartType,
+    ChartUpDownBars as ChartUpDownBars,
     CheckboxOptions as CheckboxOptions,
     ColumnFormat as ColumnFormat,
     CommentOptions as CommentOptions,
     ConditionalFormat as ConditionalFormat,
+    ConditionalIcon as ConditionalIcon,
     DateOrder as DateOrder,
     HeaderFormat as HeaderFormat,
+    HyperlinkOptions as HyperlinkOptions,
+    ImageDataOptions as ImageDataOptions,
     ImageOptions as ImageOptions,
+    ObjectMovement as ObjectMovement,
     OutputTarget as OutputTarget,
     PathArg as PathArg,
     PivotFunction as PivotFunction,
@@ -34,7 +50,9 @@ from xlsxturbo.types import (
     SparklineOptions as SparklineOptions,
     SparklineType as SparklineType,
     TextboxFont as TextboxFont,
+    TextboxGradientFill as TextboxGradientFill,
     TextboxOptions as TextboxOptions,
+    TextboxPatternFill as TextboxPatternFill,
     ValidationOptions as ValidationOptions,
     ValidationType as ValidationType,
 )
@@ -42,13 +60,26 @@ from xlsxturbo.types import (
 __all__ = [
     "BinaryWriter",
     "CellValueOptions",
+    "ChartAxisOptions",
+    "ChartCombineOptions",
+    "ChartDataLabelOptions",
+    "ChartDataTableOptions",
+    "ChartElementFormat",
+    "ChartErrorBarsOptions",
+    "ChartFill",
+    "ChartFont",
+    "ChartLine",
+    "ChartMarkerOptions",
     "ChartOptions",
     "ChartSeriesOptions",
+    "ChartTrendlineOptions",
     "ChartType",
+    "ChartUpDownBars",
     "CheckboxOptions",
     "ColumnFormat",
     "CommentOptions",
     "ConditionalFormat",
+    "ConditionalIcon",
     "ConfigurationError",
     "ConfigurationTypeError",
     "DateOrder",
@@ -56,8 +87,11 @@ __all__ = [
     "FilePermissionError",
     "FrameOverlapError",
     "HeaderFormat",
+    "HyperlinkOptions",
+    "ImageDataOptions",
     "ImageOptions",
     "InputDataError",
+    "ObjectMovement",
     "OptionError",
     "OutputTarget",
     "PathArg",
@@ -70,7 +104,9 @@ __all__ = [
     "SparklineOptions",
     "SparklineType",
     "TextboxFont",
+    "TextboxGradientFill",
     "TextboxOptions",
+    "TextboxPatternFill",
     "ValidationOptions",
     "ValidationType",
     "WorkbookValidationError",
@@ -193,11 +229,11 @@ def df_to_xlsx(
     conditional_formats: Mapping[str, ConditionalFormat | Sequence[ConditionalFormat]] | None = None,
     formula_columns: Mapping[str, str] | None = None,
     merged_ranges: Sequence[tuple[str, str] | tuple[str, str, HeaderFormat]] | None = None,
-    hyperlinks: Sequence[tuple[str, str] | tuple[str, str, str]] | None = None,
+    hyperlinks: Sequence[tuple[str, str] | tuple[str, str, str] | HyperlinkOptions] | None = None,
     comments: Mapping[str, str | CommentOptions] | None = None,
     validations: Mapping[str, ValidationOptions] | None = None,
     rich_text: Mapping[str, Sequence[tuple[str, RichTextFormat] | str]] | None = None,
-    images: Mapping[str, str | ImageOptions] | None = None,
+    images: Mapping[str, str | ImageOptions | ImageDataOptions] | None = None,
     checkboxes: Mapping[str, bool | CheckboxOptions] | None = None,
     textboxes: Mapping[str, str | TextboxOptions] | None = None,
     charts: Mapping[str, ChartOptions] | None = None,
@@ -256,7 +292,8 @@ def df_to_xlsx(
             First matching pattern wins (order preserved).
             Every pattern must match at least one column or ValueError is raised.
         conditional_formats: Dict mapping column names to conditional format configs.
-            Supported types: '2_color_scale', '3_color_scale', 'data_bar', 'icon_set', 'cell'.
+            Supported types: '2_color_scale', '3_color_scale', 'data_bar', 'icon_set', 'cell',
+            'top', 'bottom', 'average', 'duplicate', 'unique', 'time_period', 'formula'.
             Every name or pattern must match at least one column.
             Example: {'score': {'type': '2_color_scale', 'min_color': '#FF0000', 'max_color': '#00FF00'}}
         formula_columns: Dict mapping new column names to Excel formula templates.
@@ -265,23 +302,24 @@ def df_to_xlsx(
         merged_ranges: List of (range, text) or (range, text, format) tuples to merge cells.
             Range uses Excel notation (e.g., 'A1:D1'). Format uses HeaderFormat options.
             Example: [('A1:B1', 'Title'), ('C1:D1', 'Subtitle', {'bold': True})]
-        hyperlinks: List of (cell, url) or (cell, url, display_text) tuples for clickable links.
+        hyperlinks: List of (cell, url) or (cell, url, display_text) tuples, or HyperlinkOptions dicts.
             Cell uses Excel notation (e.g., 'A1'). Display text is optional.
             Example: [('A2', 'https://example.com'), ('B2', 'https://google.com', 'Google')]
         comments: Dict mapping cell refs to comment text or CommentOptions.
             Example: {'A1': 'Simple note'} or {'A1': {'text': 'Note', 'author': 'John'}}
         validations: Dict mapping column name/pattern to data validation config.
             Every name or pattern must match at least one column.
-            Types: 'list' (dropdown), 'whole_number', 'decimal', 'text_length'.
-            With only 'min' or only 'max' the rule is one-sided; 'decimal' needs at
-            least one of the two. A 'list' value may not contain a comma.
+            Types: 'list' (dropdown), 'whole_number', 'decimal', 'text_length', 'date', 'time',
+            'custom', 'any'.
+            With only 'min' or only 'max' the rule is one-sided; 'decimal', 'date' and
+            'time' need at least one of the two. A 'list' value may not contain a comma.
             Example: {'Status': {'type': 'list', 'values': ['Open', 'Closed']}}
             'whole_number' min/max are bounded to the i32 range (-2147483648..=2147483647);
             a value outside that range raises ValueError naming the field and range,
             instead of a misleading generic type error.
         rich_text: Dict mapping cell refs to list of (text, format) tuples or plain strings.
             Example: {'A1': [('Bold', {'bold': True}), ' normal text']}
-        images: Dict mapping cell refs to image path or ImageOptions.
+        images: Dict mapping cell refs to image path, ImageOptions or ImageDataOptions.
             Example: {'B5': 'logo.png'} or {'B5': {'path': 'logo.png', 'scale_width': 0.5}}
         checkboxes: Dict mapping cell refs to interactive checkboxes.
             Simple form: {'A1': True, 'A2': False}
@@ -375,11 +413,11 @@ def dfs_to_xlsx(
     conditional_formats: Mapping[str, ConditionalFormat | Sequence[ConditionalFormat]] | None = None,
     formula_columns: Mapping[str, str] | None = None,
     merged_ranges: Sequence[tuple[str, str] | tuple[str, str, HeaderFormat]] | None = None,
-    hyperlinks: Sequence[tuple[str, str] | tuple[str, str, str]] | None = None,
+    hyperlinks: Sequence[tuple[str, str] | tuple[str, str, str] | HyperlinkOptions] | None = None,
     comments: Mapping[str, str | CommentOptions] | None = None,
     validations: Mapping[str, ValidationOptions] | None = None,
     rich_text: Mapping[str, Sequence[tuple[str, RichTextFormat] | str]] | None = None,
-    images: Mapping[str, str | ImageOptions] | None = None,
+    images: Mapping[str, str | ImageOptions | ImageDataOptions] | None = None,
     checkboxes: Mapping[str, bool | CheckboxOptions] | None = None,
     textboxes: Mapping[str, str | TextboxOptions] | None = None,
     charts: Mapping[str, ChartOptions] | None = None,
@@ -439,13 +477,14 @@ def dfs_to_xlsx(
             Patterns: 'prefix*', '*suffix', '*contains*', or exact match.
             Every pattern must match at least one column or ValueError is raised.
         conditional_formats: Dict mapping column names to conditional format configs.
-            Supported types: '2_color_scale', '3_color_scale', 'data_bar', 'icon_set', 'cell'.
+            Supported types: '2_color_scale', '3_color_scale', 'data_bar', 'icon_set', 'cell',
+            'top', 'bottom', 'average', 'duplicate', 'unique', 'time_period', 'formula'.
             Every name or pattern must match at least one column.
         formula_columns: Dict mapping new column names to Excel formula templates.
             Use {row} placeholder for the current row number (1-based Excel row).
         merged_ranges: List of (range, text) or (range, text, format) tuples to merge cells.
             Range uses Excel notation (e.g., 'A1:D1'). Format uses HeaderFormat options.
-        hyperlinks: List of (cell, url) or (cell, url, display_text) tuples for clickable links.
+        hyperlinks: List of (cell, url) or (cell, url, display_text) tuples, or HyperlinkOptions dicts.
             Cell uses Excel notation (e.g., 'A1'). Display text is optional.
         comments: Dict mapping cell refs to comment text or CommentOptions.
         validations: Dict mapping column name/pattern to data validation config.
@@ -454,7 +493,7 @@ def dfs_to_xlsx(
             a value outside that range raises ValueError naming the field and range,
             instead of a misleading generic type error.
         rich_text: Dict mapping cell refs to list of (text, format) tuples or plain strings.
-        images: Dict mapping cell refs to image path or ImageOptions.
+        images: Dict mapping cell refs to image path, ImageOptions or ImageDataOptions.
         checkboxes: Dict mapping cell refs to interactive checkboxes.
             Simple form: {'A1': True}
             Dict form: {'A1': {'checked': True, 'format': {'bg_color': '#C6EFCE'}}}

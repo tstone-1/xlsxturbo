@@ -50,7 +50,7 @@ the style's header colour.
 
 > **Note:** Unknown keys (e.g. `'color'` instead of `'font_color'`) and wrong value types raise an error listing the valid options. Applies to `header_format`, `column_formats`, `conditional_formats[...]['format']`, `images`, `validations`, `textboxes`, `charts`, `sparklines`, and `rich_text` segment formats.
 >
-> `rich_text` segments accept **font-level keys only** (`bold`, `italic`, `underline`, `font_color`, `font_size`, `font_name`). A segment is an inline run inside one cell, so cell-level keys — `bg_color`, borders, `align_horizontal`/`align_vertical`, `wrap_text`, `quote_prefix` — would never render and are rejected rather than silently ignored. Format the cell itself via `column_formats` or `cells` instead.
+> `rich_text` segments accept **font-level keys only** (`bold`, `italic`, `underline`, `font_color`, `font_size`, `font_name`, `strikethrough`, `font_script`). A segment is an inline run inside one cell, so cell-level keys - `bg_color`, borders, `align_horizontal`/`align_vertical`, `wrap_text`, `quote_prefix` - would never render and are rejected rather than silently ignored. Format the cell itself via `column_formats` or `cells` instead.
 >
 > Column patterns in `column_formats`, `conditional_formats`, and `validations` must match at least one DataFrame column. A zero-match exact name or wildcard raises `ValueError` instead of silently omitting the requested behavior.
 
@@ -129,6 +129,99 @@ xlsxturbo.df_to_xlsx(df, "report.xlsx", column_formats={
     'quantity': {'border': 'thin'},                       # Thin border all sides
     'product_name': {'border_left': 'medium', 'border_right': 'medium'},  # Left+right
 })
+```
+
+## More Format Keys
+
+These keys work in `header_format`, `column_formats`, `merged_ranges`, `cells` and
+`checkboxes` formats. The last column says whether a conditional format rule's `format`
+takes the key too, and the second whether a `rich_text` segment does.
+
+| Key | Rich text | Value | Written as | Conditional |
+|-----|-----------|-------|------------|-------------|
+| `underline` | yes | `True`, or `'single'`, `'double'`, `'single_accounting'`, `'double_accounting'` | `True` is the single underline it always was | `'single'` and `'double'` only |
+| `strikethrough` | yes | bool | text struck through | yes |
+| `font_script` | yes | `'superscript'` or `'subscript'` | raised or lowered small text | no |
+| `border_left_color`, `border_right_color`, `border_top_color`, `border_bottom_color` | no | colour | one side's border colour, over `border_color` | yes |
+| `pattern` | no | fill pattern name, see below | patterned fill; `bg_color` is the background | yes |
+| `fg_color` | no | colour | colour of the pattern's lines or dots | yes |
+| `border_diagonal` | no | `True` (thin) or a border style name | diagonal line through the cell | no |
+| `border_diagonal_type` | no | `'up'`, `'down'` or `'up_down'` | direction of the diagonal | no |
+| `border_diagonal_color` | no | colour | colour of the diagonal | no |
+| `rotation` | no | integer -90 to 90, or 270 | text angle; 270 stacks the letters vertically | no |
+| `indent` | no | integer 0 to 250 | indent level | no |
+| `shrink` | no | bool | shrinks the text to fit the cell width | no |
+| `reading_order` | no | `'context'`, `'left_to_right'` or `'right_to_left'` | text direction; `'context'` is Excel's default | no |
+| `locked` | no | bool | `False` leaves the cell editable on a protected sheet | no |
+| `hidden` | no | bool | hides the formula on a protected sheet | no |
+
+Fill patterns: `solid`, `medium_gray`, `dark_gray`, `light_gray`, `dark_horizontal`,
+`dark_vertical`, `dark_down`, `dark_up`, `dark_grid`, `dark_trellis`, `light_horizontal`,
+`light_vertical`, `light_down`, `light_up`, `light_grid`, `light_trellis`, `gray125`,
+`gray0625`.
+
+Some combinations would be written but never shown, so they are refused rather than
+accepted:
+
+- a side colour with no border on that side (set `border` or the side's own key);
+- `border_diagonal` without `border_diagonal_type`, or the other way round, and
+  `border_diagonal_color` without both;
+- `fg_color` without `pattern`, or with the `solid` pattern (for a plain fill use `bg_color`);
+- `shrink` together with `wrap_text`, or with `align_horizontal` `'fill'`, `'justify'` or
+  `'distributed'`;
+- `indent` together with `align_horizontal` `'center'`, `'fill'`, `'justify'` or
+  `'center_across'`. Without `align_horizontal`, an indent aligns the text left.
+
+`locked` and `hidden` have no effect until the sheet is protected: Excel locks every cell
+by default, so `locked=False` is the setting that matters, for the cells a user may still
+edit.
+
+```python
+import xlsxturbo
+import pandas as pd
+
+df = pd.DataFrame({'Region': ['North', 'South'], 'Q1': [120, 95], 'Q2': [130, 90]})
+
+# Font effects and a rotated, patterned header
+xlsxturbo.df_to_xlsx(df, "styled.xlsx",
+    header_format={
+        'bold': True,
+        'underline': 'double',
+        'rotation': 45,
+        'pattern': 'light_up',
+        'fg_color': '#4F81BD',
+        'bg_color': 'white',
+    },
+    column_formats={
+        'Region': {'indent': 1},
+        'Q*': {'border': 'thin', 'border_bottom_color': 'red', 'locked': False},
+    },
+)
+
+# A struck-through value and a crossed-out cell
+xlsxturbo.df_to_xlsx(df, "crossed.xlsx",
+    cells={
+        'E1': {'value': 'old price', 'format': {'strikethrough': True}},
+        'E2': {'value': '', 'format': {
+            'border_diagonal': True, 'border_diagonal_type': 'up_down',
+            'border_diagonal_color': 'gray',
+        }},
+    },
+)
+
+# Superscript and subscript in a rich text cell
+xlsxturbo.df_to_xlsx(df, "chem.xlsx",
+    rich_text={'E1': ['H', ('2', {'font_script': 'subscript'}), 'O, 10',
+                      ('3', {'font_script': 'superscript'})]},
+)
+
+# The new font and fill keys in a conditional format rule
+xlsxturbo.df_to_xlsx(df, "flagged.xlsx",
+    conditional_formats={'Q2': {
+        'type': 'cell', 'criteria': 'less_than', 'value': 100,
+        'format': {'strikethrough': True, 'pattern': 'light_grid', 'fg_color': 'red'},
+    }},
+)
 ```
 
 ## Custom Column Widths and Row Heights
@@ -239,7 +332,7 @@ xlsxturbo.df_to_xlsx(df, "report.xlsx",
 - Format options are the same set `header_format` takes -- the font keys (bold, italic,
   underline, font_color, font_size, font_name) **and** the cell keys (bg_color, border and
   the four per-side border keys, border_color, align_horizontal, align_vertical, wrap_text,
-  quote_prefix). Only
+  quote_prefix), and every key in [More Format Keys](#more-format-keys). Only
   `num_format` is out of scope; that one is accepted by `column_formats` and the nested
   `format` keys.
 
@@ -281,10 +374,12 @@ xlsxturbo.df_to_xlsx(df, "rich.xlsx",
 **Available format options:**
 - `bold` (bool)
 - `italic` (bool)
-- `underline` (bool)
+- `underline` (bool, or `'single'`, `'double'`, `'single_accounting'`, `'double_accounting'`)
 - `font_color` (str): '#RRGGBB' or named color
 - `font_size` (float)
 - `font_name` (str)
+- `strikethrough` (bool)
+- `font_script` (str): `'superscript'` or `'subscript'`
 
 Any other key, such as `bg_color`, raises a `ConfigurationError` that lists the valid ones.
 

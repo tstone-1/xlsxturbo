@@ -676,19 +676,21 @@ fn csv_to_xlsx(
 ///                     Format options: bg_color, font_color, num_format, bold, italic, underline, border.
 ///                     Example: {"price_*": {"bg_color": "#D6EAF8", "num_format": "$#,##0.00"}}
 ///     conditional_formats: Dict mapping column names/patterns to conditional format configs (default: None)
-///                          Supported types: 2_color_scale, 3_color_scale, data_bar, icon_set, cell
+///                          Supported types: 2_color_scale, 3_color_scale, data_bar, icon_set, cell,
+///                          top, bottom, average, duplicate, unique, time_period, formula
 ///                          Example: {"score": {"type": "2_color_scale", "min_color": "#FF0000", "max_color": "#00FF00"}}
 ///     formula_columns: Dict mapping column names to Excel formula templates (default: None).
 ///                      Use {row} as placeholder for the current row number.
 ///                      Example: {"Total": "=SUM(A{row}:C{row})"}
 ///     merged_ranges: List of merge specs: (range, text) or (range, text, format_dict) (default: None).
 ///                    Example: [("A1:D1", "Title", {"bold": True, "bg_color": "#4F81BD"})]
-///     hyperlinks: List of link specs: (cell_ref, url) or (cell_ref, url, display_text) (default: None).
+///     hyperlinks: List of link specs: (cell_ref, url), (cell_ref, url, display_text), or a dict
+///                 with cell, url and optional text, tip and format (default: None).
 ///                 Example: [("A1", "https://example.com", "Click here")]
 ///     comments: Dict mapping cell refs to note text or config dict (default: None).
 ///               Example: {"A1": "Note text"} or {"A1": {"text": "Note", "author": "John"}}
 ///     validations: Dict mapping column names/patterns to validation configs (default: None).
-///                  Types: list, whole_number, decimal, text_length
+///                  Types: list, whole_number, decimal, text_length, date, time, custom, any
 ///                  (aliases accepted, e.g. integer/number/length — the full table is at
 ///                  https://tstone-1.github.io/xlsxturbo/data-validation/).
 ///                  Example: {"status": {"type": "list", "values": ["Open", "Closed"]}}
@@ -697,7 +699,8 @@ fn csv_to_xlsx(
 ///                  ValueError naming the field and range.
 ///     rich_text: Dict mapping cell refs to lists of formatted text segments (default: None).
 ///                Example: {"A1": [("Bold text", {"bold": True}), (" normal text",)]}
-///     images: Dict mapping cell refs to image paths or config dicts (default: None).
+///     images: Dict mapping cell refs to image paths or config dicts; a config dict takes the
+///             image from path or, as bytes, from data (default: None).
 ///             Example: {"A1": "logo.png"} or {"A1": {"path": "logo.png", "scale_width": 0.5}}
 ///     checkboxes: Dict mapping cell refs to checkbox state (default: None).
 ///                 Simple form: {"A1": True, "A2": False}
@@ -1019,22 +1022,25 @@ fn version() -> &'static str {
 ///                     Format options: bg_color, font_color, num_format, bold, italic, underline, border.
 ///                     Example: {"price_*": {"bg_color": "#D6EAF8", "num_format": "$#,##0.00"}}
 ///     conditional_formats: Dict mapping column names/patterns to conditional format configs (default: None)
-///                          Supported types: 2_color_scale, 3_color_scale, data_bar, icon_set, cell
+///                          Supported types: 2_color_scale, 3_color_scale, data_bar, icon_set, cell,
+///                          top, bottom, average, duplicate, unique, time_period, formula
 ///                          Example: {"score": {"type": "2_color_scale", "min_color": "#FF0000", "max_color": "#00FF00"}}
 ///     formula_columns: Dict mapping column names to Excel formula templates (default: None).
 ///                      Use {row} as placeholder for the current row number.
 ///     merged_ranges: List of merge specs: (range, text) or (range, text, format_dict) (default: None).
-///     hyperlinks: List of link specs: (cell_ref, url) or (cell_ref, url, display_text) (default: None).
+///     hyperlinks: List of link specs: (cell_ref, url), (cell_ref, url, display_text), or a dict
+///                 with cell, url and optional text, tip and format (default: None).
 ///     comments: Dict mapping cell refs to note text or config dict (default: None).
 ///     validations: Dict mapping column names/patterns to validation configs (default: None).
-///                  Types: list, whole_number, decimal, text_length
+///                  Types: list, whole_number, decimal, text_length, date, time, custom, any
 ///                  (aliases accepted, e.g. integer/number/length — the full table is at
 ///                  https://tstone-1.github.io/xlsxturbo/data-validation/).
 ///                  For "whole_number", min/max are bounded to the i32 range
 ///                  (-2147483648..=2147483647); a value outside that range raises
 ///                  ValueError naming the field and range.
 ///     rich_text: Dict mapping cell refs to lists of formatted text segments (default: None).
-///     images: Dict mapping cell refs to image paths or config dicts (default: None).
+///     images: Dict mapping cell refs to image paths or config dicts; a config dict takes the
+///             image from path or, as bytes, from data (default: None).
 ///     checkboxes: Dict mapping cell refs to checkbox state (bool) or config dict (default: None).
 ///                 Example: {"A1": True} or {"A1": {"checked": True, "format": {"bg_color": "#C6EFCE"}}}
 ///     textboxes: Dict mapping cell refs to floating text shapes (default: None).

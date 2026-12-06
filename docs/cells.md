@@ -112,8 +112,33 @@ xlsxturbo.df_to_xlsx(df, "companies.xlsx",
 
 **Hyperlink format:**
 - Tuple of `(cell, url)` or `(cell, url, display_text)`
+- Or a dict, for the options a tuple cannot carry: `{'cell': 'C2', 'url': '...', 'text': '...', 'tip': '...', 'format': {...}}`. Tuples and dicts can be mixed in one list
 - Cell uses Excel notation: `'A1'`, `'B5'`, etc.
-- Display text is optional; if omitted, the URL is shown
+- Display text is optional; if omitted, the URL is shown (a `mailto:` or `internal:` link shows the part after the prefix)
+
+**URL kinds:** `https://...` and `http://...`, `ftp://...`, `mailto:name@example.com`, `file:///C:/path/report.xlsx` (or a relative `file://` path), and `internal:Sheet2!A1` for a place in the same workbook.
+
+**Dict keys:**
+- `cell` (str, required) and `url` (str, required). A dict without either raises `TypeError` (`ConfigurationTypeError`), like an entry of the wrong type; an unknown key or a bad value in a complete dict raises `ValueError` (`ConfigurationError`)
+- `text` (str): Text shown in the cell
+- `tip` (str): Screen tip shown on hover, at most 255 characters
+- `format` (dict): The cell's format, with the keys of [Column Formatting](formatting.md#column-formatting). It replaces the default blue, underlined hyperlink style, so give `font_color` and `underline` if the link should still look like one
+
+```python
+import xlsxturbo
+import pandas as pd
+
+df = pd.DataFrame({'item': ['Report', 'Contact']})
+
+xlsxturbo.df_to_xlsx(df, "links.xlsx",
+    hyperlinks=[
+        ('B2', 'https://example.com/report', 'Open report'),
+        {'cell': 'B3', 'url': 'mailto:team@example.com', 'tip': 'Write to the team'},
+        {'cell': 'B4', 'url': 'internal:Sheet1!A1', 'text': 'Back to top',
+         'format': {'bold': True, 'font_color': '#0563C1', 'underline': True}},
+    ]
+)
+```
 
 **Notes:**
 - Hyperlinks write to the specified cell position (overwrites existing content)
@@ -147,6 +172,40 @@ xlsxturbo.df_to_xlsx(df, "report.xlsx",
 **Comment format:**
 - Simple: `{'A1': 'Note text'}`
 - With author: `{'A1': {'text': 'Note text', 'author': 'Name'}}`
+
+**Dict keys:**
+- `text` (str, required): The note text
+- `author` (str): Author name
+- `show_author_prefix` (bool): With an author, the note text starts with the author's name in bold; `False` leaves it out (default `True`)
+- `visible` (bool): Show the note all the time instead of only on hover
+- `width`, `height` (int pixels, 1 to 100,000): Note size (default 128 x 74)
+- `font_name` (str): Note font (default Tahoma)
+- `font_size` (float): Note font size in points (default 8)
+- `bg_color` (str): Note background, hex `#RRGGBB` or named (default `#FFFFE1`)
+- `alt_text` (str, at most 255 characters): Alternative text for accessibility
+
+```python
+import xlsxturbo
+import pandas as pd
+
+df = pd.DataFrame({'product': ['Widget A'], 'price': [19.99]})
+
+xlsxturbo.df_to_xlsx(df, "review.xlsx",
+    comments={
+        'B2': {
+            'text': 'Check against the new price list',
+            'author': 'Finance Team',
+            'show_author_prefix': False,
+            'visible': True,
+            'width': 220,
+            'height': 60,
+            'font_name': 'Calibri',
+            'font_size': 10,
+            'bg_color': '#FFF2CC',
+        },
+    }
+)
+```
 
 **Notes:**
 - Comments appear as small red triangles in the cell corner

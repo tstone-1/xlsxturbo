@@ -1,5 +1,6 @@
 //! Formula column application helpers.
 
+use crate::types::whole_formula;
 use indexmap::IndexMap;
 use rust_xlsxwriter::{Format, Worksheet};
 
@@ -53,7 +54,7 @@ pub(crate) fn apply_formula_columns(
             let formula = formula_template.replace("{row}", &excel_row.to_string());
 
             worksheet
-                .write_formula(row, col_idx, formula.as_str())
+                .write_formula(row, col_idx, whole_formula(&formula).as_ref())
                 .map_err(|e| {
                     format!(
                         "formula_columns['{}']: failed to write the formula at row {}: {}",
