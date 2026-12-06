@@ -7,8 +7,8 @@ use crate::types::{
     mapping_as_dict, pydict_to_hashmap, pytype_name,
     reject_unknown_keys as types_reject_unknown_keys, sequence_as_list, CellWrite, ChartConfig,
     CheckboxConfig, Comment, ConditionalFormatConfigs, FreezePanes, Hyperlink, ImageConfig,
-    MergedRange, PivotTableConfig, RichTextSegment, SheetConfig, SparklineConfig, TextboxConfig,
-    ValidationConfig,
+    MergedRange, PageSetup, PivotTableConfig, RichTextSegment, SheetConfig, SparklineConfig,
+    TextboxConfig, ValidationConfig,
 };
 use indexmap::IndexMap;
 use pyo3::prelude::*;
@@ -41,6 +41,7 @@ const SHEET_OPTION_NAMES: &[&str] = &[
     "sparklines",
     "pivot_tables",
     "cells",
+    "page_setup",
 ];
 
 /// Helper: extract a nested option value, classifying a conversion failure as a
@@ -359,6 +360,20 @@ pub(crate) fn extract_sheet_info<'py>(
             extract_merged_ranges
         );
         extract_list_field!(opts, config, "hyperlinks", hyperlinks, extract_hyperlinks);
+
+        // Through the same extractor as the keyword, with a context that names
+        // the entry, since a failure here is about this sheet only.
+        if let Some(val) = opts.get_item("page_setup")?.filter(|v| !v.is_none()) {
+            let context = format!("sheets[{}] ('{}'): page_setup", index, sheet_name);
+            let dict = mapping_as_dict(&val)?.ok_or_else(|| {
+                crate::errors::configuration_type(format!(
+                    "{} must be a dict, got {}",
+                    context,
+                    pytype_name(&val)
+                ))
+            })?;
+            config.page_setup = Some(extract_page_setup(&dict, &context)?);
+        }
 
         config
     } else {
@@ -1563,6 +1578,579 @@ pub(crate) fn extract_cells(py_dict: &Bound<'_, pyo3::types::PyDict>) -> PyResul
         });
     }
     Ok(cells)
+}
+
+/// The keys `page_setup` accepts.
+const PAGE_SETUP_KEYS: &[&str] = &[
+    "orientation",
+    "paper_size",
+    "margins",
+    "print_area",
+    "repeat_rows",
+    "repeat_columns",
+    "fit_to_pages",
+    "scale",
+    "print_gridlines",
+    "print_headings",
+    "black_and_white",
+    "draft",
+    "center_horizontally",
+    "center_vertically",
+    "page_order",
+    "row_breaks",
+    "column_breaks",
+    "header",
+    "footer",
+    "header_footer_scale_with_doc",
+    "header_footer_align_with_margins",
+];
+
+/// The keys of `page_setup['margins']`, in `Worksheet::set_margins` order.
+const PAGE_MARGIN_KEYS: &[&str] = &["left", "right", "top", "bottom", "header", "footer"];
+
+/// Paper names taken from the index table in rust_xlsxwriter's
+/// `Worksheet::set_paper_size` documentation. Only unambiguous ones: the
+/// table's "B4" is 250 x 354 mm, neither JIS nor ISO B4, so it has no name here.
+const PAPER_NAMES: &[(&str, u8)] = &[
+    ("letter", 1),
+    ("tabloid", 3),
+    ("legal", 5),
+    ("a3", 8),
+    ("a4", 9),
+    ("a5", 11),
+];
+
+/// The last index of rust_xlsxwriter's paper table.
+const MAX_PAPER_INDEX: i64 = 41;
+
+/// Excel keeps at most 1023 manual breaks per direction; the crate refuses more.
+const MAX_PAGE_BREAKS: usize = 1023;
+
+/// Excel's limit for a header or footer, in UTF-16 units after the long codes
+/// are shortened. rust_xlsxwriter prints a warning and drops a longer one.
+const MAX_HEADER_FOOTER_LEN: usize = 255;
+
+/// The largest page count Excel's "Fit to" fields take.
+const MAX_FIT_PAGES: i64 = 32_767;
+
+/// The largest margin `page_setup` takes, in inches. No paper in the writer's
+/// table is near this size; the bound stops a value such as `1e300` from being
+/// written into the file as a 301-digit number.
+const MAX_MARGIN_INCHES: f64 = 50.0;
+
+/// The long header and footer codes and the short form rust_xlsxwriter's
+/// `set_header` and `set_footer` replace them with, in the crate's order.
+const HEADER_FOOTER_LONG_CODES: &[(&str, &str)] = &[
+    ("&[Tab]", "&A"),
+    ("&[Date]", "&D"),
+    ("&[File]", "&F"),
+    ("&[Page]", "&P"),
+    ("&[Path]", "&Z"),
+    ("&[Time]", "&T"),
+    ("&[Pages]", "&N"),
+    ("&[Picture]", "&G"),
+];
+
+/// A present, non-`None` value of `key`.
+fn page_setup_value<'py>(
+    dict: &Bound<'py, pyo3::types::PyDict>,
+    key: &str,
+) -> PyResult<Option<Bound<'py, PyAny>>> {
+    Ok(dict.get_item(key)?.filter(|v| !v.is_none()))
+}
+
+/// A `bool` key of `page_setup`.
+fn page_setup_bool(
+    dict: &Bound<'_, pyo3::types::PyDict>,
+    context: &str,
+    key: &str,
+) -> PyResult<Option<bool>> {
+    page_setup_value(dict, key)?
+        .map(|v| {
+            v.extract::<bool>().map_err(|_| {
+                crate::errors::configuration_type(format!(
+                    "{}: '{}' must be a bool, got {}",
+                    context,
+                    key,
+                    pytype_name(&v)
+                ))
+            })
+        })
+        .transpose()
+}
+
+/// An integer between `min` and `max`, never a `bool`. `label` names the key,
+/// and the element when the key holds a pair.
+fn page_setup_int(
+    value: &Bound<'_, PyAny>,
+    context: &str,
+    label: &str,
+    min: i64,
+    max: i64,
+) -> PyResult<i64> {
+    let wrong_type = || {
+        crate::errors::configuration_type(format!(
+            "{}: {} must be an integer, got {}",
+            context,
+            label,
+            pytype_name(value)
+        ))
+    };
+    if value.is_instance_of::<pyo3::types::PyBool>() {
+        return Err(wrong_type());
+    }
+    let Ok(number) = value.extract::<i64>() else {
+        // A Python int that does not fit an i64 is a value out of range, not
+        // a value of the wrong type.
+        if value.is_instance_of::<pyo3::types::PyInt>() {
+            return Err(crate::errors::configuration(format!(
+                "{}: {} must be between {} and {}, got an integer far outside that range",
+                context, label, min, max
+            )));
+        }
+        return Err(wrong_type());
+    };
+    if !(min..=max).contains(&number) {
+        return Err(crate::errors::configuration(format!(
+            "{}: {} must be between {} and {}, got {}",
+            context, label, min, max, number
+        )));
+    }
+    Ok(number)
+}
+
+/// A string key of `page_setup`.
+fn page_setup_string(value: &Bound<'_, PyAny>, context: &str, key: &str) -> PyResult<String> {
+    value.extract().map_err(|_| {
+        crate::errors::configuration_type(format!(
+            "{}: '{}' must be a string, got {}",
+            context,
+            key,
+            pytype_name(value)
+        ))
+    })
+}
+
+/// A two-element sequence, as `Sequence[int]` in the annotation promises; a
+/// `str` or `bytes` is not one (`None`, like any other non-sequence).
+fn page_setup_pair<'py>(
+    value: &Bound<'py, PyAny>,
+    context: &str,
+    key: &str,
+    shape: &str,
+) -> PyResult<Option<(Bound<'py, PyAny>, Bound<'py, PyAny>)>> {
+    let Some(value) = sequence_as_list(value)? else {
+        return Ok(None);
+    };
+    let len = value.len();
+    if len != 2 {
+        return Err(crate::errors::configuration(format!(
+            "{}: '{}' must be {}, got {} elements",
+            context, key, shape, len
+        )));
+    }
+    Ok(Some((value.get_item(0)?, value.get_item(1)?)))
+}
+
+/// `repeat_rows` or `repeat_columns`: one zero-based index, or a
+/// `(first, last)` pair with `first <= last`.
+fn page_setup_span(
+    value: &Bound<'_, PyAny>,
+    context: &str,
+    key: &str,
+    max: i64,
+) -> PyResult<(i64, i64)> {
+    let shape = "an index or a (first, last) pair";
+    let (first, last) = match page_setup_pair(value, context, key, shape)? {
+        Some((first, last)) => (
+            page_setup_int(&first, context, &format!("'{}' first", key), 0, max)?,
+            page_setup_int(&last, context, &format!("'{}' last", key), 0, max)?,
+        ),
+        None => {
+            // An int too large for i64 is still an index, refused for its
+            // range by `page_setup_int` below.
+            if value.is_instance_of::<pyo3::types::PyBool>()
+                || (value.extract::<i64>().is_err()
+                    && !value.is_instance_of::<pyo3::types::PyInt>())
+            {
+                return Err(crate::errors::configuration_type(format!(
+                    "{}: '{}' must be {}, got {}",
+                    context,
+                    key,
+                    shape,
+                    pytype_name(value)
+                )));
+            }
+            let index = page_setup_int(value, context, &format!("'{}'", key), 0, max)?;
+            (index, index)
+        }
+    };
+    if first > last {
+        return Err(crate::errors::configuration(format!(
+            "{}: '{}' first must not be after last, got ({}, {})",
+            context, key, first, last
+        )));
+    }
+    Ok((first, last))
+}
+
+/// `row_breaks` or `column_breaks`: zero-based indexes of the rows or columns
+/// that start a new page, sorted and without repeats.
+///
+/// rust_xlsxwriter drops a 0 without a word (nothing comes before the first
+/// row), so it is refused here instead.
+fn page_setup_breaks(
+    value: &Bound<'_, PyAny>,
+    context: &str,
+    key: &str,
+    max: i64,
+) -> PyResult<Vec<u32>> {
+    let list = sequence_as_list(value)?.ok_or_else(|| {
+        crate::errors::configuration_type(format!(
+            "{}: '{}' must be a list of integers, got {}",
+            context,
+            key,
+            pytype_name(value)
+        ))
+    })?;
+    let mut breaks = Vec::with_capacity(list.len());
+    for (position, item) in list.iter().enumerate() {
+        let label = format!("'{}'[{}]", key, position);
+        let index = page_setup_int(&item, context, &label, 0, max)?;
+        if index == 0 {
+            return Err(crate::errors::configuration(format!(
+                "{}: {} is 0, and a break goes before the index given, so nothing can \
+                 come before 0. The first possible break is 1",
+                context, label
+            )));
+        }
+        // Safe: bounded by `max`, which is at most the last row index.
+        breaks.push(index as u32);
+    }
+    breaks.sort_unstable();
+    breaks.dedup();
+    if breaks.len() > MAX_PAGE_BREAKS {
+        return Err(crate::errors::configuration(format!(
+            "{}: '{}' has {} breaks, and Excel keeps at most {}",
+            context,
+            key,
+            breaks.len(),
+            MAX_PAGE_BREAKS
+        )));
+    }
+    Ok(breaks)
+}
+
+/// The long code that directly follows an escaped `&&` in a header or footer,
+/// if any, read left to right the way Excel reads the codes.
+///
+/// rust_xlsxwriter shortens the long codes with a plain text replace, which
+/// also matches the second `&` of an escaped `&&`: `&&[Page]` is written as
+/// `&&P` and prints "&P", not the literal "&[Page]" the text asks for.
+/// `&&&[Page]` (an escaped ampersand, then a real code) is not affected.
+fn escaped_long_code(text: &str) -> Option<&'static (&'static str, &'static str)> {
+    let mut rest = text;
+    while let Some(position) = rest.find('&') {
+        let after = &rest[position + 1..];
+        let Some(escaped) = after.strip_prefix('&') else {
+            // A code: `&` and the character after it.
+            rest = after.get(after.chars().next().map_or(0, char::len_utf8)..)?;
+            continue;
+        };
+        if let Some(code) = HEADER_FOOTER_LONG_CODES
+            .iter()
+            .find(|(long, _)| escaped.starts_with(&long[1..]))
+        {
+            return Some(code);
+        }
+        rest = escaped;
+    }
+    None
+}
+
+/// A header or footer text, checked the way rust_xlsxwriter measures it.
+///
+/// The crate drops a text over the limit with only a warning on stderr. A
+/// picture code (`&G`, `&[Picture]`) is refused because `page_setup` places
+/// no header or footer image, and the code would point at nothing. A long
+/// code after an escaped `&&` is refused because the crate would turn it into
+/// a code (`escaped_long_code`).
+fn page_setup_header_footer(
+    value: &Bound<'_, PyAny>,
+    context: &str,
+    key: &str,
+) -> PyResult<String> {
+    let text = page_setup_string(value, context, key)?;
+    if let Some((long, short)) = escaped_long_code(&text) {
+        return Err(crate::errors::configuration(format!(
+            "{}: '{}' contains '&{}', an escaped ampersand followed by the text '{}', and \
+             the writer cannot keep that text literal: it writes the code '{}' instead",
+            context,
+            key,
+            long,
+            &long[1..],
+            short
+        )));
+    }
+    let shortened = HEADER_FOOTER_LONG_CODES
+        .iter()
+        .fold(text.clone(), |acc, (long, short)| acc.replace(long, short));
+    let length = shortened.encode_utf16().count();
+    if length > MAX_HEADER_FOOTER_LEN {
+        return Err(crate::errors::configuration(format!(
+            "{}: '{}' is {} characters long with the codes shortened ('&[Page]' counts as \
+             '&P'), and Excel's limit is {}",
+            context, key, length, MAX_HEADER_FOOTER_LEN
+        )));
+    }
+    let mut chars = shortened.chars();
+    while let Some(c) = chars.next() {
+        // `&&` is a literal ampersand, so the character after it is plain text.
+        if c == '&' && chars.next() == Some('G') {
+            return Err(crate::errors::configuration(format!(
+                "{}: '{}' contains a picture code ('&G' or '&[Picture]'), and page_setup \
+                 places no header or footer image. Write '&&' for a literal ampersand",
+                context, key
+            )));
+        }
+    }
+    Ok(text)
+}
+
+/// `page_setup['margins']`: inches, each optional, `None` keeping Excel's default.
+fn page_setup_margins(value: &Bound<'_, PyAny>, context: &str) -> PyResult<[Option<f64>; 6]> {
+    let dict = mapping_as_dict(value)?.ok_or_else(|| {
+        crate::errors::configuration_type(format!(
+            "{}: 'margins' must be a dict, got {}",
+            context,
+            pytype_name(value)
+        ))
+    })?;
+    let context = format!("{}['margins']", context);
+    reject_unknown_dict_keys(&dict, &context, PAGE_MARGIN_KEYS)?;
+    let mut margins = [None; 6];
+    for (slot, key) in margins.iter_mut().zip(PAGE_MARGIN_KEYS) {
+        let Some(v) = page_setup_value(&dict, key)? else {
+            continue;
+        };
+        let wrong_type = || {
+            crate::errors::configuration_type(format!(
+                "{}: '{}' must be a number, got {}",
+                context,
+                key,
+                pytype_name(&v)
+            ))
+        };
+        if v.is_instance_of::<pyo3::types::PyBool>() {
+            return Err(wrong_type());
+        }
+        let out_of_range = |got: String| {
+            crate::errors::configuration(format!(
+                "{}: '{}' must be a finite number of inches from 0 to {}, got {}",
+                context, key, MAX_MARGIN_INCHES, got
+            ))
+        };
+        let Ok(inches) = v.extract::<f64>() else {
+            // An int too large for a float is a value out of range.
+            if v.is_instance_of::<pyo3::types::PyInt>() {
+                return Err(out_of_range(
+                    "an integer far outside that range".to_string(),
+                ));
+            }
+            return Err(wrong_type());
+        };
+        // `set_margins` reads a negative value as "keep the default", so a
+        // negative margin would be dropped rather than written.
+        if !inches.is_finite() || !(0.0..=MAX_MARGIN_INCHES).contains(&inches) {
+            // Debug, so that 1e300 reads as `1e300`, not as 301 digits.
+            return Err(out_of_range(format!("{:?}", inches)));
+        }
+        // -0.0 passes the range check and would be written as `left="-0"`.
+        *slot = Some(if inches == 0.0 { 0.0 } else { inches });
+    }
+    Ok(margins)
+}
+
+/// Extract `page_setup`, the per-sheet print settings.
+///
+/// Every key is checked here, before the workbook exists, because the setters
+/// check almost nothing: `set_print_scale` prints a warning for a scale outside
+/// 10-400 and keeps the old one, `set_header` drops a text over 255 characters
+/// the same way, and `set_print_scale` and `set_print_fit_to_pages` silently
+/// cancel each other, so whichever runs last would win.
+pub(crate) fn extract_page_setup(
+    dict: &Bound<'_, pyo3::types::PyDict>,
+    context: &str,
+) -> PyResult<PageSetup> {
+    reject_unknown_dict_keys(dict, context, PAGE_SETUP_KEYS)?;
+    let mut setup = PageSetup::default();
+
+    if let Some(v) = page_setup_value(dict, "orientation")? {
+        setup.landscape = Some(
+            match page_setup_string(&v, context, "orientation")?.as_str() {
+                "portrait" => false,
+                "landscape" => true,
+                other => {
+                    return Err(crate::errors::configuration(format!(
+                        "{}: 'orientation' must be 'portrait' or 'landscape', got '{}'",
+                        context, other
+                    )))
+                }
+            },
+        );
+    }
+    if let Some(v) = page_setup_value(dict, "paper_size")? {
+        setup.paper_size = Some(if v.is_instance_of::<pyo3::types::PyString>() {
+            // Case-sensitive, as 'orientation' and 'page_order' are.
+            let name: String = v.extract()?;
+            PAPER_NAMES
+                .iter()
+                .find(|(known, _)| *known == name)
+                .map(|&(_, index)| index)
+                .ok_or_else(|| {
+                    crate::errors::configuration(format!(
+                        "{}: unknown 'paper_size' '{}'. Valid names: {}, or an index from 0 to {}",
+                        context,
+                        name,
+                        PAPER_NAMES
+                            .iter()
+                            .map(|(known, _)| *known)
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                        MAX_PAPER_INDEX
+                    ))
+                })?
+        } else {
+            // Safe: bounded by 0..=41.
+            page_setup_int(&v, context, "'paper_size'", 0, MAX_PAPER_INDEX)? as u8
+        });
+    }
+    if let Some(v) = page_setup_value(dict, "margins")? {
+        setup.margins = Some(page_setup_margins(&v, context)?);
+    }
+    if let Some(v) = page_setup_value(dict, "print_area")? {
+        let range = page_setup_string(&v, context, "print_area")?;
+        let area = crate::parse::parse_cell_range(&range).map_err(|e| {
+            crate::errors::configuration(format!("{}: 'print_area': {}", context, e))
+        })?;
+        if i64::from(area.2) > MAX_ROW_INDEX {
+            return Err(crate::errors::configuration(format!(
+                "{}: 'print_area' '{}' goes past Excel's last row, 1048576",
+                context, range
+            )));
+        }
+        // The crate ignores a print area that is the whole grid without a word.
+        if area == (0, 0, MAX_ROW_INDEX as u32, MAX_COLUMN_INDEX as u16) {
+            return Err(crate::errors::configuration(format!(
+                "{}: 'print_area' '{}' is the whole sheet, which Excel cannot store as a print \
+                 area. Leave print_area out to print the used range",
+                context, range
+            )));
+        }
+        setup.print_area = Some(area);
+    }
+    if let Some(v) = page_setup_value(dict, "repeat_rows")? {
+        let (first, last) = page_setup_span(&v, context, "repeat_rows", MAX_ROW_INDEX)?;
+        setup.repeat_rows = Some((first as u32, last as u32));
+    }
+    if let Some(v) = page_setup_value(dict, "repeat_columns")? {
+        let (first, last) = page_setup_span(&v, context, "repeat_columns", MAX_COLUMN_INDEX)?;
+        setup.repeat_columns = Some((first as u16, last as u16));
+    }
+    if let Some(v) = page_setup_value(dict, "fit_to_pages")? {
+        let shape = "a (width, height) pair";
+        let (width, height) =
+            page_setup_pair(&v, context, "fit_to_pages", shape)?.ok_or_else(|| {
+                crate::errors::configuration_type(format!(
+                    "{}: 'fit_to_pages' must be {}, got {}",
+                    context,
+                    shape,
+                    pytype_name(&v)
+                ))
+            })?;
+        let width = page_setup_int(&width, context, "'fit_to_pages' width", 0, MAX_FIT_PAGES)?;
+        let height = page_setup_int(&height, context, "'fit_to_pages' height", 0, MAX_FIT_PAGES)?;
+        if width == 0 && height == 0 {
+            return Err(crate::errors::configuration(format!(
+                "{}: 'fit_to_pages' is (0, 0); 0 means as many pages as needed, so at least \
+                 one of width and height must be 1 or more",
+                context
+            )));
+        }
+        setup.fit_to_pages = Some((width as u16, height as u16));
+    }
+    if let Some(v) = page_setup_value(dict, "scale")? {
+        setup.scale = Some(page_setup_int(&v, context, "'scale'", 10, 400)? as u16);
+    }
+    setup.print_gridlines = page_setup_bool(dict, context, "print_gridlines")?;
+    setup.print_headings = page_setup_bool(dict, context, "print_headings")?;
+    setup.black_and_white = page_setup_bool(dict, context, "black_and_white")?;
+    setup.draft = page_setup_bool(dict, context, "draft")?;
+    setup.center_horizontally = page_setup_bool(dict, context, "center_horizontally")?;
+    setup.center_vertically = page_setup_bool(dict, context, "center_vertically")?;
+    if let Some(v) = page_setup_value(dict, "page_order")? {
+        setup.over_then_down = Some(
+            match page_setup_string(&v, context, "page_order")?.as_str() {
+                "down_then_over" => false,
+                "over_then_down" => true,
+                other => {
+                    return Err(crate::errors::configuration(format!(
+                        "{}: 'page_order' must be 'down_then_over' or 'over_then_down', got '{}'",
+                        context, other
+                    )))
+                }
+            },
+        );
+    }
+    if let Some(v) = page_setup_value(dict, "row_breaks")? {
+        setup.row_breaks = Some(page_setup_breaks(&v, context, "row_breaks", MAX_ROW_INDEX)?);
+    }
+    if let Some(v) = page_setup_value(dict, "column_breaks")? {
+        setup.column_breaks = Some(page_setup_breaks(
+            &v,
+            context,
+            "column_breaks",
+            MAX_COLUMN_INDEX,
+        )?);
+    }
+    if let Some(v) = page_setup_value(dict, "header")? {
+        setup.header = Some(page_setup_header_footer(&v, context, "header")?);
+    }
+    if let Some(v) = page_setup_value(dict, "footer")? {
+        setup.footer = Some(page_setup_header_footer(&v, context, "footer")?);
+    }
+    setup.header_footer_scale_with_doc =
+        page_setup_bool(dict, context, "header_footer_scale_with_doc")?;
+    setup.header_footer_align_with_margins =
+        page_setup_bool(dict, context, "header_footer_align_with_margins")?;
+
+    // Combinations Excel cannot show. `set_print_scale` and
+    // `set_print_fit_to_pages` reset each other, and Excel ignores manual
+    // breaks on a sheet fitted to pages.
+    if setup.fit_to_pages.is_some() {
+        if setup.scale.is_some() {
+            return Err(crate::errors::configuration(format!(
+                "{}: 'scale' and 'fit_to_pages' are both set, and a sheet prints either at a \
+                 scale or fitted to pages. Set one of them",
+                context
+            )));
+        }
+        let has_breaks = |b: &Option<Vec<u32>>| b.as_ref().is_some_and(|b| !b.is_empty());
+        if let Some(key) = [
+            ("row_breaks", has_breaks(&setup.row_breaks)),
+            ("column_breaks", has_breaks(&setup.column_breaks)),
+        ]
+        .iter()
+        .find_map(|&(key, set)| set.then_some(key))
+        {
+            return Err(crate::errors::configuration(format!(
+                "{}: 'fit_to_pages' and '{}' are both set, and Excel ignores manual page \
+                 breaks on a sheet fitted to pages. Set one of them",
+                context, key
+            )));
+        }
+    }
+    Ok(setup)
 }
 
 #[cfg(test)]

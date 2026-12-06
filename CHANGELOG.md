@@ -8,6 +8,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `page_setup`: a new keyword argument of `df_to_xlsx` and `dfs_to_xlsx`, and a per-sheet
+  option, that sets how a sheet prints: `orientation`, `paper_size`, `margins`,
+  `print_area`, `repeat_rows`, `repeat_columns`, `fit_to_pages`, `scale`,
+  `print_gridlines`, `print_headings`, `black_and_white`, `draft`, `center_horizontally`,
+  `center_vertically`, `page_order`, `row_breaks`, `column_breaks`, `header`, `footer`,
+  `header_footer_scale_with_doc` and `header_footer_align_with_margins`. Margins left out
+  keep Excel's defaults. Every value is checked before the workbook is written, including
+  the ones the writer would only warn about (a scale outside 10-400, a header over 255
+  characters), and `scale` with `fit_to_pages` is refused rather than one silently
+  winning. It describes the whole sheet, works with `constant_memory=True`, and has the
+  shapes `PageSetupOptions`, `PageMargins`, `PageOrientation`, `PageOrder` and `PaperName`
+  in `xlsxturbo.types`. See the new Printing page.
 - Formats: `underline` also takes a style name (`'single'`, `'double'`,
   `'single_accounting'`, `'double_accounting'`); `True` still means a single underline.
 - Formats: new keys `strikethrough` and `font_script` (`'superscript'` / `'subscript'`),

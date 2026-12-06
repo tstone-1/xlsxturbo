@@ -295,6 +295,14 @@ def _check_cells(path: str, _factory: PathFactory) -> None:
     assert ws["D1"].value == "Coverage label"
 
 
+def _check_page_setup(path: str, _factory: PathFactory) -> None:
+    """Page setup must reach the worksheet's pageSetup element."""
+    xlsxturbo.df_to_xlsx(_base_df(), path, page_setup={"orientation": "landscape"})
+    with zipfile.ZipFile(path) as zf:
+        xml = zf.read("xl/worksheets/sheet1.xml").decode("utf-8")
+    assert 'orientation="landscape"' in xml
+
+
 # Option name -> a callable that writes a minimal workbook exercising that
 # option and asserts its observable effect. Every df_to_xlsx sheet-option
 # kwarg must have exactly one entry here (see test_coverage_map_is_complete).
@@ -327,6 +335,7 @@ COVERAGE: dict[str, Callable[[str, PathFactory], None]] = {
     "sparklines": _check_sparklines,
     "pivot_tables": _check_pivot_tables,
     "cells": _check_cells,
+    "page_setup": _check_page_setup,
 }
 
 

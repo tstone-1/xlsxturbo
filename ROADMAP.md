@@ -64,6 +64,7 @@ Power user features for richer Excel output.
 
 ### Recent Milestones
 
+- [x] Print settings via `page_setup` parameter (unreleased)
 - [x] Sparklines via `sparklines` parameter (v0.16.0)
 - [x] Native Excel charts via `charts` parameter (v0.15.0)
 - [x] Textboxes via `textboxes` parameter (v0.14.0)

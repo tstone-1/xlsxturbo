@@ -74,6 +74,7 @@ from xlsxturbo.types import (
     HyperlinkOptions,
     ImageDataOptions,
     ImageOptions,
+    PageSetupOptions,
     PivotTableOptions,
     RichTextFormat,
     SheetOptions,
@@ -160,6 +161,9 @@ class ExportOptions:
 
     # Placement
     startrow: int | None = _UNSET
+
+    # Printing
+    page_setup: PageSetupOptions | None = _UNSET
 
     # Workbook-level: accepted by the entry points, not by a per-sheet dict.
     constant_memory: bool = _UNSET

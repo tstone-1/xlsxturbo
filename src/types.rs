@@ -141,6 +141,46 @@ pub(crate) type SparklineConfig = HashMap<String, Py<PyAny>>;
 /// Type alias for pivot table config: location -> pivot table options dict
 pub(crate) type PivotTableConfig = HashMap<String, Py<PyAny>>;
 
+/// How a sheet prints: the `page_setup` option, validated at extract time.
+///
+/// Typed eagerly rather than kept as a blob, because nothing in it needs a
+/// GIL-bound rust_xlsxwriter type, and every check the crate does not make
+/// itself (a scale outside 10-400, a header over 255 characters, scale and
+/// fit-to-pages together) has to run before the setter, which only prints to
+/// stderr or lets the last call win. `None` everywhere is "not set".
+#[derive(Debug, Default, Clone, PartialEq)]
+pub(crate) struct PageSetup {
+    /// `Some(true)` landscape, `Some(false)` portrait.
+    pub(crate) landscape: Option<bool>,
+    /// Excel's paper index, 0 (printer default) to 41.
+    pub(crate) paper_size: Option<u8>,
+    /// Left, right, top, bottom, header, footer in inches; `None` keeps Excel's default.
+    pub(crate) margins: Option<[Option<f64>; 6]>,
+    /// Zero-based (first_row, first_col, last_row, last_col).
+    pub(crate) print_area: Option<(u32, u16, u32, u16)>,
+    pub(crate) repeat_rows: Option<(u32, u32)>,
+    pub(crate) repeat_columns: Option<(u16, u16)>,
+    /// (width, height) in pages; 0 means as many as needed.
+    pub(crate) fit_to_pages: Option<(u16, u16)>,
+    pub(crate) scale: Option<u16>,
+    pub(crate) print_gridlines: Option<bool>,
+    pub(crate) print_headings: Option<bool>,
+    pub(crate) black_and_white: Option<bool>,
+    pub(crate) draft: Option<bool>,
+    pub(crate) center_horizontally: Option<bool>,
+    pub(crate) center_vertically: Option<bool>,
+    /// `Some(true)` for "over, then down".
+    pub(crate) over_then_down: Option<bool>,
+    /// Zero-based rows that start a new page, each at least 1.
+    pub(crate) row_breaks: Option<Vec<u32>>,
+    /// Zero-based columns that start a new page, each at least 1.
+    pub(crate) column_breaks: Option<Vec<u32>>,
+    pub(crate) header: Option<String>,
+    pub(crate) footer: Option<String>,
+    pub(crate) header_footer_scale_with_doc: Option<bool>,
+    pub(crate) header_footer_align_with_margins: Option<bool>,
+}
+
 /// Type alias for conditional format configs: column/pattern -> list of format config dicts
 pub(crate) type ConditionalFormatConfigs = IndexMap<String, Vec<HashMap<String, Py<PyAny>>>>;
 
@@ -715,6 +755,7 @@ pub(crate) struct SheetConfig {
     pub(crate) sparklines: Option<IndexMap<String, SparklineConfig>>, // location ref -> sparkline options
     pub(crate) pivot_tables: Option<IndexMap<String, PivotTableConfig>>, // location -> pivot table over this frame
     pub(crate) cells: Option<Vec<CellWrite>>,
+    pub(crate) page_setup: Option<PageSetup>,
 }
 
 /// Where a sheet's panes are frozen.
@@ -779,6 +820,13 @@ impl<K, V> ComplexOptionValue for IndexMap<K, V> {
 impl<T> ComplexOptionValue for Vec<T> {
     fn is_empty_value(&self) -> bool {
         self.is_empty()
+    }
+}
+
+/// A `page_setup` with no key set, the empty dict included, sets nothing.
+impl ComplexOptionValue for PageSetup {
+    fn is_empty_value(&self) -> bool {
+        *self == PageSetup::default()
     }
 }
 
@@ -876,6 +924,7 @@ define_options! {
     sparklines: IndexMap<String, SparklineConfig>,
     pivot_tables: IndexMap<String, PivotTableConfig>,
     cells: Vec<CellWrite>,
+    page_setup: PageSetup,
 }
 
 /// The complex options addressed by an absolute cell reference. On a sheet that
@@ -911,7 +960,7 @@ pub(crate) const FRAME_BOUND_OPTIONS: &[&str] = &[
 /// The complex options that describe a whole sheet. The first entry for a sheet
 /// decides them.
 #[cfg(test)]
-pub(crate) const WHOLE_SHEET_OPTIONS: &[&str] = &["column_widths"];
+pub(crate) const WHOLE_SHEET_OPTIONS: &[&str] = &["column_widths", "page_setup"];
 
 impl<'a> EffectiveOpts<'a> {
     /// The options of a second or later frame on a sheet.
@@ -921,6 +970,8 @@ impl<'a> EffectiveOpts<'a> {
     /// workbook-wide `cells` or `images` is applied once per sheet, with the
     /// first entry. `column_widths` is the sheet's, decided by the first entry;
     /// the frame needs it only to know whether to estimate its widths.
+    /// `page_setup` stays as merged: only the first entry's is applied, by
+    /// `finish_sheet`, and a later entry that sets one is refused.
     ///
     /// Every field is listed in exactly one of `CELL_ADDRESSED_OPTIONS`,
     /// `FRAME_BOUND_OPTIONS` and `WHOLE_SHEET_OPTIONS`, which a test enforces,

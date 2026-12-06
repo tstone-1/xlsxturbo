@@ -3,9 +3,9 @@
 use crate::apply::{
     apply_cells, apply_charts, apply_checkboxes, apply_column_widths,
     apply_column_widths_with_autofit_cap, apply_comments, apply_conditional_formats,
-    apply_formula_columns, apply_hyperlinks, apply_images, apply_merged_ranges, apply_rich_text,
-    apply_sparklines, apply_textboxes, apply_validations, cell_writes, plan_pivot_tables,
-    table_headers, CellWriteSpan, FrameArea, PivotRequest,
+    apply_formula_columns, apply_hyperlinks, apply_images, apply_merged_ranges, apply_page_setup,
+    apply_rich_text, apply_sparklines, apply_textboxes, apply_validations, cell_writes,
+    plan_pivot_tables, table_headers, CellWriteSpan, FrameArea, PivotRequest,
 };
 use crate::errors::FileFailure;
 use crate::parse::{
@@ -998,6 +998,7 @@ const CONSTANT_MEMORY_SAFE_OPTIONS: &[&str] = &[
     "header_format",
     "column_formats",
     "pivot_tables",
+    "page_setup",
 ];
 
 /// Emit a `RuntimeWarning` listing the features that `constant_memory` mode
@@ -1149,14 +1150,15 @@ fn apply_frame_features(
 }
 
 /// Apply the options that describe a whole sheet, once every frame on it is
-/// written: tab colour, freeze panes, column widths and autofit, row heights.
+/// written: page setup, tab colour, freeze panes, column widths and autofit,
+/// row heights.
 ///
 /// `config` and `opts` are those of the first entry for the sheet, which is the
 /// one that decides them. `col_count` and `content_widths` cover every frame on
 /// the sheet: the widest frame, and per column the widest estimate.
 ///
 /// In constant_memory mode autofit and row heights are skipped; plain column
-/// widths, the tab colour and the freeze panes apply.
+/// widths, the page setup, the tab colour and the freeze panes apply.
 pub(crate) fn finish_sheet(
     worksheet: &mut Worksheet,
     config: &WriteConfig<'_>,
@@ -1164,6 +1166,10 @@ pub(crate) fn finish_sheet(
     col_count: u16,
     content_widths: &[f64],
 ) -> Result<(), String> {
+    if let Some(setup) = opts.page_setup {
+        apply_page_setup(worksheet, setup)?;
+    }
+
     if config.constant_memory {
         if let Some(widths) = opts.column_widths {
             apply_column_widths(worksheet, col_count, widths)?;

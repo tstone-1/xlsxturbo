@@ -76,6 +76,11 @@ __all__ = [
     "ImageOptions",
     "ObjectMovement",
     "OutputTarget",
+    "PageMargins",
+    "PageOrder",
+    "PageOrientation",
+    "PageSetupOptions",
+    "PaperName",
     "PathArg",
     "PivotFunction",
     "PivotLayout",
@@ -1038,13 +1043,64 @@ class CellValueOptions(_CellValueRequired, total=False):
     wrap_text: bool  # Enable text wrapping within cell
 
 
+PageOrientation = Literal["portrait", "landscape"]
+PageOrder = Literal["down_then_over", "over_then_down"]
+# Names from the paper index table of the writer's documentation, lowercase
+# only; any other paper is given by its index, 0 (printer default) to 41.
+PaperName = Literal["letter", "tabloid", "legal", "a3", "a4", "a5"]
+
+
+class PageMargins(TypedDict, total=False):
+    """Printed page margins in inches. A margin left out keeps Excel's default."""
+
+    # Each 0 to 50 inches.
+    left: float  # Default 0.7
+    right: float  # Default 0.7
+    top: float  # Default 0.75
+    bottom: float  # Default 0.75
+    header: float  # Distance of the header from the page edge, default 0.3
+    footer: float  # Distance of the footer from the page edge, default 0.3
+
+
+class PageSetupOptions(TypedDict, total=False):
+    """How a sheet prints. All keys are optional; a key left out keeps Excel's default.
+
+    ``scale`` and ``fit_to_pages`` cannot be combined, and neither can
+    ``fit_to_pages`` and page breaks: Excel prints either at a scale or fitted
+    to pages, and ignores manual breaks on a fitted sheet.
+    """
+
+    orientation: PageOrientation  # Default 'portrait'
+    paper_size: int | PaperName  # Excel's paper index 0-41, 0 is the printer default; or a name
+    margins: PageMargins  # Inches
+    print_area: str  # Range to print, e.g. 'A1:D20'
+    # The pairs below are any two-element sequence, a tuple or a list; never a str or bytes.
+    repeat_rows: int | Sequence[int]  # Zero-based row, or (first, last), printed atop every page
+    repeat_columns: int | Sequence[int]  # Zero-based column, or (first, last), printed left on every page
+    fit_to_pages: Sequence[int]  # (width, height) in pages; 0 means as many as needed
+    scale: int  # Print scale in percent, 10-400
+    print_gridlines: bool  # Print the cell gridlines
+    print_headings: bool  # Print the row numbers and column letters
+    black_and_white: bool  # Print in black and white
+    draft: bool  # Print in draft quality
+    center_horizontally: bool  # Centre the data between the left and right margins
+    center_vertically: bool  # Centre the data between the top and bottom margins
+    page_order: PageOrder  # Default 'down_then_over'
+    row_breaks: Sequence[int]  # Zero-based rows that start a new page, each 1 or more
+    column_breaks: Sequence[int]  # Zero-based columns that start a new page, each 1 or more
+    header: str  # Excel header codes, e.g. '&CPage &P of &N'; at most 255 characters
+    footer: str  # As header
+    header_footer_scale_with_doc: bool  # Scale header and footer with the sheet, default True
+    header_footer_align_with_margins: bool  # Align header and footer with the margins, default True
+
+
 class SheetOptions(TypedDict, total=False):
     """Per-sheet options for dfs_to_xlsx. All fields are optional.
 
     For the dict/list-valued options below (column_widths, header_format,
     column_formats, conditional_formats, formula_columns, merged_ranges,
     hyperlinks, comments, validations, rich_text, images, checkboxes,
-    textboxes, charts, sparklines, pivot_tables, cells): passing an explicitly empty dict/list for a sheet
+    textboxes, charts, sparklines, pivot_tables, cells, page_setup): passing an explicitly empty dict/list for a sheet
     disables that global default for that sheet rather than falling back to
     it. Omitting the key entirely (or passing None) still falls back to the
     global default as before.
@@ -1087,3 +1143,4 @@ class SheetOptions(TypedDict, total=False):
     pivot_tables: Mapping[str, PivotTableOptions] | None  # 'A3' or 'Sheet!A3' -> pivot table over this frame
     # Cell ref -> value or options
     cells: Mapping[str, str | int | float | bool | date | datetime | CellValueOptions | None] | None
+    page_setup: PageSetupOptions | None  # Print settings; only the first entry for a sheet may set it

@@ -33,16 +33,16 @@ use extract::{
     extract_cells, extract_charts, extract_checkboxes, extract_column_formats,
     extract_column_widths, extract_comments, extract_conditional_formats, extract_formula_columns,
     extract_header_format, extract_hyperlinks, extract_images, extract_merged_ranges,
-    extract_pivot_tables, extract_rich_text, extract_row_heights, extract_sheet_info,
-    extract_sparklines, extract_textboxes, extract_validations,
+    extract_page_setup, extract_pivot_tables, extract_rich_text, extract_row_heights,
+    extract_sheet_info, extract_sparklines, extract_textboxes, extract_validations,
 };
 use types::pytype_name;
 use types::ExtractedOptions;
 use types::WriteConfig;
 use types::{EffectiveOpts, FreezePanes, SheetConfig};
 use workbook::{
-    reject_frames_out_of_order, reject_overlapping_frames, reject_table_name_collisions,
-    ClaimedTableName, FrameSpan,
+    reject_frames_out_of_order, reject_overlapping_frames, reject_print_name_collisions,
+    reject_table_name_collisions, ClaimedTableName, FrameSpan,
 };
 
 use pyo3::prelude::*;
@@ -308,10 +308,15 @@ struct RawOptions<'a, 'py> {
     sparklines: Option<&'a Bound<'py, PyAny>>,
     pivot_tables: Option<&'a Bound<'py, PyAny>>,
     cells: Option<&'a Bound<'py, PyAny>>,
+    page_setup: Option<&'a Bound<'py, PyAny>>,
 }
 
 /// Extract and validate all optional write parameters from Python into typed Rust structs.
-fn extract_options(raw: &RawOptions<'_, '_>) -> PyResult<ExtractedOptions> {
+///
+/// `sheet` is the one sheet of a `df_to_xlsx` call, named in the context of an
+/// option whose failure is about a sheet (`page_setup`). The workbook-wide
+/// keywords of `dfs_to_xlsx` belong to no single sheet and pass `None`.
+fn extract_options(raw: &RawOptions<'_, '_>, sheet: Option<&str>) -> PyResult<ExtractedOptions> {
     Ok(ExtractedOptions {
         column_widths: raw
             .column_widths
@@ -383,6 +388,16 @@ fn extract_options(raw: &RawOptions<'_, '_>) -> PyResult<ExtractedOptions> {
             .cells
             .map(|v| require_dict(v, "cells").and_then(|d| extract_cells(&d)))
             .transpose()?,
+        page_setup: raw
+            .page_setup
+            .map(|v| {
+                let context = match sheet {
+                    Some(name) => format!("sheet '{}': page_setup", name),
+                    None => "page_setup".to_string(),
+                };
+                require_dict(v, "page_setup").and_then(|d| extract_page_setup(&d, &context))
+            })
+            .transpose()?,
     })
 }
 
@@ -453,6 +468,7 @@ fn reject_whole_sheet_options(
         ("tab_color", config.tab_color.is_some()),
         ("column_widths", config.column_widths.is_some()),
         ("row_heights", config.row_heights.is_some()),
+        ("page_setup", config.page_setup.is_some()),
     ];
     match set.iter().find(|(_, present)| *present) {
         Some((option, _)) => Err(errors::configuration(format!(
@@ -670,7 +686,7 @@ fn csv_to_xlsx(
 ///                      formula_columns, merged_ranges, hyperlinks, comments, validations,
 ///                      rich_text, images, checkboxes, textboxes, charts, sparklines, and cells.
 ///                      Plain column_widths, header_format, column_formats, pivot_tables,
-///                      freeze_panes, autofilter and tab_color remain supported.
+///                      page_setup, freeze_panes, autofilter and tab_color remain supported.
 ///     column_formats: Dict mapping column name patterns to format dicts (default: None)
 ///                     Supports wildcards: "prefix*", "*suffix", "*contains*", or exact match.
 ///                     Format options: bg_color, font_color, num_format, bold, italic, underline, border.
@@ -768,6 +784,22 @@ fn csv_to_xlsx(
 ///            "align_vertical" and "wrap_text", which override the same key in "format".
 ///            Cells are written after all DataFrame data, so they can overwrite data cells.
 ///            Example: {"B9": "Label", "D6": {"value": "000123456789", "num_format": "@"}}
+///     page_setup: Dict of print settings for the sheet (default: None). Keys:
+///                 orientation ("portrait", "landscape"), paper_size (index 0-41 or
+///                 "letter", "tabloid", "legal", "a3", "a4", "a5", lowercase), margins
+///                 (dict of left, right, top, bottom, header, footer, each 0 to 50
+///                 inches; a margin left out keeps Excel's default), print_area ("A1:D20"), repeat_rows and
+///                 repeat_columns (a zero-based index or a (first, last) pair),
+///                 fit_to_pages ((width, height), 0 meaning as many as needed), scale
+///                 (10-400), print_gridlines, print_headings, black_and_white, draft,
+///                 center_horizontally, center_vertically, page_order ("down_then_over",
+///                 "over_then_down"), row_breaks and column_breaks (zero-based indexes
+///                 of the rows or columns that start a new page), header and footer
+///                 (Excel's &L/&C/&R codes, at most 255 characters),
+///                 header_footer_scale_with_doc, header_footer_align_with_margins.
+///                 scale and fit_to_pages cannot be combined, nor fit_to_pages with
+///                 page breaks.
+///                 Example: {"orientation": "landscape", "fit_to_pages": (1, 0), "repeat_rows": 0}
 ///
 /// Returns:
 ///     Tuple of (rows, columns) written to the Excel file
@@ -827,6 +859,7 @@ fn csv_to_xlsx(
     autofilter = false,
     tab_color = None,
     compression_level = None,
+    page_setup = None,
 ))]
 #[allow(clippy::too_many_arguments)]
 fn df_to_xlsx<'py>(
@@ -863,6 +896,7 @@ fn df_to_xlsx<'py>(
     autofilter: bool,
     tab_color: Option<&Bound<'py, PyAny>>,
     compression_level: Option<&Bound<'py, PyAny>>,
+    page_setup: Option<&Bound<'py, PyAny>>,
 ) -> PyResult<(u32, u16)> {
     let output = OutputArg::from_py(output_path)?;
     require_supported_dataframe(df, None)?;
@@ -872,25 +906,29 @@ fn df_to_xlsx<'py>(
     let tab_color = extract_tab_color_kwarg(tab_color)?;
     let defined_names = extract_defined_names_kwarg(defined_names)?;
     let row_heights = extract_row_heights_kwarg(row_heights)?;
-    let opts = extract_options(&RawOptions {
-        column_widths,
-        header_format,
-        column_formats,
-        conditional_formats,
-        formula_columns,
-        merged_ranges,
-        hyperlinks,
-        comments,
-        validations,
-        rich_text,
-        images,
-        checkboxes,
-        textboxes,
-        charts,
-        sparklines,
-        pivot_tables,
-        cells,
-    })?;
+    let opts = extract_options(
+        &RawOptions {
+            column_widths,
+            header_format,
+            column_formats,
+            conditional_formats,
+            formula_columns,
+            merged_ranges,
+            hyperlinks,
+            comments,
+            validations,
+            rich_text,
+            images,
+            checkboxes,
+            textboxes,
+            charts,
+            sparklines,
+            pivot_tables,
+            cells,
+            page_setup,
+        },
+        Some(sheet_name),
+    )?;
 
     // A table name colliding with a defined name is refused before anything is
     // written, so it reports as a configuration failure rather than arriving
@@ -920,6 +958,11 @@ fn df_to_xlsx<'py>(
             );
         }
         reject_table_name_collisions(&tables, defined_names.as_ref())
+            .map_err(errors::workbook_validation)?;
+    }
+
+    if let Some(setup) = opts.page_setup.as_ref() {
+        reject_print_name_collisions(sheet_name, setup, defined_names.as_ref())
             .map_err(errors::workbook_validation)?;
     }
 
@@ -971,13 +1014,13 @@ fn version() -> &'static str {
 ///             - (DataFrame, sheet_name, options_dict) - per-sheet overrides
 ///             Several tuples may name the same sheet: each writes its frame at
 ///             its own startrow. The frames may not overlap, and the first tuple
-///             for a sheet sets autofit, freeze_panes, tab_color, column_widths
-///             and row_heights.
+///             for a sheet sets autofit, freeze_panes, tab_color, column_widths,
+///             row_heights and page_setup.
 ///             Options dict keys: header, autofit, table_style, freeze_panes,
 ///             autofilter, tab_color, column_widths, row_heights, table_name, header_format, column_formats,
 ///             conditional_formats, formula_columns, merged_ranges, hyperlinks,
 ///             comments, validations, rich_text, images, checkboxes, textboxes, charts,
-///             sparklines, pivot_tables, cells, startrow
+///             sparklines, pivot_tables, cells, startrow, page_setup
 ///     output_path: Path for the output XLSX file, or a binary file-like
 ///         object (io.BytesIO, a file opened 'wb') to write the workbook into
 ///     header: Include column names as header row (default: True)
@@ -1016,7 +1059,7 @@ fn version() -> &'static str {
 ///                      formula_columns, merged_ranges, hyperlinks, comments, validations,
 ///                      rich_text, images, checkboxes, textboxes, charts, sparklines, and cells.
 ///                      Plain column_widths, header_format, column_formats, pivot_tables,
-///                      freeze_panes, autofilter and tab_color remain supported.
+///                      page_setup, freeze_panes, autofilter and tab_color remain supported.
 ///     column_formats: Dict mapping column name patterns to format dicts (default: None)
 ///                     Supports wildcards: "prefix*", "*suffix", "*contains*", or exact match.
 ///                     Format options: bg_color, font_color, num_format, bold, italic, underline, border.
@@ -1094,6 +1137,22 @@ fn version() -> &'static str {
 ///            "align_vertical" and "wrap_text", which override the same key in "format".
 ///            Cells are written after all DataFrame data, so they can overwrite data cells.
 ///            Example: {"B9": "Label", "D6": {"value": "000123456789", "num_format": "@"}}
+///     page_setup: Dict of print settings for the sheet (default: None). Keys:
+///                 orientation ("portrait", "landscape"), paper_size (index 0-41 or
+///                 "letter", "tabloid", "legal", "a3", "a4", "a5", lowercase), margins
+///                 (dict of left, right, top, bottom, header, footer, each 0 to 50
+///                 inches; a margin left out keeps Excel's default), print_area ("A1:D20"), repeat_rows and
+///                 repeat_columns (a zero-based index or a (first, last) pair),
+///                 fit_to_pages ((width, height), 0 meaning as many as needed), scale
+///                 (10-400), print_gridlines, print_headings, black_and_white, draft,
+///                 center_horizontally, center_vertically, page_order ("down_then_over",
+///                 "over_then_down"), row_breaks and column_breaks (zero-based indexes
+///                 of the rows or columns that start a new page), header and footer
+///                 (Excel's &L/&C/&R codes, at most 255 characters),
+///                 header_footer_scale_with_doc, header_footer_align_with_margins.
+///                 scale and fit_to_pages cannot be combined, nor fit_to_pages with
+///                 page breaks.
+///                 Example: {"orientation": "landscape", "fit_to_pages": (1, 0), "repeat_rows": 0}
 ///
 /// Returns:
 ///     List of (rows, columns) tuples, one per entry of sheets (two entries
@@ -1155,6 +1214,7 @@ fn version() -> &'static str {
     autofilter = false,
     tab_color = None,
     compression_level = None,
+    page_setup = None,
 ))]
 #[allow(clippy::too_many_arguments)]
 fn dfs_to_xlsx<'py>(
@@ -1190,6 +1250,7 @@ fn dfs_to_xlsx<'py>(
     autofilter: bool,
     tab_color: Option<&Bound<'py, PyAny>>,
     compression_level: Option<&Bound<'py, PyAny>>,
+    page_setup: Option<&Bound<'py, PyAny>>,
 ) -> PyResult<Vec<(u32, u16)>> {
     let output = OutputArg::from_py(output_path)?;
     if sheets.is_empty() {
@@ -1207,25 +1268,29 @@ fn dfs_to_xlsx<'py>(
     let mut stats = Vec::new();
     let mut table_names: HashMap<String, ClaimedTableName> = HashMap::new();
 
-    let opts = extract_options(&RawOptions {
-        column_widths,
-        header_format,
-        column_formats,
-        conditional_formats,
-        formula_columns,
-        merged_ranges,
-        hyperlinks,
-        comments,
-        validations,
-        rich_text,
-        images,
-        checkboxes,
-        textboxes,
-        charts,
-        sparklines,
-        pivot_tables,
-        cells,
-    })?;
+    let opts = extract_options(
+        &RawOptions {
+            column_widths,
+            header_format,
+            column_formats,
+            conditional_formats,
+            formula_columns,
+            merged_ranges,
+            hyperlinks,
+            comments,
+            validations,
+            rich_text,
+            images,
+            checkboxes,
+            textboxes,
+            charts,
+            sparklines,
+            pivot_tables,
+            cells,
+            page_setup,
+        },
+        None,
+    )?;
 
     // The id rust_xlsxwriter will give the next table it names itself. It counts
     // tables, not sheets, so it advances only where one is actually created --
@@ -1353,6 +1418,13 @@ fn dfs_to_xlsx<'py>(
             let sheet_column_widths = effective[entry.first].column_widths;
             merged.for_later_frame(&entry.config, sheet_column_widths)
         });
+    }
+    // The print names are the first entry's, as every whole-sheet option is.
+    for (index, entry) in entries.iter().enumerate() {
+        if let (true, Some(setup)) = (entry.first == index, effective[index].page_setup) {
+            reject_print_name_collisions(&entry.name, setup, defined_names.as_ref())
+                .map_err(errors::workbook_validation)?;
+        }
     }
     // Cell overrides run in entry order after every frame has been written.
     // Index just the requested table header rows, including edits from other entries.

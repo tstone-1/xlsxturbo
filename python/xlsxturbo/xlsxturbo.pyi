@@ -40,6 +40,11 @@ from xlsxturbo.types import (
     ImageOptions as ImageOptions,
     ObjectMovement as ObjectMovement,
     OutputTarget as OutputTarget,
+    PageMargins as PageMargins,
+    PageOrder as PageOrder,
+    PageOrientation as PageOrientation,
+    PageSetupOptions as PageSetupOptions,
+    PaperName as PaperName,
     PathArg as PathArg,
     PivotFunction as PivotFunction,
     PivotLayout as PivotLayout,
@@ -94,6 +99,11 @@ __all__ = [
     "ObjectMovement",
     "OptionError",
     "OutputTarget",
+    "PageMargins",
+    "PageOrder",
+    "PageOrientation",
+    "PageSetupOptions",
+    "PaperName",
     "PathArg",
     "PivotFunction",
     "PivotLayout",
@@ -245,6 +255,7 @@ def df_to_xlsx(
     autofilter: bool = False,
     tab_color: str | None = None,
     compression_level: int | None = None,
+    page_setup: PageSetupOptions | None = None,
 ) -> tuple[int, int]:
     """Convert a pandas or polars DataFrame to XLSX format.
 
@@ -285,8 +296,8 @@ def df_to_xlsx(
             row_heights, autofit, column_widths with autofit cap, conditional_formats,
             formula_columns, merged_ranges, hyperlinks, comments, validations, rich_text,
             images, checkboxes, textboxes, charts, sparklines, and cells. Plain column_widths,
-            header_format, column_formats, pivot_tables, freeze_panes, autofilter and
-            tab_color remain supported.
+            header_format, column_formats, pivot_tables, page_setup, freeze_panes,
+            autofilter and tab_color remain supported.
         column_formats: Dict mapping column name patterns to format options.
             Patterns: 'prefix*', '*suffix', '*contains*', or exact match.
             First matching pattern wins (order preserved).
@@ -383,6 +394,21 @@ def df_to_xlsx(
             'align_vertical' and 'wrap_text', which override the same key in 'format'.
             Cells are written after DataFrame data, so they can overwrite existing values.
             Example: {'B9': 'Label', 'D6': {'value': '000123456789', 'num_format': '@'}}
+        page_setup: Dict of print settings for the sheet; every key is optional and
+            one left out keeps Excel's default. Keys: orientation ('portrait',
+            'landscape'), paper_size (index 0-41, or 'letter', 'tabloid', 'legal',
+            'a3', 'a4', 'a5', lowercase), margins (dict of left, right, top, bottom,
+            header, footer, each 0 to 50 inches), print_area ('A1:D20'), repeat_rows and repeat_columns
+            (a zero-based index or a (first, last) pair), fit_to_pages ((width,
+            height), 0 meaning as many as needed), scale (10-400), print_gridlines,
+            print_headings, black_and_white, draft, center_horizontally,
+            center_vertically, page_order ('down_then_over', 'over_then_down'),
+            row_breaks and column_breaks (zero-based indexes of the rows or columns
+            that start a new page), header and footer (Excel's &L/&C/&R codes, at
+            most 255 characters), header_footer_scale_with_doc,
+            header_footer_align_with_margins. scale and fit_to_pages cannot be
+            combined, nor fit_to_pages with page breaks.
+            Example: {'orientation': 'landscape', 'fit_to_pages': (1, 0), 'repeat_rows': 0}
 
     Note:
         date/datetime values before 1900-03-01 cannot be represented as a
@@ -429,6 +455,7 @@ def dfs_to_xlsx(
     autofilter: bool = False,
     tab_color: str | None = None,
     compression_level: int | None = None,
+    page_setup: PageSetupOptions | None = None,
 ) -> list[tuple[int, int]]:
     """Write multiple DataFrames to separate sheets in a single workbook.
 
@@ -436,8 +463,8 @@ def dfs_to_xlsx(
         sheets: List of (DataFrame, sheet_name) or (DataFrame, sheet_name, options) tuples.
             Several tuples may name the same sheet: each writes its frame at its own
             ``startrow``. The frames may not overlap, and the first tuple for a sheet
-            sets ``autofit``, ``freeze_panes``, ``tab_color``, ``column_widths`` and
-            ``row_heights``.
+            sets ``autofit``, ``freeze_panes``, ``tab_color``, ``column_widths``,
+            ``row_heights`` and ``page_setup``.
         output_path: Path for the output XLSX file, or a binary file-like
             object (``io.BytesIO``, a file opened ``"wb"``) to write it into.
             The object is left open at its new position.
@@ -471,8 +498,8 @@ def dfs_to_xlsx(
             row_heights, autofit, column_widths with autofit cap, conditional_formats,
             formula_columns, merged_ranges, hyperlinks, comments, validations, rich_text,
             images, checkboxes, textboxes, charts, sparklines, and cells. Plain column_widths,
-            header_format, column_formats, pivot_tables, freeze_panes, autofilter and
-            tab_color remain supported.
+            header_format, column_formats, pivot_tables, page_setup, freeze_panes,
+            autofilter and tab_color remain supported.
         column_formats: Dict mapping column name patterns to format options.
             Patterns: 'prefix*', '*suffix', '*contains*', or exact match.
             Every pattern must match at least one column or ValueError is raised.
@@ -548,6 +575,21 @@ def dfs_to_xlsx(
             shorthand keys 'num_format', 'font_name', 'quote_prefix', 'align_horizontal',
             'align_vertical' and 'wrap_text', which override the same key in 'format'.
             Example: {'B9': 'Label', 'D6': {'value': '000123456789', 'num_format': '@'}}
+        page_setup: Dict of print settings for the sheet; every key is optional and
+            one left out keeps Excel's default. Keys: orientation ('portrait',
+            'landscape'), paper_size (index 0-41, or 'letter', 'tabloid', 'legal',
+            'a3', 'a4', 'a5', lowercase), margins (dict of left, right, top, bottom,
+            header, footer, each 0 to 50 inches), print_area ('A1:D20'), repeat_rows and repeat_columns
+            (a zero-based index or a (first, last) pair), fit_to_pages ((width,
+            height), 0 meaning as many as needed), scale (10-400), print_gridlines,
+            print_headings, black_and_white, draft, center_horizontally,
+            center_vertically, page_order ('down_then_over', 'over_then_down'),
+            row_breaks and column_breaks (zero-based indexes of the rows or columns
+            that start a new page), header and footer (Excel's &L/&C/&R codes, at
+            most 255 characters), header_footer_scale_with_doc,
+            header_footer_align_with_margins. scale and fit_to_pages cannot be
+            combined, nor fit_to_pages with page breaks.
+            Example: {'orientation': 'landscape', 'fit_to_pages': (1, 0), 'repeat_rows': 0}
 
     Note:
         date/datetime values before 1900-03-01 cannot be represented as a

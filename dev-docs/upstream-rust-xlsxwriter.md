@@ -333,6 +333,11 @@ control before the claim held.
 - **#234, `insert_image_fit_to_cell_centered()` underflows for a row of height 0** (panic in a debug build, an anchor in row 107374184 in a release build). `fit_to_cell` on images therefore offers `stretch` and `keep_aspect_ratio` only, not a centred mode.
 - **#235, six error messages print `{num_rules}` or `{name}` literally** (icon set rule count, VBA name). xlsxturbo checks the icon count itself, so its users never see the first; it does not set VBA names.
 
+**Found 2026-12-06 while adding `page_setup`, confirmed in the 0.105.0 source, not filed yet:**
+
+- **`set_print_first_page_number(2)` writes `useFirstPageNumber="2"`** and never `firstPageNumber` (`worksheet.rs`, the `pageSetup` attributes). In the file format `useFirstPageNumber` is a flag and the number belongs in `firstPageNumber`. `page_setup` has no first-page-number key for that reason; add it when the crate writes both attributes.
+- **`set_header()` / `set_footer()` rewrite a long code after an escaped ampersand**: `&&[Page]` is written as `&&P`, which prints "&P" and not "&[Page]", because the codes are replaced with plain `.replace()` calls. `escaped_long_code` in `src/extract.rs` refuses such a header or footer.
+
 A draft is audited independently before it is posted (stated 2026-12-06). The audit of these four changed all of them: a first sentence that named the wrong function as the source of the error, a proposed fix that would still have broken a bare `{1,2}`, an "expected" result that the suggested change would not have produced, and a second place with the same mistake (the VBA name messages). Each audit finding was checked against the source or by a run before it went into the text; two that could not be measured here were left out.
 
 ## Name validation is ours now — upstream has drawn its line

@@ -2,6 +2,7 @@
 
 use crate::errors::FileFailure;
 use crate::parse::looks_like_cell_reference;
+use crate::types::PageSetup;
 use rust_xlsxwriter::{Workbook, XlsxError};
 use std::collections::HashMap;
 use std::path::Path;
@@ -269,6 +270,80 @@ pub(crate) fn reject_table_name_collisions(
                 claim.sheet,
                 auto_table_name_hint(claim.auto)
             ));
+        }
+    }
+    Ok(())
+}
+
+/// The sheet a defined name is scoped to, unquoted, or `None` for a
+/// workbook-wide name.
+///
+/// Not case-folded: rust_xlsxwriter looks the sheet up by its exact name when
+/// it saves, so `sheet1!Print_Area` on sheet `Sheet1` is no collision but an
+/// unknown sheet, which the save reports as such.
+fn name_scope(name: &str) -> Option<String> {
+    let idx = name.rfind('!')?;
+    let sheet = &name[..idx];
+    let sheet = sheet
+        .strip_prefix('\'')
+        .and_then(|s| s.strip_suffix('\''))
+        .map(|s| s.replace("''", "'"))
+        .unwrap_or_else(|| sheet.to_string());
+    Some(sheet)
+}
+
+/// Reject a `defined_names` entry that would duplicate a print name
+/// `page_setup` defines on the same sheet.
+///
+/// rust_xlsxwriter stores a print area as the sheet-scoped name
+/// `_xlnm.Print_Area` and the repeated rows and columns as `_xlnm.Print_Titles`.
+/// Excel shows those as `Print_Area` and `Print_Titles`, and the crate accepts
+/// `"Sheet1!Print_Area"` from `defined_names` as an ordinary name, so both
+/// would reach `workbook.xml` side by side under one name and one scope
+/// (measured: the crate writes both `definedName` elements without a word).
+///
+/// The sheet qualifier is compared exactly (`name_scope`), the name itself
+/// without case: Excel's names are case-insensitive, so `Sheet1!print_area`
+/// is the same name as `Print_Area` to Excel, and the crate's own reserved-name
+/// check (`_xlnm.Print_Area`) compares without case too.
+pub(crate) fn reject_print_name_collisions(
+    sheet: &str,
+    setup: &PageSetup,
+    defined_names: Option<&HashMap<String, String>>,
+) -> Result<(), String> {
+    let Some(names) = defined_names else {
+        return Ok(());
+    };
+    let claimed = [
+        ("print_area", setup.print_area.is_some()),
+        (
+            "print_titles",
+            setup.repeat_rows.is_some() || setup.repeat_columns.is_some(),
+        ),
+    ];
+    let mut keys: Vec<&String> = names.keys().collect();
+    keys.sort();
+    for name in keys {
+        if name_scope(name).as_deref() != Some(sheet) {
+            continue;
+        }
+        let local = local_part(name).to_lowercase();
+        for (print_name, set) in claimed {
+            if set && local == print_name {
+                let key = if print_name == "print_area" {
+                    "print_area"
+                } else {
+                    "repeat_rows or repeat_columns"
+                };
+                return Err(format!(
+                    "defined_names['{}'] collides with the print name page_setup '{}' defines \
+                     on sheet '{}'. Excel keeps one {} per sheet; set it in one place only",
+                    name,
+                    key,
+                    sheet,
+                    local_part(name)
+                ));
+            }
         }
     }
     Ok(())
