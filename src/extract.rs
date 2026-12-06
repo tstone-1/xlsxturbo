@@ -6,9 +6,10 @@ use crate::parse::{
 use crate::types::{
     mapping_as_dict, pydict_to_hashmap, pytype_name,
     reject_unknown_keys as types_reject_unknown_keys, sequence_as_list, CellWrite, ChartConfig,
-    CheckboxConfig, Comment, ConditionalFormatConfigs, FreezePanes, Hyperlink, ImageConfig,
-    MergedRange, PageSetup, PageView, PivotTableConfig, RichTextSegment, SheetConfig, SheetView,
-    SheetVisibility, SparklineConfig, TextboxConfig, ValidationConfig,
+    CheckboxConfig, Comment, ConditionalFormatConfigs, CustomPropertyValue, DocumentProperties,
+    FreezePanes, Hyperlink, ImageConfig, MergedRange, PageSetup, PageView, PivotTableConfig,
+    RichTextSegment, SheetConfig, SheetProtection, SheetView, SheetVisibility, SparklineConfig,
+    TextboxConfig, UnprotectedRange, UtcSecond, ValidationConfig,
 };
 use indexmap::IndexMap;
 use pyo3::prelude::*;
@@ -43,6 +44,7 @@ const SHEET_OPTION_NAMES: &[&str] = &[
     "cells",
     "page_setup",
     "sheet_view",
+    "protection",
 ];
 
 /// Helper: extract a nested option value, classifying a conversion failure as a
@@ -385,6 +387,10 @@ pub(crate) fn extract_sheet_info<'py>(
                 ))
             })?;
             config.sheet_view = Some(extract_sheet_view(&dict, &context)?);
+        }
+        if let Some(val) = opts.get_item("protection")?.filter(|v| !v.is_none()) {
+            let context = format!("sheets[{}] ('{}'): protection", index, sheet_name);
+            config.protection = Some(extract_protection(&val, &context)?);
         }
 
         config
@@ -2186,19 +2192,22 @@ const SHEET_VIEW_KEYS: &[&str] = &[
 const MIN_ZOOM: i64 = 10;
 const MAX_ZOOM: i64 = 400;
 
-/// Refuse a reference spelling that `selection`, `top_left_cell` and
-/// `freeze_panes_top_left_cell` do not take, before the shared parser sees it.
+/// Refuse a reference spelling that the cell keys of `sheet_view` (`selection`,
+/// `top_left_cell`, `freeze_panes_top_left_cell`) and the ranges of
+/// `protection` do not take, before the shared parser sees it.
 ///
 /// The shared parser trims spaces, reads leading zeros and gives messages about
 /// column letters for `'$B$2'`, `'Sheet1!B2'` and `'B:B'`, which say nothing a
 /// user of these keys can act on. The keys are new, so they start strict: a
 /// refusal can be relaxed later, an acceptance cannot be withdrawn. Lowercase
-/// stays accepted. `takes_range` is true for `selection`.
-fn reject_loose_sheet_view_reference(
+/// stays accepted. `takes_range` is true for a key that takes a range;
+/// `option` names the option in the message.
+fn reject_loose_reference(
     text: &str,
     context: &str,
     key: &str,
     takes_range: bool,
+    option: &str,
 ) -> PyResult<()> {
     let example = if takes_range {
         "'B2' or 'B2:D5'"
@@ -2213,16 +2222,16 @@ fn reject_loose_sheet_view_reference(
     };
     if text.contains('$') {
         return refuse(format!(
-            "contains '$' signs, which sheet_view does not take: write the reference without \
-             them, such as {}",
-            example
+            "contains '$' signs, which {} does not take: write the reference without them, \
+             such as {}",
+            option, example
         ));
     }
     if text.contains('!') {
         return refuse(format!(
-            "names a sheet, and sheet_view always refers to its own sheet: write the reference \
+            "names a sheet, and {} always refers to its own sheet: write the reference \
              without the sheet name, such as {}",
-            example
+            option, example
         ));
     }
     if text.chars().any(char::is_whitespace) {
@@ -2236,16 +2245,16 @@ fn reject_loose_sheet_view_reference(
         let whole = |p: &&str, f: fn(&char) -> bool| !p.is_empty() && p.chars().all(|c| f(&c));
         if parts.iter().any(|p| whole(p, char::is_ascii_alphabetic)) {
             return refuse(format!(
-                "is a whole column, which sheet_view does not accept: write a cell or a range of \
+                "is a whole column, which {} does not accept: write a cell or a range of \
                  cells, such as {}",
-                example
+                option, example
             ));
         }
         if parts.iter().any(|p| whole(p, char::is_ascii_digit)) {
             return refuse(format!(
-                "is a whole row, which sheet_view does not accept: write a cell or a range of \
+                "is a whole row, which {} does not accept: write a cell or a range of \
                  cells, such as {}",
-                example
+                option, example
             ));
         }
         if !takes_range {
@@ -2277,7 +2286,7 @@ fn reject_loose_sheet_view_reference(
 /// One cell of `sheet_view`, `'B2'`, zero-based, inside the grid.
 fn sheet_view_cell(value: &Bound<'_, PyAny>, context: &str, key: &str) -> PyResult<(u32, u16)> {
     let text = page_setup_string(value, context, key)?;
-    reject_loose_sheet_view_reference(&text, context, key, false)?;
+    reject_loose_reference(&text, context, key, false, "sheet_view")?;
     let (row, col) = crate::parse::parse_cell_ref(&text)
         .map_err(|e| crate::errors::configuration(format!("{}: '{}': {}", context, key, e)))?;
     if i64::from(row) > MAX_ROW_INDEX {
@@ -2326,7 +2335,7 @@ pub(crate) fn extract_sheet_view(
     view.show_zeros = page_setup_bool(dict, context, "show_zeros")?;
     if let Some(v) = page_setup_value(dict, "selection")? {
         let text = page_setup_string(&v, context, "selection")?;
-        reject_loose_sheet_view_reference(&text, context, "selection", true)?;
+        reject_loose_reference(&text, context, "selection", true, "sheet_view")?;
         let (first_row, first_col, last_row, last_col) = if text.contains(':') {
             crate::parse::parse_cell_range(&text).map_err(|e| {
                 crate::errors::configuration(format!("{}: 'selection': {}", context, e))
@@ -2402,6 +2411,697 @@ pub(crate) fn extract_sheet_view(
         }
     }
     Ok(view)
+}
+
+/// The keys `properties` accepts.
+const PROPERTIES_KEYS: &[&str] = &[
+    "title",
+    "subject",
+    "author",
+    "manager",
+    "company",
+    "category",
+    "keywords",
+    "comments",
+    "status",
+    "hyperlink_base",
+    "created",
+    "custom",
+];
+
+/// The longest property value or custom property name, in UTF-16 units, as
+/// Excel counts. How Excel shows a longer value is unproven, so it is refused;
+/// a refusal can be lifted later.
+const MAX_PROPERTY_LEN: usize = 255;
+
+/// The longest text a custom number may be written as.
+///
+/// The writer writes a `vt:r8` with `f64::to_string()`, which never uses an
+/// exponent, so `1e22` is written as a 1 and 22 zeros. Measured in Excel for
+/// Mac on 2026-12-06: a workbook whose number is written with 22 characters
+/// opens (`1e21`, `-1e20`, `1e-20`), one with 23 or more shows the repair
+/// prompt (`1e22`, `-1e21`, `1e-21`, `1e100`, `1e300`), and the same file
+/// with the element edited to `1E+22` opens.
+const MAX_PROPERTY_REAL_TEXT: usize = 22;
+
+/// Excel's date range, in years; the writer's `ExcelDateTime` refuses the rest.
+const PROPERTY_YEARS: std::ops::RangeInclusive<i64> = 1900..=9999;
+
+/// The text of a str option of `properties` or `protection`.
+///
+/// A str holding a lone surrogate cannot be encoded as UTF-8, and is refused
+/// as such rather than as a value of the wrong type. `label` names the key;
+/// no message quotes the value, which may be a password.
+fn option_text(value: &Bound<'_, PyAny>, context: &str, label: &str) -> PyResult<String> {
+    if let Ok(text) = value.extract::<String>() {
+        return Ok(text);
+    }
+    if value.is_instance_of::<pyo3::types::PyString>() {
+        return Err(crate::errors::configuration(format!(
+            "{}: {} holds a lone surrogate, one half of a UTF-16 pair on its own, which is a \
+             character that cannot be encoded",
+            context, label
+        )));
+    }
+    Err(crate::errors::configuration_type(format!(
+        "{}: {} must be a string, got {}",
+        context,
+        label,
+        pytype_name(value)
+    )))
+}
+
+/// The first character of `text` that a property may not hold, if any.
+///
+/// The writer escapes control characters in document properties as `_xHHHH_`,
+/// so the file stays well-formed, but whether Excel's property dialogs decode
+/// that escape is unproven. They are refused, a refusal can be lifted later.
+/// U+FFFE and U+FFFF are characters XML does not allow at all. `allow_breaks`
+/// lets a tab and a line feed through, for values; a name is one line.
+fn forbidden_property_char(text: &str, allow_breaks: bool) -> Option<char> {
+    text.chars().find(|&c| {
+        let breaks = c == '\t' || c == '\n';
+        (c < ' ' && !(allow_breaks && breaks)) || c == '\u{FFFE}' || c == '\u{FFFF}'
+    })
+}
+
+/// Whether `text` holds `_x` followed by four hex digits and `_`, the escape
+/// Excel decodes to the character with that code in a document property.
+fn holds_excel_escape(text: &str) -> bool {
+    text.as_bytes().windows(7).any(|w| {
+        w[0] == b'_' && w[1] == b'x' && w[2..6].iter().all(u8::is_ascii_hexdigit) && w[6] == b'_'
+    })
+}
+
+/// A string of `properties`: a str of at most 255 UTF-16 units without
+/// control characters. `label` names the key, and the custom name with it.
+fn property_text(
+    value: &Bound<'_, PyAny>,
+    context: &str,
+    label: &str,
+    allow_breaks: bool,
+) -> PyResult<String> {
+    let text = option_text(value, context, label)?;
+    if let Some(c) = forbidden_property_char(&text, allow_breaks) {
+        let what = if c < ' ' {
+            format!("the control character U+{:04X}", u32::from(c))
+        } else {
+            format!("U+{:04X}, a character XML does not allow", u32::from(c))
+        };
+        return Err(crate::errors::configuration(format!(
+            "{}: {} contains {}, which a document property cannot hold{}",
+            context,
+            label,
+            what,
+            if allow_breaks {
+                "; only a tab and a line feed ('\\n') are allowed"
+            } else {
+                ""
+            }
+        )));
+    }
+    let units = text.encode_utf16().count();
+    if units > MAX_PROPERTY_LEN {
+        return Err(crate::errors::configuration(format!(
+            "{}: {} is {} characters long, and a document property holds at most {}",
+            context, label, units, MAX_PROPERTY_LEN
+        )));
+    }
+    Ok(text)
+}
+
+/// A timezone-aware datetime, converted to UTC and cut to whole seconds, which
+/// is all a document property stores.
+///
+/// A naive datetime is refused: a document property is a moment in UTC, and
+/// reading a naive value as UTC or as local time would each be a guess about
+/// what the caller meant. A refusal can be relaxed later; a guess cannot be
+/// changed without changing files.
+///
+/// pandas' `NaT` is a `datetime` subclass that is no moment, and is refused
+/// by name. An exception raised by the value's own `tzinfo` propagates
+/// unchanged, as one raised by a file object's `write()` does; only an
+/// `OverflowError` from the conversion to UTC is a value out of range.
+fn property_datetime(value: &Bound<'_, PyAny>, context: &str, label: &str) -> PyResult<UtcSecond> {
+    let out_of_range = || {
+        crate::errors::configuration(format!(
+            "{}: {} cannot be written: in UTC it must fall in Excel's date range, the years 1900 \
+             to 9999",
+            context, label
+        ))
+    };
+    if pytype_name(value) == "NaTType" {
+        return Err(crate::errors::configuration(format!(
+            "{}: {} is NaT, pandas' missing time, which is no moment a document property can \
+             store: leave the key out or give a timezone-aware datetime",
+            context, label
+        )));
+    }
+    let offset = value.call_method0("utcoffset")?;
+    if offset.is_none() {
+        return Err(crate::errors::configuration(format!(
+            "{}: {} is a naive datetime, and a document property is stored in UTC: give it a \
+             time zone, such as datetime(2024, 5, 1, 9, 30, tzinfo=timezone.utc)",
+            context, label
+        )));
+    }
+    let utc = value
+        .py()
+        .import("datetime")?
+        .getattr("timezone")?
+        .getattr("utc")?;
+    let converted = value.call_method1("astimezone", (utc,)).map_err(|e| {
+        if e.is_instance_of::<pyo3::exceptions::PyOverflowError>(value.py()) {
+            out_of_range()
+        } else {
+            e
+        }
+    })?;
+    let field = |name: &str| -> PyResult<i64> { converted.getattr(name)?.extract::<i64>() };
+    let year = field("year")?;
+    if !PROPERTY_YEARS.contains(&year) {
+        return Err(out_of_range());
+    }
+    // Safe: a datetime's fields are inside these types, the year was checked.
+    Ok(UtcSecond {
+        year: year as u16,
+        month: field("month")? as u8,
+        day: field("day")? as u8,
+        hour: field("hour")? as u8,
+        minute: field("minute")? as u8,
+        second: field("second")? as u8,
+    })
+}
+
+/// A whole number of `properties['custom']`: a Python int or a numpy integer,
+/// within the 32-bit range Excel stores in a number property.
+fn custom_property_int(
+    value: &Bound<'_, PyAny>,
+    context: &str,
+    label: &str,
+) -> PyResult<CustomPropertyValue> {
+    value
+        .extract::<i32>()
+        .map(CustomPropertyValue::Int)
+        .map_err(|_| {
+            crate::errors::configuration(format!(
+                "{}: {} must be between {} and {}, the whole numbers Excel stores in a number \
+                 property; give a larger number as a float or a str",
+                context,
+                label,
+                i32::MIN,
+                i32::MAX
+            ))
+        })
+}
+
+/// A float of `properties['custom']`: finite, and short enough as the writer
+/// writes it for Excel to open the workbook (`MAX_PROPERTY_REAL_TEXT`).
+fn custom_property_real(number: f64, context: &str, label: &str) -> PyResult<CustomPropertyValue> {
+    if !number.is_finite() {
+        return Err(crate::errors::configuration(format!(
+            "{}: {} must be a finite number, got {}",
+            context, label, number
+        )));
+    }
+    // The writer would store -0.0 as "-0"; it is the same number as 0.
+    let number = if number == 0.0 { 0.0 } else { number };
+    // Exactly what the writer writes (`write_vt_r_8`).
+    let written = number.to_string().len();
+    if written > MAX_PROPERTY_REAL_TEXT {
+        return Err(crate::errors::configuration(format!(
+            "{}: {} would be written with {} characters, since a number property is written in \
+             full without an exponent, and Excel does not open a workbook in which this number \
+             is written with more than {} characters: round it, or pass it as a str",
+            context, label, written, MAX_PROPERTY_REAL_TEXT
+        )));
+    }
+    Ok(CustomPropertyValue::Real(number))
+}
+
+/// One value of `properties['custom']`, in the type Excel stores it as.
+fn custom_property_value(
+    value: &Bound<'_, PyAny>,
+    context: &str,
+    label: &str,
+) -> PyResult<CustomPropertyValue> {
+    use pyo3::types::{PyBool, PyDate, PyDateTime, PyFloat, PyInt, PyString};
+    if value.is_instance_of::<PyBool>() {
+        return Ok(CustomPropertyValue::Bool(value.extract()?));
+    }
+    if value.is_instance_of::<PyInt>() {
+        return custom_property_int(value, context, label);
+    }
+    if value.is_instance_of::<PyFloat>() {
+        return custom_property_real(value.extract()?, context, label);
+    }
+    if value.is_instance_of::<PyString>() {
+        let text = property_text(value, context, label, true)?;
+        if text.is_empty() {
+            return Err(crate::errors::configuration(format!(
+                "{}: {} is an empty string, and Excel keeps no custom property without a value",
+                context, label
+            )));
+        }
+        return Ok(CustomPropertyValue::Text(text));
+    }
+    if value.is_instance_of::<PyDateTime>() {
+        return Ok(CustomPropertyValue::DateTime(property_datetime(
+            value, context, label,
+        )?));
+    }
+    if value.is_instance_of::<PyDate>() {
+        return Err(crate::errors::configuration_type(format!(
+            "{}: {} is a date without a time, and a document property is a moment in UTC: give a \
+             timezone-aware datetime, such as datetime(2024, 5, 1, tzinfo=timezone.utc)",
+            context, label
+        )));
+    }
+    // numpy scalars, taken as the other options take them: a numpy bool where
+    // a bool is taken (`extract::<bool>`, as `page_setup_bool` and
+    // `freeze_panes` do), a numpy integer through `__index__` (as `zoom` does
+    // through `page_setup_int`), and a numpy float, as `np.float64`, a `float`
+    // subclass, already is.
+    if let Ok(flag) = value.extract::<bool>() {
+        return Ok(CustomPropertyValue::Bool(flag));
+    }
+    if value.hasattr("__index__")? {
+        return custom_property_int(value, context, label);
+    }
+    if value.get_type().module()?.to_cow()? == "numpy" {
+        let floating = value.py().import("numpy")?.getattr("floating")?;
+        if value.is_instance(&floating)? {
+            return custom_property_real(value.extract()?, context, label);
+        }
+    }
+    Err(crate::errors::configuration_type(format!(
+        "{}: {} must be a str, int, float, bool or timezone-aware datetime, got {}",
+        context,
+        label,
+        pytype_name(value)
+    )))
+}
+
+/// Extract `properties`, the document properties of the workbook.
+///
+/// Everything is checked here, before the workbook exists: the writer takes
+/// any string and any `i32`, `f64` or date, and writes `NaN`, or a number
+/// Excel refuses to open (`1e22` written in full), into `docProps/custom.xml`
+/// without a word.
+pub(crate) fn extract_properties(
+    dict: &Bound<'_, pyo3::types::PyDict>,
+    context: &str,
+) -> PyResult<DocumentProperties> {
+    reject_unknown_dict_keys(dict, context, PROPERTIES_KEYS)?;
+    let mut props = DocumentProperties::default();
+    let text = |key: &str| -> PyResult<Option<String>> {
+        page_setup_value(dict, key)?
+            .map(|v| property_text(&v, context, &format!("'{}'", key), true))
+            .transpose()
+    };
+    props.title = text("title")?;
+    props.subject = text("subject")?;
+    props.author = text("author")?;
+    props.manager = text("manager")?;
+    props.company = text("company")?;
+    props.category = text("category")?;
+    props.keywords = text("keywords")?;
+    props.comments = text("comments")?;
+    props.status = text("status")?;
+    props.hyperlink_base = text("hyperlink_base")?;
+    // The writer escapes a literal `_xHHHH_` in every other text key so that
+    // Excel reads it as written, but not in `HyperlinkBase` (`app.rs`), where
+    // Excel would decode `_x0041_` to `A`.
+    if props
+        .hyperlink_base
+        .as_deref()
+        .is_some_and(holds_excel_escape)
+    {
+        return Err(crate::errors::configuration(format!(
+            "{}: 'hyperlink_base' holds '_x' with four hex digits and '_', such as '_x0041_', \
+             which Excel would read as the character with that code, since the writer does not \
+             escape it in this key",
+            context
+        )));
+    }
+    if let Some(v) = page_setup_value(dict, "created")? {
+        if !v.is_instance_of::<pyo3::types::PyDateTime>() {
+            return Err(crate::errors::configuration_type(format!(
+                "{}: 'created' must be a timezone-aware datetime, got {}",
+                context,
+                pytype_name(&v)
+            )));
+        }
+        props.created = Some(property_datetime(&v, context, "'created'")?);
+    }
+    if let Some(v) = page_setup_value(dict, "custom")? {
+        let custom = mapping_as_dict(&v)?.ok_or_else(|| {
+            crate::errors::configuration_type(format!(
+                "{}: 'custom' must be a dict of name to value, got {}",
+                context,
+                pytype_name(&v)
+            ))
+        })?;
+        // Two names that differ only in case are refused: whether Excel keeps
+        // both is unproven, and a refusal can be lifted later.
+        let mut seen: HashMap<String, String> = HashMap::new();
+        for (key, value) in custom.iter() {
+            let name: String = key.extract().map_err(|_| {
+                if key.is_instance_of::<pyo3::types::PyString>() {
+                    crate::errors::configuration(format!(
+                        "{}: 'custom' has a name that holds a lone surrogate, one half of a \
+                         UTF-16 pair on its own, which is a character that cannot be encoded",
+                        context
+                    ))
+                } else {
+                    crate::errors::configuration_type(format!(
+                        "{}: 'custom' names must be strings, got {}",
+                        context,
+                        pytype_name(&key)
+                    ))
+                }
+            })?;
+            let label = format!("custom['{}']", name);
+            let name = property_text(&key, context, &format!("the name {}", label), false)?;
+            if name.trim().is_empty() {
+                return Err(crate::errors::configuration(format!(
+                    "{}: 'custom' has an empty name, and a custom property needs one",
+                    context
+                )));
+            }
+            if let Some(earlier) = seen.insert(name.to_lowercase(), name.clone()) {
+                return Err(crate::errors::configuration(format!(
+                    "{}: 'custom' names '{}' and '{}' differ only in case; give each custom \
+                     property a name of its own",
+                    context, earlier, name
+                )));
+            }
+            let value = custom_property_value(&value, context, &label)?;
+            props.custom.push((name, value));
+        }
+    }
+    Ok(props)
+}
+
+/// The keys a `protection` dict accepts: the password, one permission per
+/// `ProtectionOptions` field named as XlsxWriter's `protect()` options are,
+/// and the ranges users may still edit.
+///
+/// `ProtectionOptions::contents` is not one: the writer reads it for chart
+/// sheets only, which xlsxturbo does not write.
+const PROTECTION_KEYS: &[&str] = &[
+    "password",
+    "objects",
+    "scenarios",
+    "format_cells",
+    "format_columns",
+    "format_rows",
+    "insert_columns",
+    "insert_rows",
+    "insert_hyperlinks",
+    "delete_columns",
+    "delete_rows",
+    "select_locked_cells",
+    "select_unlocked_cells",
+    "sort",
+    "autofilter",
+    "pivot_tables",
+    "unprotected_ranges",
+];
+
+/// The keys of one `unprotected_ranges` entry given as a dict.
+const UNPROTECTED_RANGE_KEYS: &[&str] = &["range", "name", "password"];
+
+/// The longest sheet or range password Excel's protection dialogs take.
+const MAX_PROTECTION_PASSWORD_LEN: usize = 255;
+
+/// The longest title of an unprotected range: Excel's limit for a name.
+const MAX_RANGE_NAME_LEN: usize = 255;
+
+/// A password of `protection` or of an unprotected range.
+///
+/// Excel stores only a 16-bit hash of it. The writer (`utility::hash_password`)
+/// hashes the UTF-8 bytes and their count, which equals one value per
+/// character for ASCII only. Whether Excel computes the same hash for any
+/// other character is unproven, and a hash it does not match would lock the
+/// sheet against the password the caller typed, so such a password is refused,
+/// as is a control character. An empty password writes no hash at all,
+/// which is protection without a password; it is refused so that it cannot be
+/// mistaken for one, and the key is left out instead.
+///
+/// No message quotes the password, any character of it, a character's code
+/// or its position, or its length: an error message lands in logs and
+/// tracebacks.
+fn protection_password(value: &Bound<'_, PyAny>, context: &str, label: &str) -> PyResult<String> {
+    let text = option_text(value, context, label)?;
+    if text.is_empty() {
+        return Err(crate::errors::configuration(format!(
+            "{}: {} is an empty string, which sets no password: leave the key out to protect \
+             without one",
+            context, label
+        )));
+    }
+    if text.chars().any(|c| !(' '..='~').contains(&c)) {
+        return Err(crate::errors::configuration(format!(
+            "{}: {} holds a character that is not printable ASCII, and a password may hold only \
+             printable ASCII characters (letters, digits, spaces and punctuation): for other \
+             characters the stored hash is not proven to match the one Excel computes from the \
+             password typed",
+            context, label
+        )));
+    }
+    if text.chars().count() > MAX_PROTECTION_PASSWORD_LEN {
+        return Err(crate::errors::configuration(format!(
+            "{}: {} is longer than {} characters, the most Excel takes",
+            context, label, MAX_PROTECTION_PASSWORD_LEN
+        )));
+    }
+    Ok(text)
+}
+
+/// The title of an unprotected range, as Excel's Allow Edit Ranges dialog
+/// shows it.
+///
+/// Held to the rules of a defined name, ASCII only: a letter or underscore
+/// first, then letters, digits, underscores and periods, and not a cell
+/// reference. What Excel does with a title outside them is unproven, and a
+/// refusal can be relaxed later.
+fn unprotected_range_name(
+    value: &Bound<'_, PyAny>,
+    context: &str,
+    label: &str,
+) -> PyResult<String> {
+    let name = option_text(value, context, label)?;
+    let valid_first = name
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_');
+    let valid_rest = name
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.');
+    if !valid_first || !valid_rest {
+        return Err(crate::errors::configuration(format!(
+            "{}: {} '{}' is not a valid range title: start with a letter or an underscore, and \
+             use only letters, digits, underscores and periods, such as 'Inputs'",
+            context, label, name
+        )));
+    }
+    if crate::parse::looks_like_cell_reference(&name) {
+        return Err(crate::errors::configuration(format!(
+            "{}: {} '{}' is a cell reference and cannot be a range title; pick another, such as \
+             '_{}'",
+            context, label, name, name
+        )));
+    }
+    if name.len() > MAX_RANGE_NAME_LEN {
+        return Err(crate::errors::configuration(format!(
+            "{}: {} is {} characters long, and Excel takes at most {}",
+            context,
+            label,
+            name.len(),
+            MAX_RANGE_NAME_LEN
+        )));
+    }
+    Ok(name)
+}
+
+/// The cells of an unprotected range, `'B2'` or `'B2:D10'`, zero-based.
+fn unprotected_range_cells(
+    value: &Bound<'_, PyAny>,
+    context: &str,
+    label: &str,
+) -> PyResult<(u32, u16, u32, u16)> {
+    let text = option_text(value, context, &format!("'{}'", label))?;
+    reject_loose_reference(&text, context, label, true, "protection")?;
+    let parsed = if text.contains(':') {
+        crate::parse::parse_cell_range(&text)
+    } else {
+        crate::parse::parse_cell_ref(&text).map(|(row, col)| (row, col, row, col))
+    };
+    let (first_row, first_col, last_row, last_col) = parsed
+        .map_err(|e| crate::errors::configuration(format!("{}: '{}': {}", context, label, e)))?;
+    if i64::from(last_row) > MAX_ROW_INDEX {
+        return Err(crate::errors::configuration(format!(
+            "{}: '{}' '{}' goes past Excel's last row, 1048576",
+            context, label, text
+        )));
+    }
+    Ok((first_row, first_col, last_row, last_col))
+}
+
+/// Extract `protection['unprotected_ranges']`: each entry a range string or a
+/// dict with `range` and the optional `name` and `password`.
+///
+/// A range without a name gets the writer's own, `Range1`, `Range2`, ...
+/// counted over every entry, so that two entries with one title, which Excel
+/// cannot tell apart, are refused here. Titles compare without regard to case,
+/// as Excel's names do.
+fn extract_unprotected_ranges(
+    value: &Bound<'_, PyAny>,
+    context: &str,
+) -> PyResult<Vec<UnprotectedRange>> {
+    let list = sequence_as_list(value)?.ok_or_else(|| {
+        crate::errors::configuration_type(format!(
+            "{}: 'unprotected_ranges' must be a list of ranges, got {}",
+            context,
+            pytype_name(value)
+        ))
+    })?;
+    let mut ranges: Vec<UnprotectedRange> = Vec::with_capacity(list.len());
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    for (index, item) in list.iter().enumerate() {
+        let label = format!("unprotected_ranges[{}]", index);
+        let (range, name, password) = if item.is_instance_of::<pyo3::types::PyString>() {
+            (unprotected_range_cells(&item, context, &label)?, None, None)
+        } else if let Some(dict) = mapping_as_dict(&item)? {
+            let entry_context = format!("{}: {}", context, label);
+            reject_unknown_dict_keys(&dict, &entry_context, UNPROTECTED_RANGE_KEYS)?;
+            let range = match page_setup_value(&dict, "range")? {
+                Some(v) => unprotected_range_cells(&v, context, &format!("{}['range']", label))?,
+                None => {
+                    return Err(crate::errors::configuration(format!(
+                        "{}: missing required 'range' key, such as {{'range': 'B2:D10'}}",
+                        entry_context
+                    )))
+                }
+            };
+            let name = page_setup_value(&dict, "name")?
+                .map(|v| unprotected_range_name(&v, context, &format!("{}['name']", label)))
+                .transpose()?;
+            let password = page_setup_value(&dict, "password")?
+                .map(|v| protection_password(&v, context, &format!("{}['password']", label)))
+                .transpose()?;
+            (range, name, password)
+        } else {
+            return Err(crate::errors::configuration_type(format!(
+                "{}: {} must be a range string or a dict, got {}",
+                context,
+                label,
+                pytype_name(&item)
+            )));
+        };
+        // The writer's own default title, which it counts the same way.
+        let name = name.unwrap_or_else(|| format!("Range{}", index + 1));
+        if let Some(earlier) = seen.insert(name.to_ascii_lowercase(), index) {
+            return Err(crate::errors::configuration(format!(
+                "{}: unprotected_ranges[{}] and unprotected_ranges[{}] are both titled '{}'{}, and \
+                 each range needs a title of its own",
+                context,
+                earlier,
+                index,
+                name,
+                if name.starts_with("Range") {
+                    " (a range without a name is titled Range1, Range2, ... by its position)"
+                } else {
+                    ""
+                }
+            )));
+        }
+        ranges.push(UnprotectedRange {
+            range,
+            name,
+            password,
+        });
+    }
+    Ok(ranges)
+}
+
+/// Extract `protection`: `True` protects the sheet with Excel's defaults,
+/// `False` protects nothing, and a dict protects the sheet when it sets at
+/// least one key.
+///
+/// `{}` protects nothing, like `False`, as `{}` sets nothing for `page_setup`
+/// and `sheet_view`: per sheet it switches a workbook-wide `protection` off.
+/// That leaves `True` as the one spelling of "protect with every default".
+pub(crate) fn extract_protection(
+    value: &Bound<'_, PyAny>,
+    context: &str,
+) -> PyResult<SheetProtection> {
+    // `extract::<bool>` rather than a `PyBool` check, so that `numpy.bool_`
+    // is taken here as by the permission keys (`page_setup_bool`).
+    if let Ok(on) = value.extract::<bool>() {
+        return Ok(SheetProtection {
+            on,
+            ..SheetProtection::default()
+        });
+    }
+    let dict = mapping_as_dict(value)?.ok_or_else(|| {
+        crate::errors::configuration_type(format!(
+            "{} must be True, False or a dict, got {}",
+            context,
+            pytype_name(value)
+        ))
+    })?;
+    reject_unknown_dict_keys(&dict, context, PROTECTION_KEYS)?;
+    let flag = |key: &str| page_setup_bool(&dict, context, key);
+    let mut protection = SheetProtection {
+        on: false,
+        password: page_setup_value(&dict, "password")?
+            .map(|v| protection_password(&v, context, "'password'"))
+            .transpose()?,
+        objects: flag("objects")?,
+        scenarios: flag("scenarios")?,
+        format_cells: flag("format_cells")?,
+        format_columns: flag("format_columns")?,
+        format_rows: flag("format_rows")?,
+        insert_columns: flag("insert_columns")?,
+        insert_rows: flag("insert_rows")?,
+        insert_hyperlinks: flag("insert_hyperlinks")?,
+        delete_columns: flag("delete_columns")?,
+        delete_rows: flag("delete_rows")?,
+        select_locked_cells: flag("select_locked_cells")?,
+        select_unlocked_cells: flag("select_unlocked_cells")?,
+        sort: flag("sort")?,
+        autofilter: flag("autofilter")?,
+        pivot_tables: flag("pivot_tables")?,
+        unprotected_ranges: Vec::new(),
+    };
+    let ranges = page_setup_value(&dict, "unprotected_ranges")?;
+    if let Some(v) = &ranges {
+        protection.unprotected_ranges = extract_unprotected_ranges(v, context)?;
+    }
+    // Excel's dialog lets users select locked cells only together with
+    // unlocked ones; the other way round it cannot show.
+    if protection.select_unlocked_cells == Some(false)
+        && protection.select_locked_cells != Some(false)
+    {
+        return Err(crate::errors::configuration(format!(
+            "{}: 'select_unlocked_cells' is False while 'select_locked_cells' is {}, and Excel \
+             cannot let users select locked cells but not unlocked ones: set \
+             'select_locked_cells' to False as well",
+            context,
+            if protection.select_locked_cells.is_some() {
+                "True"
+            } else {
+                "left at its default, True"
+            }
+        )));
+    }
+    // Any key that is set, an empty list of ranges included, protects the sheet.
+    protection.on = PROTECTION_KEYS
+        .iter()
+        .any(|key| matches!(dict.get_item(key), Ok(Some(v)) if !v.is_none()));
+    Ok(protection)
 }
 
 #[cfg(test)]

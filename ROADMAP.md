@@ -64,6 +64,8 @@ Power user features for richer Excel output.
 
 ### Recent Milestones
 
+- [x] Sheet protection, permissions and editable ranges via `protection` parameter (unreleased)
+- [x] Document properties, custom properties and a fixed creation time via `properties` parameter (unreleased)
 - [x] Zoom, gridlines, selection and hidden or active sheets via `sheet_view` parameter (unreleased)
 - [x] Print settings via `page_setup` parameter (unreleased)
 - [x] Sparklines via `sparklines` parameter (v0.16.0)

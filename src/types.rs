@@ -236,6 +236,94 @@ impl SheetView {
     }
 }
 
+/// A moment in UTC, to the second, inside Excel's date range (years 1900 to
+/// 9999): the `created` key and the datetime custom values of `properties`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct UtcSecond {
+    pub(crate) year: u16,
+    pub(crate) month: u8,
+    pub(crate) day: u8,
+    pub(crate) hour: u8,
+    pub(crate) minute: u8,
+    pub(crate) second: u8,
+}
+
+/// The value of one custom document property, typed as the writer stores it:
+/// `vt:lpwstr`, `vt:i4`, `vt:r8`, `vt:bool` and `vt:filetime`.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum CustomPropertyValue {
+    Text(String),
+    Int(i32),
+    /// Finite, at most Excel's largest number in size; never `-0.0`.
+    Real(f64),
+    Bool(bool),
+    DateTime(UtcSecond),
+}
+
+/// The document properties of the workbook: the `properties` option,
+/// validated at extract time. `None` everywhere and no custom entry is "not set".
+///
+/// A workbook-level option like `defined_names`: applied once by
+/// `convert::finish_workbook`, never per sheet.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub(crate) struct DocumentProperties {
+    pub(crate) title: Option<String>,
+    pub(crate) subject: Option<String>,
+    pub(crate) author: Option<String>,
+    pub(crate) manager: Option<String>,
+    pub(crate) company: Option<String>,
+    pub(crate) category: Option<String>,
+    pub(crate) keywords: Option<String>,
+    pub(crate) comments: Option<String>,
+    pub(crate) status: Option<String>,
+    pub(crate) hyperlink_base: Option<String>,
+    pub(crate) created: Option<UtcSecond>,
+    /// In the caller's order, which is the order of `docProps/custom.xml`.
+    pub(crate) custom: Vec<(String, CustomPropertyValue)>,
+}
+
+/// One range users may edit on a protected sheet: an entry of
+/// `protection['unprotected_ranges']`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct UnprotectedRange {
+    /// Zero-based (first_row, first_col, last_row, last_col).
+    pub(crate) range: (u32, u16, u32, u16),
+    /// The title Excel shows in Allow Edit Ranges; the writer's own default
+    /// (`Range1`, `Range2`, ...) is filled in at extract time, so duplicate
+    /// titles can be refused there.
+    pub(crate) name: String,
+    pub(crate) password: Option<String>,
+}
+
+/// Worksheet protection: the `protection` option, validated at extract time.
+///
+/// `on` is false for `protection=False` and for a dict with no key set, the
+/// empty dict included; that switches a workbook-wide `protection` off for
+/// one sheet, as `{}` does for `page_setup` and `sheet_view`. `True`, and any
+/// dict with a key set, protects the sheet. The permission keys are `None`
+/// when not given, which keeps the writer's default.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct SheetProtection {
+    pub(crate) on: bool,
+    pub(crate) password: Option<String>,
+    pub(crate) objects: Option<bool>,
+    pub(crate) scenarios: Option<bool>,
+    pub(crate) format_cells: Option<bool>,
+    pub(crate) format_columns: Option<bool>,
+    pub(crate) format_rows: Option<bool>,
+    pub(crate) insert_columns: Option<bool>,
+    pub(crate) insert_rows: Option<bool>,
+    pub(crate) insert_hyperlinks: Option<bool>,
+    pub(crate) delete_columns: Option<bool>,
+    pub(crate) delete_rows: Option<bool>,
+    pub(crate) select_locked_cells: Option<bool>,
+    pub(crate) select_unlocked_cells: Option<bool>,
+    pub(crate) sort: Option<bool>,
+    pub(crate) autofilter: Option<bool>,
+    pub(crate) pivot_tables: Option<bool>,
+    pub(crate) unprotected_ranges: Vec<UnprotectedRange>,
+}
+
 /// Type alias for conditional format configs: column/pattern -> list of format config dicts
 pub(crate) type ConditionalFormatConfigs = IndexMap<String, Vec<HashMap<String, Py<PyAny>>>>;
 
@@ -812,6 +900,7 @@ pub(crate) struct SheetConfig {
     pub(crate) cells: Option<Vec<CellWrite>>,
     pub(crate) page_setup: Option<PageSetup>,
     pub(crate) sheet_view: Option<SheetView>,
+    pub(crate) protection: Option<SheetProtection>,
 }
 
 /// Where a sheet's panes are frozen.
@@ -904,6 +993,13 @@ impl ComplexOptionValue for PageSetup {
 impl ComplexOptionValue for SheetView {
     fn is_empty_value(&self) -> bool {
         *self == SheetView::default()
+    }
+}
+
+/// `protection=False` and a `protection` dict with no key set protect nothing.
+impl ComplexOptionValue for SheetProtection {
+    fn is_empty_value(&self) -> bool {
+        !self.on
     }
 }
 
@@ -1003,6 +1099,7 @@ define_options! {
     cells: Vec<CellWrite>,
     page_setup: PageSetup,
     sheet_view: SheetView,
+    protection: SheetProtection,
 }
 
 /// The complex options addressed by an absolute cell reference. On a sheet that
@@ -1038,7 +1135,8 @@ pub(crate) const FRAME_BOUND_OPTIONS: &[&str] = &[
 /// The complex options that describe a whole sheet. The first entry for a sheet
 /// decides them.
 #[cfg(test)]
-pub(crate) const WHOLE_SHEET_OPTIONS: &[&str] = &["column_widths", "page_setup", "sheet_view"];
+pub(crate) const WHOLE_SHEET_OPTIONS: &[&str] =
+    &["column_widths", "page_setup", "sheet_view", "protection"];
 
 impl<'a> EffectiveOpts<'a> {
     /// The options of a second or later frame on a sheet.
@@ -1048,8 +1146,9 @@ impl<'a> EffectiveOpts<'a> {
     /// workbook-wide `cells` or `images` is applied once per sheet, with the
     /// first entry. `column_widths` is the sheet's, decided by the first entry;
     /// the frame needs it only to know whether to estimate its widths.
-    /// `page_setup` and `sheet_view` stay as merged: only the first entry's is
-    /// applied, by `finish_sheet`, and a later entry that sets one is refused.
+    /// `page_setup`, `sheet_view` and `protection` stay as merged: only the
+    /// first entry's is applied, by `finish_sheet`, and a later entry that sets
+    /// one is refused.
     ///
     /// Every field is listed in exactly one of `CELL_ADDRESSED_OPTIONS`,
     /// `FRAME_BOUND_OPTIONS` and `WHOLE_SHEET_OPTIONS`, which a test enforces,

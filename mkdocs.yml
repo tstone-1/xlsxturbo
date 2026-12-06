@@ -74,6 +74,8 @@ nav:
       - Pivot tables: pivot-tables.md
       - Printing: printing.md
       - Sheet view: sheet-view.md
+      - Document properties: document-properties.md
+      - Sheet protection: protection.md
       - CSV conversion: csv-conversion.md
       - Constant memory mode: constant-memory.md
       - Reusable option bundles: export-options.md

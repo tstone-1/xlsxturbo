@@ -311,6 +311,22 @@ def _check_sheet_view(path: str, _factory: PathFactory) -> None:
     assert 'zoomScale="150"' in xml
 
 
+def _check_properties(path: str, _factory: PathFactory) -> None:
+    """The document properties must reach docProps/core.xml."""
+    xlsxturbo.df_to_xlsx(_base_df(), path, properties={"title": "Coverage title"})
+    with zipfile.ZipFile(path) as zf:
+        xml = zf.read("docProps/core.xml").decode("utf-8")
+    assert "<dc:title>Coverage title</dc:title>" in xml
+
+
+def _check_protection(path: str, _factory: PathFactory) -> None:
+    """The protection must reach the worksheet's sheetProtection element."""
+    xlsxturbo.df_to_xlsx(_base_df(), path, protection={"sort": True})
+    with zipfile.ZipFile(path) as zf:
+        xml = zf.read("xl/worksheets/sheet1.xml").decode("utf-8")
+    assert '<sheetProtection sheet="1" objects="1" scenarios="1" sort="0"/>' in xml
+
+
 # Option name -> a callable that writes a minimal workbook exercising that
 # option and asserts its observable effect. Every df_to_xlsx sheet-option
 # kwarg must have exactly one entry here (see test_coverage_map_is_complete).
@@ -345,6 +361,8 @@ COVERAGE: dict[str, Callable[[str, PathFactory], None]] = {
     "cells": _check_cells,
     "page_setup": _check_page_setup,
     "sheet_view": _check_sheet_view,
+    "properties": _check_properties,
+    "protection": _check_protection,
 }
 
 

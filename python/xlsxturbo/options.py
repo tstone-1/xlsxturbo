@@ -61,7 +61,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, fields
 from datetime import date, datetime
 from enum import Enum
-from typing import Any
+from typing import Any, cast
 
 from xlsxturbo.types import (
     CellValueOptions,
@@ -70,12 +70,14 @@ from xlsxturbo.types import (
     ColumnFormat,
     CommentOptions,
     ConditionalFormat,
+    DocumentProperties,
     HeaderFormat,
     HyperlinkOptions,
     ImageDataOptions,
     ImageOptions,
     PageSetupOptions,
     PivotTableOptions,
+    ProtectionOptions,
     RichTextFormat,
     SheetOptions,
     SheetViewOptions,
@@ -103,7 +105,45 @@ _UNSET: Any = _Unset.TOKEN
 # Options the workbook accepts but a per-sheet dict does not. Kept as the
 # difference from the field list rather than as a second copy of it, so
 # `as_sheet_options` cannot drift from the dataclass.
-_WORKBOOK_ONLY = frozenset({"constant_memory", "defined_names", "compression_level"})
+_WORKBOOK_ONLY = frozenset({"constant_memory", "defined_names", "compression_level", "properties"})
+
+
+# What the repr shows in place of a password.
+_MASK = "***"
+
+
+def _without_password(entry: object) -> object:
+    """A copy of a mapping with its ``password`` shown as ``'***'``; anything else as it is."""
+    if not isinstance(entry, Mapping):
+        return entry
+    mapping = cast("Mapping[object, object]", entry)
+    if mapping.get("password") is None:
+        return mapping
+    return {**mapping, "password": _MASK}
+
+
+def _masked(protection: object) -> str:
+    """The repr of a ``protection`` value, its sheet and range passwords shown as ``'***'``.
+
+    A value without a password is shown exactly as ``repr`` shows it. With one,
+    the dict (and the list or tuple of ranges) holding it is shown as a copy.
+    """
+    if not isinstance(protection, Mapping):
+        return repr(protection)
+    mapping = cast("Mapping[object, object]", protection)
+    shown: dict[object, object] = dict(mapping)
+    changed = False
+    ranges = shown.get("unprotected_ranges")
+    if isinstance(ranges, (list, tuple)):
+        given = cast("Sequence[object]", ranges)
+        entries = [_without_password(entry) for entry in given]
+        if any(new is not old for new, old in zip(entries, given, strict=True)):
+            shown["unprotected_ranges"] = entries if isinstance(ranges, list) else tuple(entries)
+            changed = True
+    if shown.get("password") is not None:
+        shown["password"] = _MASK
+        changed = True
+    return repr(shown) if changed else repr(mapping)
 
 
 @dataclass(frozen=True)
@@ -169,10 +209,28 @@ class ExportOptions:
     # Display
     sheet_view: SheetViewOptions | None = _UNSET
 
+    # Protection
+    protection: ProtectionOptions | bool | None = _UNSET
+
     # Workbook-level: accepted by the entry points, not by a per-sheet dict.
     constant_memory: bool = _UNSET
     defined_names: Mapping[str, str] | None = _UNSET
     compression_level: int | None = _UNSET
+    properties: DocumentProperties | None = _UNSET
+
+    def __repr__(self) -> str:
+        """The dataclass repr, with the passwords inside ``protection`` shown as ``'***'``.
+
+        Written out because a repr lands in logs and tracebacks. ``@dataclass``
+        keeps a ``__repr__`` the class defines, and this one prints what the
+        generated one prints, field by field, except for those passwords.
+        """
+        shown = ", ".join(
+            f"{f.name}={_masked(self.protection) if f.name == 'protection' else repr(getattr(self, f.name))}"
+            for f in fields(self)
+            if f.repr
+        )
+        return f"{type(self).__qualname__}({shown})"
 
     def as_kwargs(self) -> dict[str, Any]:
         """Return the set options as keyword arguments for the entry points.

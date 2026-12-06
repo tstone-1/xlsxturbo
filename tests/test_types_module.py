@@ -260,6 +260,7 @@ REQUIRED_FIELDS: dict[str, tuple[str, dict[str, object]]] = {
     "SparklineOptions": ("range", {"sparklines": {"D2": {}}}),
     "CellValueOptions": ("value", {"cells": {"D1": {}}}),
     "PivotValueField": ("field", {"pivot_tables": {"Pivot!A3": {"values": [{}]}}}),
+    "UnprotectedRange": ("range", {"protection": {"unprotected_ranges": [{"name": "Inputs"}]}}),
 }
 
 # Shapes where every field really is optional, so `total=False` throughout is
@@ -276,6 +277,8 @@ FULLY_OPTIONAL = frozenset(
         "PageSetupOptions",
         "PageMargins",
         "SheetViewOptions",
+        "DocumentProperties",
+        "ProtectionOptions",
         # The first icon of an icon set takes no key at all, so `{}` is valid.
         "ConditionalIcon",
     }

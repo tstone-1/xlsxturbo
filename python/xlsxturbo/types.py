@@ -70,6 +70,7 @@ __all__ = [
     "ConditionalFormat",
     "ConditionalIcon",
     "DateOrder",
+    "DocumentProperties",
     "HeaderFormat",
     "HyperlinkOptions",
     "ImageDataOptions",
@@ -86,6 +87,7 @@ __all__ = [
     "PivotLayout",
     "PivotTableOptions",
     "PivotValueField",
+    "ProtectionOptions",
     "RichTextFormat",
     "SheetOptions",
     "SheetViewMode",
@@ -96,6 +98,7 @@ __all__ = [
     "TextboxGradientFill",
     "TextboxOptions",
     "TextboxPatternFill",
+    "UnprotectedRange",
     "ValidationOptions",
     "ValidationType",
 ]
@@ -1133,6 +1136,80 @@ class SheetViewOptions(TypedDict, total=False):
     first_tab: bool  # Leftmost tab shown in the tab bar; default the first sheet
 
 
+class _UnprotectedRangeRequired(TypedDict):
+    """Required fields of :class:`UnprotectedRange`."""
+
+    range: str  # 'B2' or 'B2:D10'
+
+
+class UnprotectedRange(_UnprotectedRangeRequired, total=False):
+    """A range users may edit on a protected sheet, with a title and its own password."""
+
+    name: str  # Title in Excel's Allow Edit Ranges dialog; default 'Range1', 'Range2', ... by position
+    password: str  # Printable ASCII, 1-255 characters; asked for before the range can be edited
+
+
+class ProtectionOptions(TypedDict, total=False):
+    """Worksheet protection. All keys are optional; any key that is set protects the sheet.
+
+    ``protection=True`` protects the sheet with Excel's defaults; ``{}`` and ``False``
+    protect nothing (per sheet they switch a workbook-wide ``protection`` off).
+    Each permission key says whether users may still do that on the protected
+    sheet; a key left out keeps Excel's default, shown after it. Cells stay
+    editable only where the cell format sets ``locked: False``.
+
+    The password is stored as Excel's legacy 16-bit hash, which is not security:
+    anyone with the file can remove the protection. It must be printable ASCII.
+    No error message quotes it, and the repr of ``ExportOptions`` shows it as ``'***'``.
+    """
+
+    password: str  # Printable ASCII, 1-255 characters
+    objects: bool  # Edit objects such as charts and images; default False
+    scenarios: bool  # Edit scenarios; default False
+    format_cells: bool  # Default False
+    format_columns: bool  # Default False
+    format_rows: bool  # Default False
+    insert_columns: bool  # Default False
+    insert_rows: bool  # Default False
+    insert_hyperlinks: bool  # Default False
+    delete_columns: bool  # Default False
+    delete_rows: bool  # Default False
+    select_locked_cells: bool  # Default True
+    select_unlocked_cells: bool  # Default True; False needs select_locked_cells=False too
+    sort: bool  # Default False
+    autofilter: bool  # Use existing filter buttons; default False
+    pivot_tables: bool  # Use pivot tables; default False
+    unprotected_ranges: Sequence[str | UnprotectedRange]  # Ranges users may edit, e.g. 'B2:D10'
+
+
+class DocumentProperties(TypedDict, total=False):
+    """The document properties of the workbook, shown in Excel under File > Info.
+
+    All keys are optional. Text values hold at most 255 characters and no control
+    characters except a tab and a line feed, no U+FFFE or U+FFFF and no lone
+    surrogate. Datetimes must carry a time zone: they are stored in UTC, to the
+    second (microseconds are dropped), within the years 1900 to 9999; ``pd.NaT``
+    is refused. A custom float is written in full without an exponent and is
+    refused if that takes more than 22 characters (``1e22``, ``1e-21``), since
+    Excel does not open such a workbook. numpy scalars are taken as custom values.
+    """
+
+    title: str
+    subject: str
+    author: str  # Also written as the last author
+    manager: str
+    company: str
+    category: str
+    keywords: str
+    comments: str
+    status: str  # Such as 'Draft' or 'Final'
+    hyperlink_base: str  # Base address for relative hyperlinks; no '_x' + four hex digits + '_'
+    created: datetime  # Timezone-aware; fixes the creation and modification time
+    # Name -> value; int within -2147483648 to 2147483647; float written with at most 22
+    # characters; str not empty; datetime timezone-aware
+    custom: Mapping[str, str | int | float | bool | datetime]
+
+
 class SheetOptions(TypedDict, total=False):
     """Per-sheet options for dfs_to_xlsx. All fields are optional.
 
@@ -1140,9 +1217,9 @@ class SheetOptions(TypedDict, total=False):
     column_formats, conditional_formats, formula_columns, merged_ranges,
     hyperlinks, comments, validations, rich_text, images, checkboxes,
     textboxes, charts, sparklines, pivot_tables, cells, page_setup,
-    sheet_view): passing an explicitly empty dict/list for a sheet
+    sheet_view, protection): passing an explicitly empty dict/list for a sheet
     disables that global default for that sheet rather than falling back to
-    it. Omitting the key entirely (or passing None) still falls back to the
+    it; ``protection=False`` does the same. Omitting the key entirely (or passing None) still falls back to the
     global default as before.
 
     A per-sheet `column_widths` dict combined with `autofit=True` (global or
@@ -1185,3 +1262,4 @@ class SheetOptions(TypedDict, total=False):
     cells: Mapping[str, str | int | float | bool | date | datetime | CellValueOptions | None] | None
     page_setup: PageSetupOptions | None  # Print settings; only the first entry for a sheet may set it
     sheet_view: SheetViewOptions | None  # Zoom, gridlines, sheet state; only the first entry for a sheet may set it
+    protection: ProtectionOptions | bool | None  # Sheet protection; only the first entry for a sheet may set it

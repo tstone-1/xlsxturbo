@@ -2,8 +2,10 @@
 
 use crate::errors::FileFailure;
 use crate::parse::looks_like_cell_reference;
-use crate::types::{PageSetup, PageView, SheetView};
-use rust_xlsxwriter::{Workbook, XlsxError};
+use crate::types::{
+    CustomPropertyValue, DocumentProperties, PageSetup, PageView, SheetView, UtcSecond,
+};
+use rust_xlsxwriter::{DocProperties, ExcelDateTime, Workbook, XlsxError};
 use std::collections::HashMap;
 use std::path::Path;
 use tempfile::NamedTempFile;
@@ -562,6 +564,73 @@ pub(crate) fn apply_defined_names(
                 .map_err(|e| format!("Failed to define name '{}': {}", name, e))?;
         }
     }
+    Ok(())
+}
+
+/// A validated UTC second as the writer's date type, which formats it as
+/// `YYYY-MM-DDTHH:MM:SSZ` in `docProps/core.xml` and `docProps/custom.xml`.
+fn excel_datetime(moment: UtcSecond) -> Result<ExcelDateTime, String> {
+    ExcelDateTime::from_ymd(moment.year, moment.month, moment.day)
+        .and_then(|date| {
+            date.and_hms(
+                u16::from(moment.hour),
+                moment.minute,
+                f64::from(moment.second),
+            )
+        })
+        .map_err(|e| format!("properties: {}", e))
+}
+
+/// A `DocProperties` setter for one text property.
+type TextSetter = fn(DocProperties, &str) -> DocProperties;
+
+/// Set the document properties of the workbook.
+///
+/// Every value was checked by `extract_properties`. With nothing set, the
+/// empty dict included, the writer's own properties stay, so the workbook is
+/// written as without the option. Without `created` the writer's default, the
+/// time of the call, stays; with it, `dcterms:created` and `dcterms:modified`
+/// both carry that moment, and two exports of the same data are byte-identical.
+pub(crate) fn apply_properties(
+    workbook: &mut Workbook,
+    properties: Option<&DocumentProperties>,
+) -> Result<(), String> {
+    let Some(props) = properties.filter(|p| **p != DocumentProperties::default()) else {
+        return Ok(());
+    };
+    let mut doc = DocProperties::new();
+    let texts: [(&Option<String>, TextSetter); 10] = [
+        (&props.title, |d, v| d.set_title(v)),
+        (&props.subject, |d, v| d.set_subject(v)),
+        (&props.author, |d, v| d.set_author(v)),
+        (&props.manager, |d, v| d.set_manager(v)),
+        (&props.company, |d, v| d.set_company(v)),
+        (&props.category, |d, v| d.set_category(v)),
+        (&props.keywords, |d, v| d.set_keywords(v)),
+        (&props.comments, |d, v| d.set_comment(v)),
+        (&props.status, |d, v| d.set_status(v)),
+        (&props.hyperlink_base, |d, v| d.set_hyperlink_base(v)),
+    ];
+    for (value, set) in texts {
+        if let Some(text) = value {
+            doc = set(doc, text);
+        }
+    }
+    if let Some(created) = props.created {
+        doc = doc.set_creation_datetime(&excel_datetime(created)?);
+    }
+    for (name, value) in &props.custom {
+        doc = match value {
+            CustomPropertyValue::Text(text) => doc.set_custom_property(name, text.as_str()),
+            CustomPropertyValue::Int(number) => doc.set_custom_property(name, *number),
+            CustomPropertyValue::Real(number) => doc.set_custom_property(name, *number),
+            CustomPropertyValue::Bool(flag) => doc.set_custom_property(name, *flag),
+            CustomPropertyValue::DateTime(moment) => {
+                doc.set_custom_property(name, &excel_datetime(*moment)?)
+            }
+        };
+    }
+    workbook.set_properties(&doc);
     Ok(())
 }
 

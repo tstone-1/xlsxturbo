@@ -37,6 +37,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   It describes the
   whole sheet, works with `constant_memory=True`, and has the shapes `SheetViewOptions` and
   `SheetViewMode` in `xlsxturbo.types`. See the new Sheet view page.
+- `properties`: a new workbook-level keyword argument of `df_to_xlsx` and `dfs_to_xlsx`
+  that sets the document properties: `title`, `subject`, `author`, `manager`, `company`,
+  `category`, `keywords`, `comments`, `status`, `hyperlink_base`, `created` and `custom`
+  (name to `str`, `int`, `float`, `bool` or timezone-aware `datetime`, numpy scalars
+  included). `created` fixes the creation time, so two exports of the same data are
+  byte-identical in every archive member. Datetimes must carry a time zone and are stored
+  in UTC, to the second; `pd.NaT` is refused by name, and an exception raised by the
+  value's own `tzinfo` propagates unchanged. Every value is checked before the workbook is
+  written: text over 255 characters, with a control character, U+FFFE, U+FFFF or a lone
+  surrogate, a whole number outside the 32-bit range Excel stores, a non-finite float, a
+  float written with more than 22 characters, an empty custom text and two custom names
+  that differ only in case are refused. The writer would store `NaN`, or write `1e22` as a
+  1 and 22 zeros, without a word, and Excel for Mac refuses to open a workbook whose custom
+  number is written with 23 characters or more. A `hyperlink_base` holding `_x`, four hex
+  digits and `_` is refused, since the writer does not escape it there and Excel would
+  read it as a character code. Not a per-sheet option; it works with `constant_memory=True` and has the shape
+  `DocumentProperties` in `xlsxturbo.types`. See the new Document properties page.
+- `protection`: a new keyword argument of `df_to_xlsx` and `dfs_to_xlsx`, and a per-sheet
+  option, that protects a sheet. `True` protects with Excel's defaults; a dict takes
+  `password` and one permission per action users keep (`objects`, `scenarios`,
+  `format_cells`, `format_columns`, `format_rows`, `insert_columns`, `insert_rows`,
+  `insert_hyperlinks`, `delete_columns`, `delete_rows`, `select_locked_cells`,
+  `select_unlocked_cells`, `sort`, `autofilter`, `pivot_tables`), plus
+  `unprotected_ranges`, ranges users may still edit, each a range string or a dict with
+  `range`, `name` and `password`. `False` and `{}` protect nothing, so per sheet they switch
+  a workbook-wide `protection` off; `numpy.bool_` is taken wherever a bool is. The
+  password is Excel's legacy 16-bit hash and is no security; it must be 1 to 255 printable
+  ASCII characters, since the writer's hash of any other character is not proven to match
+  the password typed in Excel, and an empty one is refused. No error message quotes a
+  password or any character of it, and the repr of `ExportOptions` shows the sheet and
+  range passwords in `protection` as `'***'`.
+  Duplicate range titles, a range title that is not a plain name, and
+  `select_unlocked_cells=False` with locked cells still selectable are refused. Ranges take
+  plain references, as the cell keys of `sheet_view` do. It describes the whole sheet,
+  works with `constant_memory=True`, and has the shapes `ProtectionOptions` and
+  `UnprotectedRange` in `xlsxturbo.types`. The cell format keys `locked` and `hidden` take
+  effect with it. See the new Sheet protection page.
 - Formats: `underline` also takes a style name (`'single'`, `'double'`,
   `'single_accounting'`, `'double_accounting'`); `True` still means a single underline.
 - Formats: new keys `strikethrough` and `font_script` (`'superscript'` / `'subscript'`),

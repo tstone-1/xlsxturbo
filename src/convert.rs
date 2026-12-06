@@ -4,8 +4,9 @@ use crate::apply::{
     apply_cells, apply_charts, apply_checkboxes, apply_column_widths,
     apply_column_widths_with_autofit_cap, apply_comments, apply_conditional_formats,
     apply_formula_columns, apply_hyperlinks, apply_images, apply_merged_ranges, apply_page_setup,
-    apply_rich_text, apply_sheet_view, apply_sparklines, apply_textboxes, apply_validations,
-    cell_writes, plan_pivot_tables, table_headers, CellWriteSpan, FrameArea, PivotRequest,
+    apply_protection, apply_rich_text, apply_sheet_view, apply_sparklines, apply_textboxes,
+    apply_validations, cell_writes, plan_pivot_tables, table_headers, CellWriteSpan, FrameArea,
+    PivotRequest,
 };
 use crate::errors::FileFailure;
 use crate::parse::{
@@ -13,10 +14,10 @@ use crate::parse::{
     MAX_COLUMN_1BASED, MAX_ROW_1BASED,
 };
 use crate::types::{
-    extract_columns, is_polars_dataframe, CellValue, DateOrder, EffectiveOpts, ExtractedOptions,
-    PivotTableConfig, WriteConfig,
+    extract_columns, is_polars_dataframe, CellValue, DateOrder, DocumentProperties, EffectiveOpts,
+    ExtractedOptions, PivotTableConfig, WriteConfig,
 };
-use crate::workbook::{apply_defined_names, save_to, Destination};
+use crate::workbook::{apply_defined_names, apply_properties, save_to, Destination};
 use crate::write::{
     write_cell, write_py_value_with_format, CellFormat, DATETIME_NUM_FORMAT, DATE_NUM_FORMAT,
 };
@@ -997,6 +998,7 @@ const CONSTANT_MEMORY_SAFE_OPTIONS: &[&str] = &[
     "pivot_tables",
     "page_setup",
     "sheet_view",
+    "protection",
 ];
 
 /// Emit a `RuntimeWarning` listing the features that `constant_memory` mode
@@ -1171,6 +1173,9 @@ pub(crate) fn finish_sheet(
     if let Some(view) = opts.sheet_view {
         apply_sheet_view(worksheet, view)?;
     }
+    if let Some(protection) = opts.protection {
+        apply_protection(worksheet, protection)?;
+    }
 
     if config.constant_memory {
         if let Some(widths) = opts.column_widths {
@@ -1313,6 +1318,8 @@ pub(crate) struct WorkbookOptions<'a> {
     /// Zip compression level, already validated to 1..=9; `None` is the
     /// writer's default, 6.
     pub(crate) compression_level: Option<u8>,
+    /// The document properties, already validated.
+    pub(crate) properties: Option<&'a DocumentProperties>,
 }
 
 /// Apply the workbook-level options and write the archive.
@@ -1335,6 +1342,7 @@ pub(crate) fn finish_workbook(
     output: Destination<'_>,
 ) -> Result<(), ConvertError> {
     apply_defined_names(workbook, options.defined_names).map_err(ConvertError::Config)?;
+    apply_properties(workbook, options.properties).map_err(ConvertError::Config)?;
     set_compression_level(workbook, options.compression_level);
 
     // Serialising and compressing the archive touches no Python object, so the

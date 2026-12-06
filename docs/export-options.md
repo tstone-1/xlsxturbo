@@ -49,9 +49,9 @@ xlsxturbo.dfs_to_xlsx(
 )
 ```
 
-`as_sheet_options()` drops the two options a per-sheet dict does not accept —
-`constant_memory` and `defined_names`, both of which apply to the workbook as a
-whole. Everything else passes through.
+`as_sheet_options()` drops the options a per-sheet dict does not accept:
+`constant_memory`, `defined_names`, `compression_level` and `properties`, all of which
+apply to the workbook as a whole. Everything else passes through.
 
 ## Deriving variants
 
@@ -96,8 +96,9 @@ ExportOptions(table_style=None).as_kwargs()    # {"table_style": None}
 This matters on the multi-sheet path. For a value option that accepts `None`, such as
 `table_style` or `tab_color`, an explicit `None` means "not on this sheet", deliberately
 overriding a workbook-wide default. A dict or list option, such as `charts`,
-`pivot_tables`, `header_format`, `page_setup`, `sheet_view` or `hyperlinks`, is different: a per-sheet `None` keeps the
-workbook-wide value, and an empty `{}` or `[]` is what turns it off for that sheet.
+`pivot_tables`, `header_format`, `page_setup`, `sheet_view`, `protection` or `hyperlinks`, is different: a per-sheet `None` keeps the
+workbook-wide value, and an empty `{}` or `[]` is what turns it off for that sheet (for
+`protection`, `False` does the same).
 
 ```python
 xlsxturbo.dfs_to_xlsx(

@@ -34,6 +34,7 @@ from xlsxturbo.types import (
     ConditionalFormat as ConditionalFormat,
     ConditionalIcon as ConditionalIcon,
     DateOrder as DateOrder,
+    DocumentProperties as DocumentProperties,
     HeaderFormat as HeaderFormat,
     HyperlinkOptions as HyperlinkOptions,
     ImageDataOptions as ImageDataOptions,
@@ -50,6 +51,7 @@ from xlsxturbo.types import (
     PivotLayout as PivotLayout,
     PivotTableOptions as PivotTableOptions,
     PivotValueField as PivotValueField,
+    ProtectionOptions as ProtectionOptions,
     RichTextFormat as RichTextFormat,
     SheetOptions as SheetOptions,
     SheetViewMode as SheetViewMode,
@@ -60,6 +62,7 @@ from xlsxturbo.types import (
     TextboxGradientFill as TextboxGradientFill,
     TextboxOptions as TextboxOptions,
     TextboxPatternFill as TextboxPatternFill,
+    UnprotectedRange as UnprotectedRange,
     ValidationOptions as ValidationOptions,
     ValidationType as ValidationType,
 )
@@ -90,6 +93,7 @@ __all__ = [
     "ConfigurationError",
     "ConfigurationTypeError",
     "DateOrder",
+    "DocumentProperties",
     "FileError",
     "FilePermissionError",
     "FrameOverlapError",
@@ -111,6 +115,7 @@ __all__ = [
     "PivotLayout",
     "PivotTableOptions",
     "PivotValueField",
+    "ProtectionOptions",
     "RichTextFormat",
     "SheetOptions",
     "SheetViewMode",
@@ -121,6 +126,7 @@ __all__ = [
     "TextboxGradientFill",
     "TextboxOptions",
     "TextboxPatternFill",
+    "UnprotectedRange",
     "ValidationOptions",
     "ValidationType",
     "WorkbookValidationError",
@@ -261,6 +267,8 @@ def df_to_xlsx(
     compression_level: int | None = None,
     page_setup: PageSetupOptions | None = None,
     sheet_view: SheetViewOptions | None = None,
+    properties: DocumentProperties | None = None,
+    protection: ProtectionOptions | bool | None = None,
 ) -> tuple[int, int]:
     """Convert a pandas or polars DataFrame to XLSX format.
 
@@ -302,7 +310,8 @@ def df_to_xlsx(
             formula_columns, merged_ranges, hyperlinks, comments, validations, rich_text,
             images, checkboxes, textboxes, charts, sparklines, and cells. Plain column_widths,
             header_format, column_formats, pivot_tables, page_setup, sheet_view,
-            freeze_panes, autofilter and tab_color remain supported.
+            protection, properties, freeze_panes, autofilter and tab_color remain
+            supported.
         column_formats: Dict mapping column name patterns to format options.
             Patterns: 'prefix*', '*suffix', '*contains*', or exact match.
             First matching pattern wins (order preserved).
@@ -434,6 +443,35 @@ def df_to_xlsx(
             combined with freeze_panes. df_to_xlsx writes one sheet,
             so 'hidden' is refused there.
             Example: {'zoom': 150, 'show_gridlines': False, 'selection': 'B2'}
+        properties: Dict of document properties of the workbook, shown in Excel under
+            File > Info; every key is optional. Keys: title, subject, author,
+            manager, company, category, keywords, comments, status, hyperlink_base
+            (str, at most 255 characters, no control characters but tab and line
+            feed), created (a timezone-aware datetime, stored in UTC to the second;
+            fixes the creation time, so two exports of the same data are
+            byte-identical), custom (dict of name to str, int, float, bool or
+            timezone-aware datetime, numpy scalars included; int within
+            -2147483648 to 2147483647; a float is written in full without an
+            exponent and refused if that takes more than 22 characters, as 1e22
+            or 1e-21 would, since Excel does not open such a workbook).
+            hyperlink_base may not hold '_x' with four hex digits and '_'. A
+            workbook-level option, not set per sheet.
+            Example: {'title': 'Q3 report', 'author': 'Finance', 'custom': {'Revision': 3}}
+        protection: Worksheet protection (default: None). True protects the sheet with
+            Excel's defaults; False or {} protects nothing; a dict protects it when it
+            sets any key. Keys: password (printable ASCII, 1-255 characters), one
+            bool per permission users keep on the protected sheet: objects,
+            scenarios, format_cells, format_columns, format_rows, insert_columns,
+            insert_rows, insert_hyperlinks, delete_columns, delete_rows,
+            select_locked_cells (default True), select_unlocked_cells (default True;
+            False needs select_locked_cells=False), sort, autofilter, pivot_tables
+            (all others default False), and unprotected_ranges (a list of 'B2:D10'
+            strings or {'range', 'name', 'password'} dicts; names are unique, by
+            default Range1, Range2, ... by position). Only cells whose format sets
+            locked=False stay editable outside those ranges. The password is Excel's
+            legacy 16-bit hash, not security: anyone with the file can remove it.
+            No error message quotes a password.
+            Example: {'password': 'x', 'autofilter': True, 'unprotected_ranges': ['B2:B9']}
 
     Note:
         date/datetime values before 1900-03-01 cannot be represented as a
@@ -482,6 +520,8 @@ def dfs_to_xlsx(
     compression_level: int | None = None,
     page_setup: PageSetupOptions | None = None,
     sheet_view: SheetViewOptions | None = None,
+    properties: DocumentProperties | None = None,
+    protection: ProtectionOptions | bool | None = None,
 ) -> list[tuple[int, int]]:
     """Write multiple DataFrames to separate sheets in a single workbook.
 
@@ -490,7 +530,7 @@ def dfs_to_xlsx(
             Several tuples may name the same sheet: each writes its frame at its own
             ``startrow``. The frames may not overlap, and the first tuple for a sheet
             sets ``autofit``, ``freeze_panes``, ``tab_color``, ``column_widths``,
-            ``row_heights``, ``page_setup`` and ``sheet_view``.
+            ``row_heights``, ``page_setup``, ``sheet_view`` and ``protection``.
         output_path: Path for the output XLSX file, or a binary file-like
             object (``io.BytesIO``, a file opened ``"wb"``) to write it into.
             The object is left open at its new position.
@@ -525,7 +565,8 @@ def dfs_to_xlsx(
             formula_columns, merged_ranges, hyperlinks, comments, validations, rich_text,
             images, checkboxes, textboxes, charts, sparklines, and cells. Plain column_widths,
             header_format, column_formats, pivot_tables, page_setup, sheet_view,
-            freeze_panes, autofilter and tab_color remain supported.
+            protection, properties, freeze_panes, autofilter and tab_color remain
+            supported.
         column_formats: Dict mapping column name patterns to format options.
             Patterns: 'prefix*', '*suffix', '*contains*', or exact match.
             Every pattern must match at least one column or ValueError is raised.
@@ -635,6 +676,35 @@ def dfs_to_xlsx(
             column is frozen, row 1 when no row is). 'page_layout' cannot be
             combined with freeze_panes.
             Example: {'zoom': 150, 'show_gridlines': False, 'selection': 'B2'}
+        properties: Dict of document properties of the workbook, shown in Excel under
+            File > Info; every key is optional. Keys: title, subject, author,
+            manager, company, category, keywords, comments, status, hyperlink_base
+            (str, at most 255 characters, no control characters but tab and line
+            feed), created (a timezone-aware datetime, stored in UTC to the second;
+            fixes the creation time, so two exports of the same data are
+            byte-identical), custom (dict of name to str, int, float, bool or
+            timezone-aware datetime, numpy scalars included; int within
+            -2147483648 to 2147483647; a float is written in full without an
+            exponent and refused if that takes more than 22 characters, as 1e22
+            or 1e-21 would, since Excel does not open such a workbook).
+            hyperlink_base may not hold '_x' with four hex digits and '_'. A
+            workbook-level option, not set per sheet.
+            Example: {'title': 'Q3 report', 'author': 'Finance', 'custom': {'Revision': 3}}
+        protection: Worksheet protection (default: None). True protects the sheet with
+            Excel's defaults; False or {} protects nothing; a dict protects it when it
+            sets any key. Keys: password (printable ASCII, 1-255 characters), one
+            bool per permission users keep on the protected sheet: objects,
+            scenarios, format_cells, format_columns, format_rows, insert_columns,
+            insert_rows, insert_hyperlinks, delete_columns, delete_rows,
+            select_locked_cells (default True), select_unlocked_cells (default True;
+            False needs select_locked_cells=False), sort, autofilter, pivot_tables
+            (all others default False), and unprotected_ranges (a list of 'B2:D10'
+            strings or {'range', 'name', 'password'} dicts; names are unique, by
+            default Range1, Range2, ... by position). Only cells whose format sets
+            locked=False stay editable outside those ranges. The password is Excel's
+            legacy 16-bit hash, not security: anyone with the file can remove it.
+            No error message quotes a password.
+            Example: {'password': 'x', 'autofilter': True, 'unprotected_ranges': ['B2:B9']}
 
     Note:
         date/datetime values before 1900-03-01 cannot be represented as a

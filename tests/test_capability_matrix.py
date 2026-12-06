@@ -108,7 +108,7 @@ class TestGeneratorParsers:
         """The safe list is short by design; a surprise addition should be noticed."""
         safe = _load_generator().parse_constant_memory_safe()
         assert safe, "CONSTANT_MEMORY_SAFE_OPTIONS parsed to zero entries"
-        assert len(safe) <= 6, (
+        assert len(safe) <= 7, (
             f"the constant_memory safe list grew to {len(safe)} ({safe}). That is allowed, but it "
             "should be a deliberate decision -- update this bound if so."
         )

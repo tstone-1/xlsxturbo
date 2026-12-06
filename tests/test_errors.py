@@ -511,6 +511,8 @@ NESTED_TYPE_PROBES: dict[str, dict[str, Any]] = {
     "pivot_tables": {"pivot_tables": {1: {"rows": ["a"]}}},
     "page_setup": {"page_setup": {"scale": "50"}},
     "sheet_view": {"sheet_view": {"zoom": "50"}},
+    "properties": {"properties": {"title": 5}},
+    "protection": {"protection": {"sort": "yes"}},
     "cells": {"cells": {1: "value"}},
     # A scalar, but validated by `extract_startrow` rather than the binding, so
     # a `bool` is refused rather than silently read as row 1.

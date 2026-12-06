@@ -33,9 +33,9 @@ use extract::{
     extract_cells, extract_charts, extract_checkboxes, extract_column_formats,
     extract_column_widths, extract_comments, extract_conditional_formats, extract_formula_columns,
     extract_header_format, extract_hyperlinks, extract_images, extract_merged_ranges,
-    extract_page_setup, extract_pivot_tables, extract_rich_text, extract_row_heights,
-    extract_sheet_info, extract_sheet_view, extract_sparklines, extract_textboxes,
-    extract_validations,
+    extract_page_setup, extract_pivot_tables, extract_protection, extract_rich_text,
+    extract_row_heights, extract_sheet_info, extract_sheet_view, extract_sparklines,
+    extract_textboxes, extract_validations,
 };
 use types::pytype_name;
 use types::ExtractedOptions;
@@ -224,6 +224,19 @@ fn extract_compression_level_kwarg(value: Option<&Bound<'_, PyAny>>) -> PyResult
     }
 }
 
+/// Extract the `properties` keyword argument; `None` keeps the writer's own
+/// document properties.
+fn extract_properties_kwarg(
+    value: Option<&Bound<'_, PyAny>>,
+) -> PyResult<Option<types::DocumentProperties>> {
+    match value {
+        Some(v) if !v.is_none() => require_dict(v, "properties")
+            .and_then(|d| extract::extract_properties(&d, "properties"))
+            .map(Some),
+        _ => Ok(None),
+    }
+}
+
 /// Extract the `tab_color` keyword argument; `None` means no colour.
 fn extract_tab_color_kwarg(value: Option<&Bound<'_, PyAny>>) -> PyResult<Option<u32>> {
     match value {
@@ -312,6 +325,7 @@ struct RawOptions<'a, 'py> {
     cells: Option<&'a Bound<'py, PyAny>>,
     page_setup: Option<&'a Bound<'py, PyAny>>,
     sheet_view: Option<&'a Bound<'py, PyAny>>,
+    protection: Option<&'a Bound<'py, PyAny>>,
 }
 
 /// Extract and validate all optional write parameters from Python into typed Rust structs.
@@ -411,6 +425,16 @@ fn extract_options(raw: &RawOptions<'_, '_>, sheet: Option<&str>) -> PyResult<Ex
                 require_dict(v, "sheet_view").and_then(|d| extract_sheet_view(&d, &context))
             })
             .transpose()?,
+        protection: raw
+            .protection
+            .map(|v| {
+                let context = match sheet {
+                    Some(name) => format!("sheet '{}': protection", name),
+                    None => "protection".to_string(),
+                };
+                extract_protection(v, &context)
+            })
+            .transpose()?,
     })
 }
 
@@ -483,6 +507,7 @@ fn reject_whole_sheet_options(
         ("row_heights", config.row_heights.is_some()),
         ("page_setup", config.page_setup.is_some()),
         ("sheet_view", config.sheet_view.is_some()),
+        ("protection", config.protection.is_some()),
     ];
     match set.iter().find(|(_, present)| *present) {
         Some((option, _)) => Err(errors::configuration(format!(
@@ -700,8 +725,8 @@ fn csv_to_xlsx(
 ///                      formula_columns, merged_ranges, hyperlinks, comments, validations,
 ///                      rich_text, images, checkboxes, textboxes, charts, sparklines, and cells.
 ///                      Plain column_widths, header_format, column_formats, pivot_tables,
-///                      page_setup, sheet_view, freeze_panes, autofilter and tab_color remain
-///                      supported.
+///                      page_setup, sheet_view, protection, properties, freeze_panes,
+///                      autofilter and tab_color remain supported.
 ///     column_formats: Dict mapping column name patterns to format dicts (default: None)
 ///                     Supports wildcards: "prefix*", "*suffix", "*contains*", or exact match.
 ///                     Format options: bg_color, font_color, num_format, bold, italic, underline, border.
@@ -834,6 +859,34 @@ fn csv_to_xlsx(
 ///                 (column A when no column is frozen, row 1 when no row is).
 ///                 "page_layout" cannot be combined with freeze_panes.
 ///                 df_to_xlsx writes one sheet, so "hidden" is refused there.
+///     properties: Dict of document properties of the workbook, shown in Excel under
+///                 File > Info (default: None). Keys: title, subject, author, manager,
+///                 company, category, keywords, comments, status, hyperlink_base (str,
+///                 at most 255 characters, no control characters but tab and line
+///                 feed), created (a timezone-aware datetime, stored in UTC to the
+///                 second; fixes the creation time, so two exports of the same data
+///                 are byte-identical), custom (dict of name to str, int, float,
+///                 bool or timezone-aware datetime, numpy scalars included; int
+///                 within -2147483648 to 2147483647; a float is written in full
+///                 without an exponent and refused if that takes more than 22
+///                 characters, as 1e22 or 1e-21 would, since Excel does not open
+///                 such a workbook). hyperlink_base may not hold '_x' with four hex
+///                 digits and '_'. A workbook-level option, not set per sheet.
+///     protection: Worksheet protection (default: None). True protects the sheet with
+///                 Excel's defaults; False or {} protects nothing; a dict protects it
+///                 when it sets any key. Keys: password (printable ASCII, 1-255
+///                 characters), one bool per permission users keep on the protected
+///                 sheet: objects, scenarios, format_cells, format_columns,
+///                 format_rows, insert_columns, insert_rows, insert_hyperlinks,
+///                 delete_columns, delete_rows, select_locked_cells (default True),
+///                 select_unlocked_cells (default True; False needs
+///                 select_locked_cells=False), sort, autofilter, pivot_tables (all
+///                 others default False), and unprotected_ranges (a list of "B2:D10"
+///                 strings or {"range", "name", "password"} dicts; names are unique,
+///                 by default Range1, Range2, ... by position). Only cells whose
+///                 format sets locked=False stay editable outside those ranges. The
+///                 password is Excel's legacy 16-bit hash, not security: anyone with
+///                 the file can remove it. No error message quotes a password.
 ///
 /// Returns:
 ///     Tuple of (rows, columns) written to the Excel file
@@ -895,6 +948,8 @@ fn csv_to_xlsx(
     compression_level = None,
     page_setup = None,
     sheet_view = None,
+    properties = None,
+    protection = None,
 ))]
 #[allow(clippy::too_many_arguments)]
 fn df_to_xlsx<'py>(
@@ -933,10 +988,13 @@ fn df_to_xlsx<'py>(
     compression_level: Option<&Bound<'py, PyAny>>,
     page_setup: Option<&Bound<'py, PyAny>>,
     sheet_view: Option<&Bound<'py, PyAny>>,
+    properties: Option<&Bound<'py, PyAny>>,
+    protection: Option<&Bound<'py, PyAny>>,
 ) -> PyResult<(u32, u16)> {
     let output = OutputArg::from_py(output_path)?;
     require_supported_dataframe(df, None)?;
     let compression_level = extract_compression_level_kwarg(compression_level)?;
+    let properties = extract_properties_kwarg(properties)?;
     let startrow = extract_startrow_kwarg(startrow)?;
     let freeze_panes = extract_freeze_panes_kwarg(freeze_panes)?;
     let tab_color = extract_tab_color_kwarg(tab_color)?;
@@ -963,6 +1021,7 @@ fn df_to_xlsx<'py>(
             cells,
             page_setup,
             sheet_view,
+            protection,
         },
         Some(sheet_name),
     )?;
@@ -1044,6 +1103,7 @@ fn df_to_xlsx<'py>(
         WorkbookOptions {
             defined_names: defined_names.as_ref(),
             compression_level,
+            properties: properties.as_ref(),
         },
     )?;
     output.deliver(&buffer)?;
@@ -1069,12 +1129,13 @@ fn version() -> &'static str {
 ///             Several tuples may name the same sheet: each writes its frame at
 ///             its own startrow. The frames may not overlap, and the first tuple
 ///             for a sheet sets autofit, freeze_panes, tab_color, column_widths,
-///             row_heights, page_setup and sheet_view.
+///             row_heights, page_setup, sheet_view and protection.
 ///             Options dict keys: header, autofit, table_style, freeze_panes,
 ///             autofilter, tab_color, column_widths, row_heights, table_name, header_format, column_formats,
 ///             conditional_formats, formula_columns, merged_ranges, hyperlinks,
 ///             comments, validations, rich_text, images, checkboxes, textboxes, charts,
-///             sparklines, pivot_tables, cells, startrow, page_setup, sheet_view
+///             sparklines, pivot_tables, cells, startrow, page_setup, sheet_view,
+///             protection
 ///     output_path: Path for the output XLSX file, or a binary file-like
 ///         object (io.BytesIO, a file opened 'wb') to write the workbook into
 ///     header: Include column names as header row (default: True)
@@ -1113,8 +1174,8 @@ fn version() -> &'static str {
 ///                      formula_columns, merged_ranges, hyperlinks, comments, validations,
 ///                      rich_text, images, checkboxes, textboxes, charts, sparklines, and cells.
 ///                      Plain column_widths, header_format, column_formats, pivot_tables,
-///                      page_setup, sheet_view, freeze_panes, autofilter and tab_color remain
-///                      supported.
+///                      page_setup, sheet_view, protection, properties, freeze_panes,
+///                      autofilter and tab_color remain supported.
 ///     column_formats: Dict mapping column name patterns to format dicts (default: None)
 ///                     Supports wildcards: "prefix*", "*suffix", "*contains*", or exact match.
 ///                     Format options: bg_color, font_color, num_format, bold, italic, underline, border.
@@ -1226,6 +1287,34 @@ fn version() -> &'static str {
 ///                 freeze cell; freeze_panes_top_left_cell scrolls a frozen axis only
 ///                 (column A when no column is frozen, row 1 when no row is).
 ///                 "page_layout" cannot be combined with freeze_panes.
+///     properties: Dict of document properties of the workbook, shown in Excel under
+///                 File > Info (default: None). Keys: title, subject, author, manager,
+///                 company, category, keywords, comments, status, hyperlink_base (str,
+///                 at most 255 characters, no control characters but tab and line
+///                 feed), created (a timezone-aware datetime, stored in UTC to the
+///                 second; fixes the creation time, so two exports of the same data
+///                 are byte-identical), custom (dict of name to str, int, float,
+///                 bool or timezone-aware datetime, numpy scalars included; int
+///                 within -2147483648 to 2147483647; a float is written in full
+///                 without an exponent and refused if that takes more than 22
+///                 characters, as 1e22 or 1e-21 would, since Excel does not open
+///                 such a workbook). hyperlink_base may not hold '_x' with four hex
+///                 digits and '_'. A workbook-level option, not set per sheet.
+///     protection: Worksheet protection (default: None). True protects the sheet with
+///                 Excel's defaults; False or {} protects nothing; a dict protects it
+///                 when it sets any key. Keys: password (printable ASCII, 1-255
+///                 characters), one bool per permission users keep on the protected
+///                 sheet: objects, scenarios, format_cells, format_columns,
+///                 format_rows, insert_columns, insert_rows, insert_hyperlinks,
+///                 delete_columns, delete_rows, select_locked_cells (default True),
+///                 select_unlocked_cells (default True; False needs
+///                 select_locked_cells=False), sort, autofilter, pivot_tables (all
+///                 others default False), and unprotected_ranges (a list of "B2:D10"
+///                 strings or {"range", "name", "password"} dicts; names are unique,
+///                 by default Range1, Range2, ... by position). Only cells whose
+///                 format sets locked=False stay editable outside those ranges. The
+///                 password is Excel's legacy 16-bit hash, not security: anyone with
+///                 the file can remove it. No error message quotes a password.
 ///
 /// Returns:
 ///     List of (rows, columns) tuples, one per entry of sheets (two entries
@@ -1289,6 +1378,8 @@ fn version() -> &'static str {
     compression_level = None,
     page_setup = None,
     sheet_view = None,
+    properties = None,
+    protection = None,
 ))]
 #[allow(clippy::too_many_arguments)]
 fn dfs_to_xlsx<'py>(
@@ -1326,6 +1417,8 @@ fn dfs_to_xlsx<'py>(
     compression_level: Option<&Bound<'py, PyAny>>,
     page_setup: Option<&Bound<'py, PyAny>>,
     sheet_view: Option<&Bound<'py, PyAny>>,
+    properties: Option<&Bound<'py, PyAny>>,
+    protection: Option<&Bound<'py, PyAny>>,
 ) -> PyResult<Vec<(u32, u16)>> {
     let output = OutputArg::from_py(output_path)?;
     if sheets.is_empty() {
@@ -1339,6 +1432,7 @@ fn dfs_to_xlsx<'py>(
     let tab_color = extract_tab_color_kwarg(tab_color)?;
     let defined_names = extract_defined_names_kwarg(defined_names)?;
     let compression_level = extract_compression_level_kwarg(compression_level)?;
+    let properties = extract_properties_kwarg(properties)?;
     let mut workbook = Workbook::new();
     let mut stats = Vec::new();
     let mut table_names: HashMap<String, ClaimedTableName> = HashMap::new();
@@ -1364,6 +1458,7 @@ fn dfs_to_xlsx<'py>(
             cells,
             page_setup,
             sheet_view,
+            protection,
         },
         None,
     )?;
@@ -1642,6 +1737,7 @@ fn dfs_to_xlsx<'py>(
         WorkbookOptions {
             defined_names: defined_names.as_ref(),
             compression_level,
+            properties: properties.as_ref(),
         },
         output.destination(&mut buffer),
     )?;

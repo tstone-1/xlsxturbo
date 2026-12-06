@@ -172,9 +172,9 @@ accepted:
 - `indent` together with `align_horizontal` `'center'`, `'fill'`, `'justify'` or
   `'center_across'`. Without `align_horizontal`, an indent aligns the text left.
 
-`locked` and `hidden` have no effect until the sheet is protected: Excel locks every cell
-by default, so `locked=False` is the setting that matters, for the cells a user may still
-edit.
+`locked` and `hidden` have no effect until the sheet is protected with `protection` (see
+[Sheet protection](protection.md)): Excel locks every cell by default, so `locked=False` is
+the setting that matters, for the cells a user may still edit.
 
 ```python
 import xlsxturbo
