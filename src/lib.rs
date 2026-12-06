@@ -26,8 +26,8 @@ pub use workbook::Destination;
 
 use convert::{
     add_named_worksheet, add_pivot_tables, apply_cell_options, claimed_table_name,
-    convert_dataframe_to_xlsx, dataframe_row_count, finish_sheet, finish_workbook, write_frame,
-    FrameOutcome, PlacedFrame, WorkbookOptions,
+    convert_dataframe_to_xlsx, dataframe_row_count, finish_sheet, finish_workbook,
+    table_total_rows, write_frame, FrameOutcome, PlacedFrame, WorkbookOptions,
 };
 use extract::{
     extract_cells, extract_charts, extract_checkboxes, extract_column_formats,
@@ -35,7 +35,7 @@ use extract::{
     extract_header_format, extract_hyperlinks, extract_images, extract_merged_ranges,
     extract_page_setup, extract_pivot_tables, extract_protection, extract_rich_text,
     extract_row_heights, extract_sheet_info, extract_sheet_view, extract_sparklines,
-    extract_textboxes, extract_validations,
+    extract_table_options, extract_textboxes, extract_validations,
 };
 use types::pytype_name;
 use types::ExtractedOptions;
@@ -326,6 +326,7 @@ struct RawOptions<'a, 'py> {
     page_setup: Option<&'a Bound<'py, PyAny>>,
     sheet_view: Option<&'a Bound<'py, PyAny>>,
     protection: Option<&'a Bound<'py, PyAny>>,
+    table_options: Option<&'a Bound<'py, PyAny>>,
 }
 
 /// Extract and validate all optional write parameters from Python into typed Rust structs.
@@ -435,6 +436,16 @@ fn extract_options(raw: &RawOptions<'_, '_>, sheet: Option<&str>) -> PyResult<Ex
                 extract_protection(v, &context)
             })
             .transpose()?,
+        table_options: raw
+            .table_options
+            .map(|v| {
+                let context = match sheet {
+                    Some(name) => format!("sheet '{}': table_options", name),
+                    None => "table_options".to_string(),
+                };
+                require_dict(v, "table_options").and_then(|d| extract_table_options(&d, &context))
+            })
+            .transpose()?,
     })
 }
 
@@ -484,6 +495,7 @@ impl SheetEntry<'_> {
             table_name: self.table_name.as_deref(),
             row_heights,
             constant_memory,
+            table_options_from_keyword: self.config.table_options.is_none(),
         }
     }
 }
@@ -523,7 +535,11 @@ fn reject_whole_sheet_options(
 /// cell is written: the frames may not overlap, at most one may carry the
 /// plain-range autofilter, and under `constant_memory` they are listed from top
 /// to bottom.
-fn check_frame_layout(entries: &[SheetEntry<'_>], constant_memory: bool) -> PyResult<()> {
+fn check_frame_layout(
+    entries: &[SheetEntry<'_>],
+    opts: &ExtractedOptions,
+    constant_memory: bool,
+) -> PyResult<()> {
     for (first, lead) in entries.iter().enumerate() {
         if lead.first != first {
             continue;
@@ -554,11 +570,24 @@ fn check_frame_layout(entries: &[SheetEntry<'_>], constant_memory: bool) -> PyRe
             let entry = &entries[index];
             let rows = dataframe_row_count(&entry.df)
                 .map_err(|e| errors::input_data(format!("sheet '{}': {}", entry.name, e)))?;
+            // A table's total row is part of the frame's span.
+            let total_rows = table_total_rows(
+                &entry.df,
+                constant_memory,
+                entry.header,
+                entry.table_style.as_deref(),
+                entry
+                    .config
+                    .table_options
+                    .as_ref()
+                    .or(opts.table_options.as_ref()),
+            )
+            .map_err(|e| errors::input_data(format!("sheet '{}': {}", entry.name, e)))?;
             let start = u64::from(entry.startrow);
             spans.push(FrameSpan {
                 entry: index,
                 start,
-                end: start + rows as u64 + u64::from(entry.header),
+                end: start + rows as u64 + u64::from(entry.header) + u64::from(total_rows),
             });
         }
         reject_overlapping_frames(&lead.name, &spans).map_err(errors::frame_overlap)?;
@@ -723,7 +752,7 @@ fn csv_to_xlsx(
 ///                      Emits a RuntimeWarning and disables: table_style,
 ///                      row_heights, autofit, column_widths with autofit cap, conditional_formats,
 ///                      formula_columns, merged_ranges, hyperlinks, comments, validations,
-///                      rich_text, images, checkboxes, textboxes, charts, sparklines, and cells.
+///                      rich_text, images, checkboxes, textboxes, charts, sparklines, cells and table_options.
 ///                      Plain column_widths, header_format, column_formats, pivot_tables,
 ///                      page_setup, sheet_view, protection, properties, freeze_panes,
 ///                      autofilter and tab_color remain supported.
@@ -887,9 +916,30 @@ fn csv_to_xlsx(
 ///                 format sets locked=False stay editable outside those ranges. The
 ///                 password is Excel's legacy 16-bit hash, not security: anyone with
 ///                 the file can remove it. No error message quotes a password.
+///     table_options: Settings of the Excel table table_style writes (default: None).
+///                    Needs table_style and the header row; a frame that writes no
+///                    table refuses it. Keys: total_row (a total row below the
+///                    data), columns (dict of column name or pattern, matched as
+///                    column_formats matches, to {"total_function": ...} or
+///                    {"total_label": ...}; needs total_row), banded_rows (default
+///                    True), banded_columns, first_column, last_column, autofilter
+///                    (filter buttons, default True), alt_text and alt_text_title
+///                    (at most 255 characters, an emoji counting as two; an empty
+///                    string is refused, as for total_label). total_function is
+///                    "average", "count", "count_nums", "max", "min", "std_dev",
+///                    "sum", "var" or a formula starting with "=". A total is
+///                    written as a formula whose cached result is 0 until Excel
+///                    recalculates it on opening; readers of cached values (pandas,
+///                    openpyxl with data_only=True) see 0. A sum, average, max or min
+///                    takes the format of the column's values (a date format, or the
+///                    column_formats format); a count, std_dev, var, own formula or
+///                    label stays unformatted. Frame-bound: each frame on a sheet has
+///                    its own table. constant_memory skips it with the table.
 ///
 /// Returns:
-///     Tuple of (rows, columns) written to the Excel file
+///     Tuple of (rows, columns): the header row and the data rows, without
+///     startrow and without a table's total row, and the frame's columns with
+///     any formula columns
 ///
 /// Raises:
 ///     XlsxTurboError: If the conversion fails. The subclass says what kind of
@@ -950,6 +1000,7 @@ fn csv_to_xlsx(
     sheet_view = None,
     properties = None,
     protection = None,
+    table_options = None,
 ))]
 #[allow(clippy::too_many_arguments)]
 fn df_to_xlsx<'py>(
@@ -990,6 +1041,7 @@ fn df_to_xlsx<'py>(
     sheet_view: Option<&Bound<'py, PyAny>>,
     properties: Option<&Bound<'py, PyAny>>,
     protection: Option<&Bound<'py, PyAny>>,
+    table_options: Option<&Bound<'py, PyAny>>,
 ) -> PyResult<(u32, u16)> {
     let output = OutputArg::from_py(output_path)?;
     require_supported_dataframe(df, None)?;
@@ -1022,6 +1074,7 @@ fn df_to_xlsx<'py>(
             page_setup,
             sheet_view,
             protection,
+            table_options,
         },
         Some(sheet_name),
     )?;
@@ -1090,6 +1143,7 @@ fn df_to_xlsx<'py>(
         table_name: table_name.as_deref(),
         row_heights: row_heights.as_ref(),
         constant_memory,
+        table_options_from_keyword: false,
     };
 
     let mut buffer = Vec::new();
@@ -1129,13 +1183,14 @@ fn version() -> &'static str {
 ///             Several tuples may name the same sheet: each writes its frame at
 ///             its own startrow. The frames may not overlap, and the first tuple
 ///             for a sheet sets autofit, freeze_panes, tab_color, column_widths,
-///             row_heights, page_setup, sheet_view and protection.
+///             row_heights, page_setup, sheet_view and protection; each tuple has
+///             its own table_options.
 ///             Options dict keys: header, autofit, table_style, freeze_panes,
 ///             autofilter, tab_color, column_widths, row_heights, table_name, header_format, column_formats,
 ///             conditional_formats, formula_columns, merged_ranges, hyperlinks,
 ///             comments, validations, rich_text, images, checkboxes, textboxes, charts,
 ///             sparklines, pivot_tables, cells, startrow, page_setup, sheet_view,
-///             protection
+///             protection, table_options
 ///     output_path: Path for the output XLSX file, or a binary file-like
 ///         object (io.BytesIO, a file opened 'wb') to write the workbook into
 ///     header: Include column names as header row (default: True)
@@ -1172,7 +1227,7 @@ fn version() -> &'static str {
 ///                      Emits a RuntimeWarning and disables: table_style,
 ///                      row_heights, autofit, column_widths with autofit cap, conditional_formats,
 ///                      formula_columns, merged_ranges, hyperlinks, comments, validations,
-///                      rich_text, images, checkboxes, textboxes, charts, sparklines, and cells.
+///                      rich_text, images, checkboxes, textboxes, charts, sparklines, cells and table_options.
 ///                      Plain column_widths, header_format, column_formats, pivot_tables,
 ///                      page_setup, sheet_view, protection, properties, freeze_panes,
 ///                      autofilter and tab_color remain supported.
@@ -1315,10 +1370,31 @@ fn version() -> &'static str {
 ///                 format sets locked=False stay editable outside those ranges. The
 ///                 password is Excel's legacy 16-bit hash, not security: anyone with
 ///                 the file can remove it. No error message quotes a password.
+///     table_options: Settings of the Excel table table_style writes (default: None).
+///                    Needs table_style and the header row; a frame that writes no
+///                    table refuses it. Keys: total_row (a total row below the
+///                    data), columns (dict of column name or pattern, matched as
+///                    column_formats matches, to {"total_function": ...} or
+///                    {"total_label": ...}; needs total_row), banded_rows (default
+///                    True), banded_columns, first_column, last_column, autofilter
+///                    (filter buttons, default True), alt_text and alt_text_title
+///                    (at most 255 characters, an emoji counting as two; an empty
+///                    string is refused, as for total_label). total_function is
+///                    "average", "count", "count_nums", "max", "min", "std_dev",
+///                    "sum", "var" or a formula starting with "=". A total is
+///                    written as a formula whose cached result is 0 until Excel
+///                    recalculates it on opening; readers of cached values (pandas,
+///                    openpyxl with data_only=True) see 0. A sum, average, max or min
+///                    takes the format of the column's values (a date format, or the
+///                    column_formats format); a count, std_dev, var, own formula or
+///                    label stays unformatted. Frame-bound: each frame on a sheet has
+///                    its own table. constant_memory skips it with the table.
 ///
 /// Returns:
 ///     List of (rows, columns) tuples, one per entry of sheets (two entries
-///     that name one sheet give two tuples)
+///     that name one sheet give two tuples), each counted as df_to_xlsx counts
+///     it: the header row and the data rows, without startrow and without a
+///     table's total row, and the frame's columns with any formula columns
 ///
 /// Raises:
 ///     XlsxTurboError: If the conversion fails. The subclass says what kind of
@@ -1380,6 +1456,7 @@ fn version() -> &'static str {
     sheet_view = None,
     properties = None,
     protection = None,
+    table_options = None,
 ))]
 #[allow(clippy::too_many_arguments)]
 fn dfs_to_xlsx<'py>(
@@ -1419,6 +1496,7 @@ fn dfs_to_xlsx<'py>(
     sheet_view: Option<&Bound<'py, PyAny>>,
     properties: Option<&Bound<'py, PyAny>>,
     protection: Option<&Bound<'py, PyAny>>,
+    table_options: Option<&Bound<'py, PyAny>>,
 ) -> PyResult<Vec<(u32, u16)>> {
     let output = OutputArg::from_py(output_path)?;
     if sheets.is_empty() {
@@ -1459,6 +1537,7 @@ fn dfs_to_xlsx<'py>(
             page_setup,
             sheet_view,
             protection,
+            table_options,
         },
         None,
     )?;
@@ -1575,7 +1654,7 @@ fn dfs_to_xlsx<'py>(
         }
     }
 
-    check_frame_layout(&entries, constant_memory)?;
+    check_frame_layout(&entries, &opts, constant_memory)?;
 
     // Merge per-sheet complex options with global defaults (references, no
     // cloning needed). A second or later frame on a sheet keeps the frame-bound
@@ -1634,6 +1713,23 @@ fn dfs_to_xlsx<'py>(
         }
     }
 
+    // Every cell write of each sheet, by its first entry, for the sheets where a
+    // table has a total row: a write into that row is refused.
+    let mut sheet_writes: HashMap<usize, Vec<apply::CellWriteSpan<'_>>> = HashMap::new();
+    if !constant_memory
+        && effective.iter().any(|o| {
+            o.table_options
+                .is_some_and(types::TableOptions::has_total_row)
+        })
+    {
+        for (entry, options) in entries.iter().zip(&effective) {
+            sheet_writes
+                .entry(entry.first)
+                .or_default()
+                .extend(apply::cell_writes(&entry.name, options));
+        }
+    }
+
     let write_config = |index: usize| {
         let entry = &entries[index];
         let sheet_row_heights = entry.config.row_heights.as_ref().or(row_heights.as_ref());
@@ -1674,6 +1770,7 @@ fn dfs_to_xlsx<'py>(
             &config,
             &effective[index],
             edits.map_or(&[], Vec::as_slice),
+            sheet_writes.get(&entry.first).map_or(&[], Vec::as_slice),
         )
         .map_err(in_sheet)?;
         stats.push((frame.rows, frame.total_cols));

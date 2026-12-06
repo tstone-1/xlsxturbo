@@ -159,3 +159,130 @@ Tabs, carriage returns, other control characters and text of the form `_x000D_` 
 written into the table as Excel writes them. Up to 1.13.2 they were refused here too.
 
 The same column name is written as it is on a sheet without a table.
+
+## Total row, banding and filter buttons
+
+`table_options` sets up the table that `table_style` writes: a total row below the data,
+the banding, the highlighted first and last column, the filter buttons and the alt text.
+Every key is optional, and a key left out keeps Excel's default.
+
+```python
+import xlsxturbo
+import pandas as pd
+
+df = pd.DataFrame({
+    'Product': ['Widget A', 'Widget B', 'Widget C'],
+    'Q1': [100, 75, 50],
+    'Q2': [120, 80, 40],
+})
+
+xlsxturbo.df_to_xlsx(df, "report.xlsx",
+    table_style="Medium9",
+    table_options={
+        "total_row": True,
+        "columns": {
+            "Product": {"total_label": "Total"},
+            "Q*": {"total_function": "sum"},   # a pattern, as in column_formats
+        },
+        "banded_columns": True,
+    },
+)
+```
+
+| Key | Type | Default | Effect |
+|-----|------|---------|--------|
+| `total_row` | bool | `False` | A total row below the data, inside the table |
+| `columns` | dict | not set | Column name or pattern mapped to `{"total_function": ...}` or `{"total_label": ...}`; needs `total_row` |
+| `banded_rows` | bool | `True` | Alternate row shading |
+| `banded_columns` | bool | `False` | Alternate column shading |
+| `first_column` | bool | `False` | Highlight the first column |
+| `last_column` | bool | `False` | Highlight the last column |
+| `autofilter` | bool | `True` | Filter buttons in the header row |
+| `alt_text` | str | not set | Alternative text for screen readers, at most 255 characters |
+| `alt_text_title` | str | not set | Title of the alternative text, at most 255 characters |
+
+A text (`alt_text`, `alt_text_title`, `total_label`) holds at most 255 characters; a
+character outside the Basic Multilingual Plane, such as an emoji, counts as two, as Excel
+counts it. An empty string writes nothing and is refused: leave the key out instead.
+
+The keys of `columns` are matched against the frame's column names as `column_formats`
+matches them: an exact name, or `'prefix*'`, `'*suffix'` and `'*contains*'`. The first
+key that matches a column decides it, and a key that matches no column is refused.
+Formula columns from `formula_columns` sit beside the table, not in it, so they take no
+total.
+
+`total_function` is one of `'average'`, `'count'`, `'count_nums'`, `'max'`, `'min'`,
+`'std_dev'`, `'sum'` and `'var'`, which Excel writes as `SUBTOTAL` formulas that skip
+rows hidden by the filter, or a formula of your own starting with `=`. `total_label`
+puts text in the total row instead; one column takes one of the two. In a formula of your
+own, an `@` is refused outside a string and a quoted sheet name (`'my@sheet'!A1` is
+taken); for an `@` in a column name write `'@`, as below.
+
+```python
+xlsxturbo.df_to_xlsx(df, "report.xlsx",
+    table_style="Medium9",
+    table_options={
+        "total_row": True,
+        "columns": {"Q1": {"total_function": "=SUM([Q1])/COUNT([Q1])"}},
+    },
+)
+```
+
+A total is a formula, and the file carries 0 as its cached result. Excel calculates it
+when it opens the workbook; a program that reads the cached values instead, such as
+`pandas.read_excel` or openpyxl with `data_only=True`, sees 0.
+
+A `'sum'`, `'average'`, `'max'` or `'min'` total is in the unit of its column, so its cell
+takes the format the column's values carry: the date or datetime format the library gives
+a date column, or the format from `column_formats`, so a sum of a currency column shows as
+currency and the latest of a date column as a date. A `'count'`, `'count_nums'`,
+`'std_dev'` or `'var'` total, a formula of your own and a label stay unformatted: a count
+of dates is not a date. A column whose values mix numbers, dates and datetimes has no one
+format, and its total stays unformatted too.
+
+The writer builds each named function's formula from the column header and escapes
+`'`, `#`, `[` and `]` in it, but not `@`, which is special in a structured reference
+(`[@Q1]` means "this row of Q1"). A named function on a column whose header holds `@` is
+therefore refused; give the formula yourself, with `'@` for the `@`:
+
+```python
+at = pd.DataFrame({"cost@site": [5, 7]})
+xlsxturbo.df_to_xlsx(at, "report.xlsx",
+    table_style="Medium9",
+    table_options={
+        "total_row": True,
+        "columns": {"cost@site": {"total_function": "=SUBTOTAL(109,[cost'@site])"}},
+    },
+)
+```
+
+The total row is one more row of the sheet. The next frame on the same sheet has to start
+below it, a cell write into it (`cells`, `merged_ranges`, `hyperlinks`, ...) is refused
+because the table writes that row itself, and a pivot table built from the frame takes
+the data rows above it. The `(rows, columns)` a call returns counts the header row and the
+data rows, without `startrow` and without the total row, and the frame's columns with any
+formula columns.
+
+`table_options` needs a table. Without `table_style`, or with `header=False`, no table is
+written and the option is refused rather than ignored:
+
+```python
+xlsxturbo.df_to_xlsx(df, "report.xlsx", table_options={"total_row": True})
+# ConfigurationError: table_options sets up the Excel table of the frame, and table_style is not set
+```
+
+A frame with no data rows writes no table either; there `table_options` is still
+validated, a `columns` key that matches no column included, and nothing is written, as
+`table_style` writes nothing. With `constant_memory=True` both are skipped and
+named in the `RuntimeWarning`. Each frame has its own table, so in `dfs_to_xlsx` every
+entry takes its own `table_options`, and `'table_options': {}` in an entry's options
+switches the workbook-wide one off for that entry, for example on a sheet without
+`table_style`.
+
+`autofilter=False` removes the filter buttons. The sheet-level `autofilter=True` still
+cannot be combined with `table_style`, since a table has its own buttons. Without them,
+an autofit capped by `column_widths={'_all': ...}` leaves out the room it otherwise adds
+beside each header for the button.
+
+A table without a header row is not offered: with `header=False` no table is written at
+all, so a table option for it would be a second way to say the same thing.

@@ -324,6 +324,65 @@ pub(crate) struct SheetProtection {
     pub(crate) unprotected_ranges: Vec<UnprotectedRange>,
 }
 
+/// The function of one total-row cell: Excel's eight `SUBTOTAL` choices, or a
+/// formula of the caller's own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum TotalFunction {
+    Average,
+    Count,
+    CountNumbers,
+    Max,
+    Min,
+    Sum,
+    StdDev,
+    Var,
+    /// The formula as given, leading `=` included; checked at extract time.
+    Custom(String),
+}
+
+/// What the total row shows under one column: a function or a label, never
+/// both (the writer puts the label in the cell and leaves the table part
+/// naming both for a custom function, without a word).
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct TableColumnTotal {
+    pub(crate) function: Option<TotalFunction>,
+    pub(crate) label: Option<String>,
+}
+
+/// The Excel table of one frame: the `table_options` option, validated at
+/// extract time. `None` everywhere and no column is "not set", which leaves
+/// the table exactly as `table_style` writes it.
+///
+/// A frame-bound option: each frame on a sheet has its own table. Without a
+/// table (no `table_style`, or `header=False`) a set `table_options` is refused
+/// in `write_frame`; `constant_memory` skips it with the table.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct TableOptions {
+    pub(crate) total_row: Option<bool>,
+    pub(crate) banded_rows: Option<bool>,
+    pub(crate) banded_columns: Option<bool>,
+    pub(crate) first_column: Option<bool>,
+    pub(crate) last_column: Option<bool>,
+    pub(crate) autofilter: Option<bool>,
+    pub(crate) alt_text: Option<String>,
+    pub(crate) alt_text_title: Option<String>,
+    /// Column name or pattern -> its total, in the caller's order; the first
+    /// key that matches a column decides it, as in `column_formats`.
+    pub(crate) columns: IndexMap<String, TableColumnTotal>,
+}
+
+impl TableOptions {
+    /// Whether the table gets a total row.
+    pub(crate) fn has_total_row(&self) -> bool {
+        self.total_row == Some(true)
+    }
+
+    /// Whether the table shows filter buttons; Excel's default is yes.
+    pub(crate) fn has_filter_buttons(&self) -> bool {
+        self.autofilter != Some(false)
+    }
+}
+
 /// Type alias for conditional format configs: column/pattern -> list of format config dicts
 pub(crate) type ConditionalFormatConfigs = IndexMap<String, Vec<HashMap<String, Py<PyAny>>>>;
 
@@ -901,6 +960,7 @@ pub(crate) struct SheetConfig {
     pub(crate) page_setup: Option<PageSetup>,
     pub(crate) sheet_view: Option<SheetView>,
     pub(crate) protection: Option<SheetProtection>,
+    pub(crate) table_options: Option<TableOptions>,
 }
 
 /// Where a sheet's panes are frozen.
@@ -948,6 +1008,9 @@ pub(crate) struct WriteConfig<'a> {
     pub(crate) table_name: Option<&'a str>,
     pub(crate) row_heights: Option<&'a HashMap<u32, f64>>,
     pub(crate) constant_memory: bool,
+    /// The frame's `table_options` is `dfs_to_xlsx`'s workbook-wide keyword,
+    /// not its sheet's own: a refusal then names the switch for one sheet.
+    pub(crate) table_options_from_keyword: bool,
 }
 
 /// Minimal "is this collection empty" trait so `present_complex_options` can
@@ -1000,6 +1063,13 @@ impl ComplexOptionValue for SheetView {
 impl ComplexOptionValue for SheetProtection {
     fn is_empty_value(&self) -> bool {
         !self.on
+    }
+}
+
+/// A `table_options` with no key set, the empty dict included, sets nothing.
+impl ComplexOptionValue for TableOptions {
+    fn is_empty_value(&self) -> bool {
+        *self == TableOptions::default()
     }
 }
 
@@ -1100,6 +1170,7 @@ define_options! {
     page_setup: PageSetup,
     sheet_view: SheetView,
     protection: SheetProtection,
+    table_options: TableOptions,
 }
 
 /// The complex options addressed by an absolute cell reference. On a sheet that
@@ -1130,6 +1201,7 @@ pub(crate) const FRAME_BOUND_OPTIONS: &[&str] = &[
     "conditional_formats",
     "formula_columns",
     "validations",
+    "table_options",
 ];
 
 /// The complex options that describe a whole sheet. The first entry for a sheet

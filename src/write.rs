@@ -57,6 +57,37 @@ impl CellFormat {
     }
 }
 
+/// What [`write_py_value_with_format`] wrote a value as, for the total row of a
+/// table, whose cell takes the format of its column's values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WrittenAs {
+    /// A number, with the cell format's own number format.
+    Number,
+    /// A date, with the date variant of the cell format.
+    Date,
+    /// A datetime, with the datetime variant of the cell format.
+    DateTime,
+    /// Anything else: text, a bool, an empty cell.
+    Other,
+}
+
+impl WrittenAs {
+    /// The format a cell written as `self` carries, or `None` for no format:
+    /// the same choice [`write_py_value_with_format`] makes.
+    pub(crate) fn format<'a>(
+        self,
+        cell_format: Option<&'a CellFormat>,
+        date_format: &'a Format,
+        datetime_format: &'a Format,
+    ) -> Option<&'a Format> {
+        match self {
+            WrittenAs::Date => Some(cell_format.map_or(date_format, |f| &f.date)),
+            WrittenAs::DateTime => Some(cell_format.map_or(datetime_format, |f| &f.datetime)),
+            WrittenAs::Number | WrittenAs::Other => cell_format.map(|f| &f.value),
+        }
+    }
+}
+
 /// Write a string to a cell, applying column format if provided.
 fn write_str(
     worksheet: &mut Worksheet,
@@ -246,40 +277,43 @@ pub(crate) fn write_py_value_with_format(
     date_format: &Format,
     datetime_format: &Format,
     cell_format: Option<&CellFormat>,
-) -> Result<(), String> {
+) -> Result<WrittenAs, String> {
     let column_format = cell_format.map(|f| &f.value);
     let date_format = cell_format.map_or(date_format, |f| &f.date);
     let datetime_format = cell_format.map_or(datetime_format, |f| &f.datetime);
 
     // Check for None first.
     if value.is_none() {
-        return write_str(worksheet, row, col, "", column_format);
+        return write_str(worksheet, row, col, "", column_format).map(|()| WrittenAs::Other);
     }
 
     // Boolean first (before int, since bool is subclass of int in Python).
     if let Ok(b) = value.cast::<PyBool>() {
-        return write_bool(worksheet, row, col, b.is_true(), column_format);
+        return write_bool(worksheet, row, col, b.is_true(), column_format)
+            .map(|()| WrittenAs::Other);
     }
 
     if let Ok(i) = value.cast::<PyInt>() {
         if let Ok(val) = i.extract::<i64>() {
-            return write_int(worksheet, row, col, val, column_format);
+            return write_int(worksheet, row, col, val, column_format).map(|()| WrittenAs::Number);
         }
         let s = i
             .str()
             .map_err(|e| format!("Failed to convert Python int to string: {}", e))?
             .to_string();
-        return write_str(worksheet, row, col, s, column_format);
+        return write_str(worksheet, row, col, s, column_format).map(|()| WrittenAs::Other);
     }
 
     if let Ok(f) = value.cast::<PyFloat>() {
         if let Ok(val) = f.extract::<f64>() {
-            return write_float(worksheet, row, col, val, column_format);
+            return write_float(worksheet, row, col, val, column_format)
+                .map(|()| WrittenAs::Number);
         }
     }
 
     if let Ok(s) = value.cast::<PyString>() {
-        return write_str(worksheet, row, col, s.to_string(), column_format);
+        return write_str(worksheet, row, col, s.to_string(), column_format)
+            .map(|()| WrittenAs::Other);
     }
 
     let type_name = value
@@ -289,7 +323,7 @@ pub(crate) fn write_py_value_with_format(
         .to_string();
 
     if type_name == "NAType" || type_name == "NaTType" {
-        return write_str(worksheet, row, col, "", column_format);
+        return write_str(worksheet, row, col, "", column_format).map(|()| WrittenAs::Other);
     }
 
     // numpy scalar bool. Checked after the `PyBool` cast above (which only
@@ -299,7 +333,7 @@ pub(crate) fn write_py_value_with_format(
     // "bool_" on numpy 1.x and "bool" on numpy 2.x.
     if type_name == "bool_" || type_name == "bool" {
         if let Ok(val) = value.extract::<bool>() {
-            return write_bool(worksheet, row, col, val, column_format);
+            return write_bool(worksheet, row, col, val, column_format).map(|()| WrittenAs::Other);
         }
     }
 
@@ -314,11 +348,11 @@ pub(crate) fn write_py_value_with_format(
             .extract::<&str>()
             .map_err(|e| format!("Failed to read numpy datetime64: {}", e))?;
         if iso == "NaT" {
-            return write_str(worksheet, row, col, "", column_format);
+            return write_str(worksheet, row, col, "", column_format).map(|()| WrittenAs::Other);
         }
         let year = iso.split('-').next().and_then(|s| s.parse::<u16>().ok());
         if !year.is_some_and(|y| (1900..=9999).contains(&y)) {
-            return write_str(worksheet, row, col, iso, column_format);
+            return write_str(worksheet, row, col, iso, column_format).map(|()| WrittenAs::Other);
         }
 
         let us_since_epoch: i64 = value
@@ -335,9 +369,10 @@ pub(crate) fn write_py_value_with_format(
             .ok_or_else(|| format!("Invalid numpy datetime64 timestamp: {}", us_since_epoch))?;
         let excel_dt = naive_datetime_to_excel(dt);
         if !is_excel_date_serial(excel_dt) {
-            return write_str(worksheet, row, col, iso, column_format);
+            return write_str(worksheet, row, col, iso, column_format).map(|()| WrittenAs::Other);
         }
-        return write_num(worksheet, row, col, excel_dt, Some(datetime_format));
+        return write_num(worksheet, row, col, excel_dt, Some(datetime_format))
+            .map(|()| WrittenAs::DateTime);
     }
 
     // A frame whose columns are all timedeltas reaches here as numpy
@@ -355,7 +390,7 @@ pub(crate) fn write_py_value_with_format(
             .and_then(|v| v.extract())
             .map_err(|e| format!("Failed to convert numpy timedelta64 scalar: {}", e))?;
         if ticks == i64::MIN {
-            return write_str(worksheet, row, col, "", column_format);
+            return write_str(worksheet, row, col, "", column_format).map(|()| WrittenAs::Other);
         }
     }
 
@@ -409,9 +444,11 @@ pub(crate) fn write_py_value_with_format(
         let dt = NaiveDateTime::new(date, time);
         let excel_dt = naive_datetime_to_excel(dt);
         if !is_excel_date_serial(excel_dt) {
-            return write_scalar_as_text(worksheet, row, col, value, column_format, "datetime");
+            return write_scalar_as_text(worksheet, row, col, value, column_format, "datetime")
+                .map(|()| WrittenAs::Other);
         }
-        return write_num(worksheet, row, col, excel_dt, Some(datetime_format));
+        return write_num(worksheet, row, col, excel_dt, Some(datetime_format))
+            .map(|()| WrittenAs::DateTime);
     }
 
     // Typed check first, same rationale as the datetime branch above; this
@@ -425,18 +462,20 @@ pub(crate) fn write_py_value_with_format(
             .ok_or_else(|| format!("Invalid date: year={}, month={}, day={}", year, month, day))?;
         let excel_date = naive_date_to_excel(date);
         if !is_excel_date_serial(excel_date) {
-            return write_scalar_as_text(worksheet, row, col, value, column_format, "date");
+            return write_scalar_as_text(worksheet, row, col, value, column_format, "date")
+                .map(|()| WrittenAs::Other);
         }
-        return write_num(worksheet, row, col, excel_date, Some(date_format));
+        return write_num(worksheet, row, col, excel_date, Some(date_format))
+            .map(|()| WrittenAs::Date);
     }
 
     // numpy scalar int (before f64 to avoid precision loss).
     if let Ok(val) = value.extract::<i64>() {
-        return write_int(worksheet, row, col, val, column_format);
+        return write_int(worksheet, row, col, val, column_format).map(|()| WrittenAs::Number);
     }
 
     if let Ok(val) = value.extract::<u64>() {
-        return write_uint(worksheet, row, col, val, column_format);
+        return write_uint(worksheet, row, col, val, column_format).map(|()| WrittenAs::Number);
     }
 
     // NumPy complex scalars implement float() by discarding the imaginary part.
@@ -449,19 +488,20 @@ pub(crate) fn write_py_value_with_format(
             .and_then(|kind| kind.extract::<String>())
             .is_ok_and(|kind| kind == "c")
     {
-        return write_scalar_as_text(worksheet, row, col, value, column_format, "complex value");
+        return write_scalar_as_text(worksheet, row, col, value, column_format, "complex value")
+            .map(|()| WrittenAs::Other);
     }
 
     // numpy scalar float.
     if let Ok(val) = value.extract::<f64>() {
-        return write_float(worksheet, row, col, val, column_format);
+        return write_float(worksheet, row, col, val, column_format).map(|()| WrittenAs::Number);
     }
 
     let s = value
         .str()
         .map_err(|e| format!("Failed to convert value to string: {}", e))?
         .to_string();
-    write_str(worksheet, row, col, s, column_format)
+    write_str(worksheet, row, col, s, column_format).map(|()| WrittenAs::Other)
 }
 
 #[cfg(test)]

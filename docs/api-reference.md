@@ -25,7 +25,8 @@ Writes one pandas or polars DataFrame to one worksheet.
 - **`output_path`** — `str`, `os.PathLike`, or a binary file-like object such as
   `io.BytesIO`. See [Writing to memory](dataframe-export.md#writing-to-memory-instead-of-a-file).
 - **returns** `tuple[int, int]` — the number of rows and columns written, the header
-  row included when `header=True`.
+  row included when `header=True`. `startrow` and a table's total row are not counted;
+  formula columns are.
 
 Everything else is a keyword argument. See [DataFrame export](dataframe-export.md).
 
@@ -40,8 +41,8 @@ sheet share it: see [Several frames on one sheet](multi-sheet-workbooks.md#sever
   the recommended form and the one the type stubs describe.
 - **`output_path`** — `str`, `os.PathLike`, or a binary file-like object such as
   `io.BytesIO`. See [Writing to memory](dataframe-export.md#writing-to-memory-instead-of-a-file).
-- **returns** `list[tuple[int, int]]` — one `(rows, cols)` pair per sheet, in the order
-  the sheets were given.
+- **returns** `list[tuple[int, int]]` — one `(rows, cols)` pair per entry of `sheets`,
+  in the order given, each counted as `df_to_xlsx` counts it.
 
 Top-level keyword arguments become the default for every sheet. Not every option is
 overridable per sheet; the capability matrix has the exact set. See
@@ -180,7 +181,7 @@ usually answers the question faster than the stub does:
 | List of cell/link tuples | `hyperlinks` | Each tuple starts with a cell reference |
 | Row-keyed mapping | `row_heights` | Row index |
 | Format dictionary | `header_format`, and the nested `format` key in many options | Format property names |
-| Settings dictionary | `page_setup`, `sheet_view`, `properties`, `protection` | Setting names such as `orientation`, `margins`, `zoom` or `title`; `protection` also takes `True` |
+| Settings dictionary | `page_setup`, `sheet_view`, `properties`, `protection`, `table_options` | Setting names such as `orientation`, `margins`, `zoom`, `title` or `total_row`; `protection` also takes `True` |
 
 Two rules hold across all of them:
 

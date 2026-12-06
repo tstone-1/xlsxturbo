@@ -137,6 +137,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `tip`, `text_link` (show a cell's value), `object_movement`, and `strikethrough` in `font`.
 - Comments: `visible`, `width`, `height`, `font_name`, `font_size`, `bg_color`,
   `show_author_prefix` and `alt_text`.
+- `table_options`: a new keyword argument of `df_to_xlsx` and `dfs_to_xlsx`, and a
+  per-sheet option, for the Excel table that `table_style` writes: `total_row`, with
+  `columns` mapping a column name or pattern to a `total_function` (`average`, `count`,
+  `count_nums`, `max`, `min`, `std_dev`, `sum`, `var`, or a formula starting with `=`) or
+  a `total_label`; `banded_rows`, `banded_columns`, `first_column`, `last_column`,
+  `autofilter` (a table without filter buttons) and `alt_text` / `alt_text_title`. It
+  needs a table: without `table_style`, or with `header=False`, it is refused rather than
+  ignored. The total row is counted wherever the frame's extent matters: the next frame
+  on the sheet, the room below `startrow`, the capped autofit, and pivot tables, whose
+  source stops above it; a cell write into it is refused. The `(rows, columns)` a call
+  returns does not count the total row. A total is a formula with a cached result of 0,
+  which Excel recalculates on opening. A `sum`, `average`, `max` or `min` total takes the
+  format of the column's values, so a total of a date column shows a date and a total of a
+  `column_formats` currency column shows currency; a count, `std_dev`, `var`, a formula of
+  your own and a label stay unformatted. A named function on a column whose header holds
+  `@` is refused, since the writer does not escape it; in a formula of your own an `@` is
+  taken only in a string, a quoted sheet name or escaped as `'@`. An empty `total_label`,
+  `alt_text` or `alt_text_title` is refused. Each frame has its own table, so the option is
+  set per entry, and `'table_options': {}` in an entry's options switches the
+  workbook-wide one off for it; `constant_memory=True` skips it with the table. The shapes are `TableOptions`, `TableColumnOptions` and `TableTotalFunction` in
+  `xlsxturbo.types`.
 - Hyperlinks: an entry may be a dict `{'cell', 'url', 'text', 'tip', 'format'}`, adding a
   screen tip and a cell format. Tuples are unchanged and the two forms can be mixed.
 - Sparklines: `show_empty_cells_as` (`gaps`, `zero` or `connected`), with the names of the

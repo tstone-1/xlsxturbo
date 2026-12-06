@@ -30,7 +30,7 @@ xlsxturbo.dfs_to_xlsx([
 ```
 
 **Note:** Constant memory mode emits a `RuntimeWarning` and disables some features that require random access:
-- `table_style` (Excel tables)
+- `table_style` (Excel tables), and `table_options` with them
 - `row_heights`
 - `autofit`
 - `conditional_formats`

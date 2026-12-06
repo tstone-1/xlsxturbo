@@ -9,7 +9,8 @@ use crate::types::{
     CheckboxConfig, Comment, ConditionalFormatConfigs, CustomPropertyValue, DocumentProperties,
     FreezePanes, Hyperlink, ImageConfig, MergedRange, PageSetup, PageView, PivotTableConfig,
     RichTextSegment, SheetConfig, SheetProtection, SheetView, SheetVisibility, SparklineConfig,
-    TextboxConfig, UnprotectedRange, UtcSecond, ValidationConfig,
+    TableColumnTotal, TableOptions, TextboxConfig, TotalFunction, UnprotectedRange, UtcSecond,
+    ValidationConfig,
 };
 use indexmap::IndexMap;
 use pyo3::prelude::*;
@@ -45,6 +46,7 @@ const SHEET_OPTION_NAMES: &[&str] = &[
     "page_setup",
     "sheet_view",
     "protection",
+    "table_options",
 ];
 
 /// Helper: extract a nested option value, classifying a conversion failure as a
@@ -391,6 +393,17 @@ pub(crate) fn extract_sheet_info<'py>(
         if let Some(val) = opts.get_item("protection")?.filter(|v| !v.is_none()) {
             let context = format!("sheets[{}] ('{}'): protection", index, sheet_name);
             config.protection = Some(extract_protection(&val, &context)?);
+        }
+        if let Some(val) = opts.get_item("table_options")?.filter(|v| !v.is_none()) {
+            let context = format!("sheets[{}] ('{}'): table_options", index, sheet_name);
+            let dict = mapping_as_dict(&val)?.ok_or_else(|| {
+                crate::errors::configuration_type(format!(
+                    "{} must be a dict, got {}",
+                    context,
+                    pytype_name(&val)
+                ))
+            })?;
+            config.table_options = Some(extract_table_options(&dict, &context)?);
         }
 
         config
@@ -3102,6 +3115,279 @@ pub(crate) fn extract_protection(
         .iter()
         .any(|key| matches!(dict.get_item(key), Ok(Some(v)) if !v.is_none()));
     Ok(protection)
+}
+
+/// The keys `table_options` accepts.
+const TABLE_OPTIONS_KEYS: &[&str] = &[
+    "total_row",
+    "columns",
+    "banded_rows",
+    "banded_columns",
+    "first_column",
+    "last_column",
+    "autofilter",
+    "alt_text",
+    "alt_text_title",
+];
+
+/// The keys of one entry of `table_options['columns']`.
+const TABLE_COLUMN_KEYS: &[&str] = &["total_function", "total_label"];
+
+/// The names of Excel's total-row functions, in the order messages list them.
+const TOTAL_FUNCTION_NAMES: &[(&str, TotalFunction)] = &[
+    ("average", TotalFunction::Average),
+    ("count", TotalFunction::Count),
+    ("count_nums", TotalFunction::CountNumbers),
+    ("max", TotalFunction::Max),
+    ("min", TotalFunction::Min),
+    ("std_dev", TotalFunction::StdDev),
+    ("sum", TotalFunction::Sum),
+    ("var", TotalFunction::Var),
+];
+
+/// The longest text `table_options` writes as a label or an alt text, in
+/// UTF-16 units: a table column name's limit. A refusal can be lifted later.
+const MAX_TABLE_TEXT_LEN: usize = 255;
+
+/// The longest formula Excel takes, in characters.
+const MAX_FORMULA_LEN: usize = 8192;
+
+/// A text of `table_options`: a total label or an alt text.
+///
+/// The writer puts each into an XML attribute (and a label into its cell as
+/// well). Whether Excel matches a label whose cell and attribute carry a
+/// control character or an `_xHHHH_` escape is unproven, and the writer does
+/// not escape `_xHHHH_` in the alt texts at all, so both are refused.
+fn table_text(value: &Bound<'_, PyAny>, context: &str, label: &str) -> PyResult<String> {
+    let text = option_text(value, context, label)?;
+    // An empty text writes nothing, and a value once accepted cannot be
+    // withdrawn: leaving the key out says the same.
+    if text.is_empty() {
+        return Err(crate::errors::configuration(format!(
+            "{}: {} is an empty string, which writes nothing: leave the key out",
+            context, label
+        )));
+    }
+    if let Some(c) = forbidden_property_char(&text, false) {
+        let what = if c < ' ' {
+            format!("the control character U+{:04X}", u32::from(c))
+        } else {
+            format!("U+{:04X}, a character XML does not allow", u32::from(c))
+        };
+        return Err(crate::errors::configuration(format!(
+            "{}: {} contains {}, which a table cannot hold",
+            context, label, what
+        )));
+    }
+    if holds_excel_escape(&text) {
+        return Err(crate::errors::configuration(format!(
+            "{}: {} holds '_x' with four hex digits and '_', which Excel reads as an escaped \
+             character",
+            context, label
+        )));
+    }
+    let units = text.encode_utf16().count();
+    if units > MAX_TABLE_TEXT_LEN {
+        return Err(crate::errors::configuration(format!(
+            "{}: {} is {} characters long, counting a character outside the Basic Multilingual \
+             Plane, such as an emoji, as two, and a table takes at most {}",
+            context, label, units, MAX_TABLE_TEXT_LEN
+        )));
+    }
+    Ok(text)
+}
+
+/// The first `@` of a formula that is an operator, if any: outside a string
+/// literal, outside a quoted sheet name and not escaped with `'` inside a
+/// structured reference.
+///
+/// The writer copies a total-row formula as given, while a table's own
+/// formulas are stored with `[#This Row]` where Excel shows `@`, so such a
+/// formula would reach the file in a form Excel does not write. An `@` in a
+/// quoted sheet name (`'my@sheet'!A1`) is part of the name: the writer neither
+/// expands nor escapes it there, and the formula reaches the file unchanged.
+///
+/// Three quoting rules apply: `"..."` is a string, with `""` for a quote;
+/// outside brackets `'...'` is a sheet name, with `''` for a quote; inside
+/// brackets `'` escapes the one character after it.
+fn unescaped_at_sign(formula: &str) -> Option<usize> {
+    let mut in_string = false;
+    let mut in_sheet_name = false;
+    let mut bracket_depth = 0usize;
+    let mut chars = formula.char_indices().peekable();
+    while let Some((index, c)) = chars.next() {
+        if in_string {
+            // `""` toggles twice, which is the escaped quote.
+            in_string = c != '"';
+        } else if in_sheet_name {
+            if c == '\'' {
+                if chars.peek().is_some_and(|&(_, next)| next == '\'') {
+                    chars.next();
+                } else {
+                    in_sheet_name = false;
+                }
+            }
+        } else if bracket_depth > 0 {
+            match c {
+                '\'' => {
+                    chars.next();
+                }
+                '[' => bracket_depth += 1,
+                ']' => bracket_depth -= 1,
+                '@' => return Some(index),
+                _ => {}
+            }
+        } else {
+            match c {
+                '"' => in_string = true,
+                '\'' => in_sheet_name = true,
+                '[' => bracket_depth = 1,
+                '@' => return Some(index),
+                _ => {}
+            }
+        }
+    }
+    None
+}
+
+/// The `total_function` of one column: a function name, or a formula that
+/// starts with `=`. An unknown name is refused rather than taken as a formula.
+fn total_function(value: &Bound<'_, PyAny>, context: &str) -> PyResult<TotalFunction> {
+    let text = option_text(value, context, "'total_function'")?;
+    if let Some((_, function)) = TOTAL_FUNCTION_NAMES.iter().find(|(name, _)| *name == text) {
+        return Ok(function.clone());
+    }
+    let Some(body) = text.strip_prefix('=') else {
+        let names: Vec<String> = TOTAL_FUNCTION_NAMES
+            .iter()
+            .map(|(name, _)| format!("'{}'", name))
+            .collect();
+        return Err(crate::errors::configuration(format!(
+            "{}: 'total_function' must be one of {} or a formula starting with '=', got '{}'",
+            context,
+            names.join(", "),
+            text
+        )));
+    };
+    if body.trim().is_empty() {
+        return Err(crate::errors::configuration(format!(
+            "{}: 'total_function' is a formula with nothing after the '='",
+            context
+        )));
+    }
+    let units = text.encode_utf16().count();
+    if units > MAX_FORMULA_LEN {
+        return Err(crate::errors::configuration(format!(
+            "{}: 'total_function' is a formula {} characters long, counting a character outside \
+             the Basic Multilingual Plane, such as an emoji, as two, and Excel takes at most {}",
+            context, units, MAX_FORMULA_LEN
+        )));
+    }
+    if unescaped_at_sign(&text).is_some() {
+        return Err(crate::errors::configuration(format!(
+            "{}: 'total_function' holds '@' outside a string and a quoted sheet name, which \
+             Excel does not store in a formula; write '@ for an '@' in a column name",
+            context
+        )));
+    }
+    Ok(TotalFunction::Custom(text))
+}
+
+/// One entry of `table_options['columns']`.
+fn table_column_total(value: &Bound<'_, PyAny>, context: &str) -> PyResult<TableColumnTotal> {
+    let dict = mapping_as_dict(value)?.ok_or_else(|| {
+        crate::errors::configuration_type(format!(
+            "{} must be a dict, got {}",
+            context,
+            pytype_name(value)
+        ))
+    })?;
+    reject_unknown_dict_keys(&dict, context, TABLE_COLUMN_KEYS)?;
+    let total = TableColumnTotal {
+        function: page_setup_value(&dict, "total_function")?
+            .map(|v| total_function(&v, context))
+            .transpose()?,
+        label: page_setup_value(&dict, "total_label")?
+            .map(|v| table_text(&v, context, "'total_label'"))
+            .transpose()?,
+    };
+    if total.function.is_some() && total.label.is_some() {
+        return Err(crate::errors::configuration(format!(
+            "{}: 'total_function' and 'total_label' are both set, and a total-row cell shows \
+             one of them. Set one",
+            context
+        )));
+    }
+    Ok(total)
+}
+
+/// Extract `table_options`, the settings of the Excel table that `table_style`
+/// writes for a frame.
+///
+/// Every key is checked here, before the workbook exists. Whether the frame
+/// writes a table at all, and whether the column keys match its columns, is
+/// checked by `write_frame`, which knows the frame.
+pub(crate) fn extract_table_options(
+    dict: &Bound<'_, pyo3::types::PyDict>,
+    context: &str,
+) -> PyResult<TableOptions> {
+    reject_unknown_dict_keys(dict, context, TABLE_OPTIONS_KEYS)?;
+    let flag = |key: &str| page_setup_bool(dict, context, key);
+    let mut options = TableOptions {
+        total_row: flag("total_row")?,
+        banded_rows: flag("banded_rows")?,
+        banded_columns: flag("banded_columns")?,
+        first_column: flag("first_column")?,
+        last_column: flag("last_column")?,
+        autofilter: flag("autofilter")?,
+        alt_text: page_setup_value(dict, "alt_text")?
+            .map(|v| table_text(&v, context, "'alt_text'"))
+            .transpose()?,
+        alt_text_title: page_setup_value(dict, "alt_text_title")?
+            .map(|v| table_text(&v, context, "'alt_text_title'"))
+            .transpose()?,
+        columns: IndexMap::new(),
+    };
+    if let Some(value) = page_setup_value(dict, "columns")? {
+        let columns = mapping_as_dict(&value)?.ok_or_else(|| {
+            crate::errors::configuration_type(format!(
+                "{}: 'columns' must be a dict, got {}",
+                context,
+                pytype_name(&value)
+            ))
+        })?;
+        for (key, entry) in columns.iter() {
+            let name: String = key.extract().map_err(|_| {
+                crate::errors::configuration_type(format!(
+                    "{}: 'columns' keys must be column names (strings), got {}",
+                    context,
+                    pytype_name(&key)
+                ))
+            })?;
+            let entry_context = format!("{}['columns']['{}']", context, name);
+            if entry.is_none() {
+                continue;
+            }
+            let total = table_column_total(&entry, &entry_context)?;
+            options.columns.insert(name, total);
+        }
+    }
+    let sets_a_total = options
+        .columns
+        .values()
+        .find_map(|t| match (&t.function, &t.label) {
+            (Some(_), _) => Some("'total_function'"),
+            (None, Some(_)) => Some("'total_label'"),
+            _ => None,
+        });
+    if let (Some(key), false) = (sets_a_total, options.has_total_row()) {
+        return Err(crate::errors::configuration(format!(
+            "{}: 'columns' sets a {} for the total row, and 'total_row' is not True, so there \
+             is no total row to show it. Set 'total_row': True",
+            context, key
+        )));
+    }
+    Ok(options)
 }
 
 #[cfg(test)]

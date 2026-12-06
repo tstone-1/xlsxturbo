@@ -327,6 +327,14 @@ def _check_protection(path: str, _factory: PathFactory) -> None:
     assert '<sheetProtection sheet="1" objects="1" scenarios="1" sort="0"/>' in xml
 
 
+def _check_table_options(path: str, _factory: PathFactory) -> None:
+    """The table options must reach the table part."""
+    xlsxturbo.df_to_xlsx(_base_df(), path, table_style="Medium9", table_options={"banded_columns": True})
+    with zipfile.ZipFile(path) as zf:
+        xml = zf.read("xl/tables/table1.xml").decode("utf-8")
+    assert 'showColumnStripes="1"' in xml
+
+
 # Option name -> a callable that writes a minimal workbook exercising that
 # option and asserts its observable effect. Every df_to_xlsx sheet-option
 # kwarg must have exactly one entry here (see test_coverage_map_is_complete).
@@ -363,6 +371,7 @@ COVERAGE: dict[str, Callable[[str, PathFactory], None]] = {
     "sheet_view": _check_sheet_view,
     "properties": _check_properties,
     "protection": _check_protection,
+    "table_options": _check_table_options,
 }
 
 

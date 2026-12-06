@@ -1,25 +1,27 @@
 //! Core conversion functions for CSV and DataFrame to XLSX
 
 use crate::apply::{
-    apply_cells, apply_charts, apply_checkboxes, apply_column_widths,
+    apply_cells, apply_charts, apply_checkboxes, apply_column_total, apply_column_widths,
     apply_column_widths_with_autofit_cap, apply_comments, apply_conditional_formats,
     apply_formula_columns, apply_hyperlinks, apply_images, apply_merged_ranges, apply_page_setup,
-    apply_protection, apply_rich_text, apply_sheet_view, apply_sparklines, apply_textboxes,
-    apply_validations, cell_writes, plan_pivot_tables, table_headers, CellWriteSpan, FrameArea,
-    PivotRequest,
+    apply_protection, apply_rich_text, apply_sheet_view, apply_sparklines, apply_table_options,
+    apply_textboxes, apply_validations, cell_writes, plan_pivot_tables, reject_total_row_writes,
+    table_headers, CellWriteSpan, FrameArea, PivotRequest,
 };
 use crate::errors::FileFailure;
 use crate::parse::{
-    build_column_formats, parse_header_format, parse_table_style, parse_value, sanitize_table_name,
-    MAX_COLUMN_1BASED, MAX_ROW_1BASED,
+    build_column_formats, matches_pattern, parse_header_format, parse_table_style, parse_value,
+    sanitize_table_name, MAX_COLUMN_1BASED, MAX_ROW_1BASED,
 };
 use crate::types::{
-    extract_columns, is_polars_dataframe, CellValue, DateOrder, DocumentProperties, EffectiveOpts,
-    ExtractedOptions, PivotTableConfig, WriteConfig,
+    extract_columns, is_polars_dataframe, CellValue, ComplexOptionValue, DateOrder,
+    DocumentProperties, EffectiveOpts, ExtractedOptions, PivotTableConfig, TableColumnTotal,
+    TableOptions, TotalFunction, WriteConfig,
 };
 use crate::workbook::{apply_defined_names, apply_properties, save_to, Destination};
 use crate::write::{
-    write_cell, write_py_value_with_format, CellFormat, DATETIME_NUM_FORMAT, DATE_NUM_FORMAT,
+    write_cell, write_py_value_with_format, CellFormat, WrittenAs, DATETIME_NUM_FORMAT,
+    DATE_NUM_FORMAT,
 };
 use csv::ReaderBuilder;
 use indexmap::IndexMap;
@@ -398,7 +400,7 @@ fn write_row_cell(
     col_formats: &[Option<CellFormat>],
     track_widths: bool,
     max_lens: &mut [usize],
-) -> Result<(), String> {
+) -> Result<WrittenAs, String> {
     if track_widths {
         // Char count, not byte count: width is a visual estimate.
         let len = value
@@ -505,6 +507,186 @@ fn creates_table(
     table_requested(constant_memory, include_header, has_style) && row_count > 0 && has_columns
 }
 
+/// The frame's `table_options` when it sets anything, refused where the
+/// options write no table: without `table_style`, or with `header=False`.
+///
+/// Refused rather than ignored, since an option that silently does nothing is
+/// the worse failure. `table_name` without `table_style` has always been
+/// ignored, and stays so: refusing it now would break existing calls. A frame
+/// with no data rows writes no table either, but that depends on the data, not
+/// on the options, so it is not refused: `table_options` follows `table_style`
+/// there, as it does under `constant_memory`.
+fn requested_table_options<'a>(
+    config: &WriteConfig<'_>,
+    opts: &EffectiveOpts<'a>,
+) -> Result<Option<&'a TableOptions>, String> {
+    let Some(options) = opts.table_options.filter(|t| !t.is_empty_value()) else {
+        return Ok(None);
+    };
+    // The workbook-wide keyword cannot be left out for one sheet; an empty
+    // dict in that sheet's options switches it off there.
+    let one_sheet = if config.table_options_from_keyword {
+        ", or pass 'table_options': {} in this sheet's options to switch the workbook-wide \
+         table_options off for it"
+    } else {
+        ""
+    };
+    if config.table_style.is_none() {
+        return Err(format!(
+            "table_options sets up the Excel table of the frame, and table_style is not set, \
+             so no table is written. Set table_style, or leave out table_options{}",
+            one_sheet
+        ));
+    }
+    if !config.include_header {
+        return Err(format!(
+            "table_options sets up the Excel table of the frame, and header=False writes no \
+             table. Set header=True, or leave out table_options{}",
+            one_sheet
+        ));
+    }
+    Ok(Some(options))
+}
+
+/// The total of each frame column, in column order, from the keys of
+/// `table_options['columns']`: a column name or a pattern, matched as
+/// `column_formats` matches them, the first matching key deciding. A key that
+/// matches no column of the frame is refused; the formula columns are not
+/// columns of the table.
+fn match_column_totals<'a>(
+    columns: &[String],
+    options: &'a TableOptions,
+) -> Result<Vec<Option<&'a TableColumnTotal>>, String> {
+    for pattern in options.columns.keys() {
+        if !columns
+            .iter()
+            .any(|column| matches_pattern(column, pattern))
+        {
+            return Err(format!(
+                "table_options['columns']['{}']: pattern matched no column of the table",
+                pattern
+            ));
+        }
+    }
+    Ok(columns
+        .iter()
+        .map(|column| {
+            options
+                .columns
+                .iter()
+                .find(|(pattern, _)| matches_pattern(column, pattern))
+                .map(|(_, total)| total)
+        })
+        .collect())
+}
+
+/// What a column's data cells were written as, for the format of its total.
+///
+/// Text, bools and empty cells do not count: `SUBTOTAL` skips them. A column
+/// with no other value shows its cell format, which is what its text cells
+/// carry; a column that mixes numbers, dates and datetimes has no one format,
+/// and its total stays unformatted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ColumnUnit {
+    Empty,
+    One(WrittenAs),
+    Mixed,
+}
+
+impl ColumnUnit {
+    fn add(self, kind: WrittenAs) -> ColumnUnit {
+        match (self, kind) {
+            (unit, WrittenAs::Other) | (unit @ ColumnUnit::Mixed, _) => unit,
+            (ColumnUnit::Empty, kind) => ColumnUnit::One(kind),
+            (ColumnUnit::One(seen), kind) if seen == kind => self,
+            (ColumnUnit::One(_), _) => ColumnUnit::Mixed,
+        }
+    }
+
+    /// The format the total cell takes: the one the column's values carry.
+    fn total_format<'a>(
+        self,
+        cell_format: Option<&'a CellFormat>,
+        date_format: &'a Format,
+        datetime_format: &'a Format,
+    ) -> Option<&'a Format> {
+        match self {
+            ColumnUnit::One(kind) => kind.format(cell_format, date_format, datetime_format),
+            ColumnUnit::Empty => WrittenAs::Other.format(cell_format, date_format, datetime_format),
+            ColumnUnit::Mixed => None,
+        }
+    }
+}
+
+/// Whether a column's total is in the unit of its values, so that its cell
+/// takes the column's format: a sum, an average, a maximum or a minimum of
+/// dates is a date. A count, a standard deviation or a variance is not, and
+/// neither a label nor the caller's own formula says what it is.
+fn total_takes_column_format(total: &TableColumnTotal) -> bool {
+    total.label.is_none()
+        && matches!(
+            total.function,
+            Some(
+                TotalFunction::Sum
+                    | TotalFunction::Average
+                    | TotalFunction::Max
+                    | TotalFunction::Min
+            )
+        )
+}
+
+/// Refuse a named total function on a column whose header holds `@`.
+///
+/// The writer builds the `SUBTOTAL` formula from the header and escapes `'`,
+/// `#`, `[` and `]` in it with a `'`, but not `@`, which is special in a
+/// structured reference: `[@b]` means "this row of column b". A formula given
+/// with `'@` is taken.
+fn reject_unescaped_total_references(
+    headers: &[String],
+    totals: &[Option<&TableColumnTotal>],
+) -> Result<(), String> {
+    for (header, total) in headers.iter().zip(totals) {
+        let named = total
+            .and_then(|t| t.function.as_ref())
+            .is_some_and(|function| !matches!(function, TotalFunction::Custom(_)));
+        if named && header.contains('@') {
+            return Err(format!(
+                "table_options['columns']: column '{}' has '@' in its header, which the \
+                 total-row formula would not escape. Give a formula instead, writing '@ for \
+                 the '@', as in '=SUBTOTAL(109,[a'@b])'",
+                header
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The rows a frame's table adds below its data: 1 for a total row, else 0.
+///
+/// For the layout checks of a sheet that holds several frames, which run
+/// before any frame is written. The same rule as `write_frame`'s.
+pub(crate) fn table_total_rows(
+    df: &Bound<'_, PyAny>,
+    constant_memory: bool,
+    include_header: bool,
+    table_style: Option<&str>,
+    options: Option<&TableOptions>,
+) -> Result<u32, String> {
+    if !options.is_some_and(TableOptions::has_total_row)
+        || !table_requested(constant_memory, include_header, table_style.is_some())
+    {
+        return Ok(0);
+    }
+    let (row_count, col_count) = dataframe_shape(df)?;
+    Ok(u32::from(creates_table(
+        constant_memory,
+        include_header,
+        true,
+        row_count,
+        col_count != Some(0),
+    )))
+}
+
 /// Get a DataFrame's `(rows, columns)` without reading its data.
 ///
 /// The column count is `None` for an object that exposes only `__len__`;
@@ -540,8 +722,12 @@ pub(crate) fn dataframe_row_count(df: &Bound<'_, PyAny>) -> Result<usize, String
 
 /// What one frame left on its sheet, for the steps that run once per sheet.
 pub(crate) struct FrameOutcome {
-    /// Rows written, header included, without the `startrow` offset.
+    /// Rows written, header included, without the `startrow` offset. The
+    /// table's total row is not one of them: it is in `total_rows`.
     pub(crate) rows: u32,
+    /// 1 when the frame's table has a total row below the data, else 0. A
+    /// pivot table's source stops above it; nothing else may be placed on it.
+    pub(crate) total_rows: u32,
     /// Columns written, formula columns included.
     pub(crate) total_cols: u16,
     /// Columns of the frame itself, which is what column widths are fitted to.
@@ -577,6 +763,7 @@ fn frame_area(sheet: &str, startrow: u32, frame: &FrameOutcome) -> Option<FrameA
 /// has to see every frame, and `cells` has to come after every frame so that it
 /// can overwrite data. [`write_configured_sheet`] runs all three for the common
 /// case of one frame.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn write_frame(
     py: Python<'_>,
     worksheet: &mut Worksheet,
@@ -585,8 +772,10 @@ pub(crate) fn write_frame(
     config: &WriteConfig<'_>,
     opts: &EffectiveOpts<'_>,
     table_header_edits: &[CellWriteSpan<'_>],
+    sheet_writes: &[CellWriteSpan<'_>],
 ) -> Result<FrameOutcome, String> {
     reject_autofilter_conflicts(config)?;
+    let table_options = requested_table_options(config, opts)?;
 
     // Create formats
     let date_format = Format::new().set_num_format(DATE_NUM_FORMAT);
@@ -626,10 +815,31 @@ pub(crate) fn write_frame(
     // Refuse a frame that would run off the bottom of the grid below `startrow`
     // before writing any of it, with a message that names the offset.
     let row_count: usize = dataframe_row_count(df)?;
-    let rows_needed = row_count as u64 + u64::from(config.include_header);
+    // The table options of a frame that asks for a table; constant_memory
+    // skips the table and them with it.
+    let table_options = table_options.filter(|_| {
+        table_requested(
+            config.constant_memory,
+            config.include_header,
+            config.table_style.is_some(),
+        )
+    });
+    let column_totals = match table_options {
+        Some(options) => match_column_totals(&columns, options)?,
+        None => Vec::new(),
+    };
+    let total_row = table_options.is_some_and(TableOptions::has_total_row)
+        && creates_table(
+            config.constant_memory,
+            config.include_header,
+            config.table_style.is_some(),
+            row_count,
+            col_count > 0,
+        );
+    let rows_needed = row_count as u64 + u64::from(config.include_header) + u64::from(total_row);
     if u64::from(config.startrow) + rows_needed > u64::from(MAX_ROW_1BASED) {
         return Err(format!(
-            "startrow={} leaves room for {} rows, but the frame needs {} ({} data rows{})",
+            "startrow={} leaves room for {} rows, but the frame needs {} ({} data rows{}{})",
             config.startrow,
             u64::from(MAX_ROW_1BASED) - u64::from(config.startrow),
             rows_needed,
@@ -638,9 +848,26 @@ pub(crate) fn write_frame(
                 " plus the header"
             } else {
                 ""
-            }
+            },
+            if total_row { " and the total row" } else { "" }
         ));
     }
+    // Cannot overflow: bounded by the check above.
+    let total_row_idx = config.startrow + u32::from(config.include_header) + row_count as u32;
+    if total_row {
+        reject_total_row_writes(sheet_writes, sheet_name, total_row_idx, col_count)?;
+    }
+    // What each column's values were written as, for the columns whose total
+    // takes their format; empty when no total does.
+    let mut units = if total_row
+        && column_totals
+            .iter()
+            .any(|t| t.is_some_and(total_takes_column_format))
+    {
+        vec![ColumnUnit::Empty; columns.len()]
+    } else {
+        Vec::new()
+    };
 
     // Write header if requested
     if config.include_header {
@@ -657,6 +884,9 @@ pub(crate) fn write_frame(
         } else {
             Cow::Borrowed(columns.as_slice())
         };
+        if total_row {
+            reject_unescaped_total_references(&headers, &column_totals)?;
+        }
         for (col_idx, col_name) in headers.iter().enumerate() {
             let col = col_idx as u16; // the frame width was checked against Excel's grid
             if track_widths {
@@ -675,6 +905,15 @@ pub(crate) fn write_frame(
             }
         }
         row_idx = config.startrow + 1; // cannot overflow: bounded by the check above
+    }
+    if track_widths && total_row {
+        // A total label is text in the frame's columns, so the capped fit has
+        // to make room for it as for a data cell.
+        for (col_idx, total) in column_totals.iter().enumerate() {
+            if let Some(label) = total.and_then(|t| t.label.as_ref()) {
+                max_lens[col_idx] = max_lens[col_idx].max(label.chars().count());
+            }
+        }
     }
 
     let rows = if is_polars {
@@ -730,7 +969,7 @@ pub(crate) fn write_frame(
             .map_err(|e| format!("Failed to iterate DataFrame row values: {}", e))?;
         for (col_idx, value) in row_iter.enumerate() {
             let value = value.map_err(|e| format!("Failed to read DataFrame cell: {}", e))?;
-            write_row_cell(
+            let written = write_row_cell(
                 worksheet,
                 row_idx,
                 col_idx,
@@ -741,6 +980,9 @@ pub(crate) fn write_frame(
                 track_widths,
                 &mut max_lens,
             )?;
+            if let Some(unit) = units.get_mut(col_idx) {
+                *unit = unit.add(written);
+            }
         }
         row_idx = row_idx
             .checked_add(1)
@@ -750,11 +992,13 @@ pub(crate) fn write_frame(
     // Convert tracked content lengths to approximate Excel column widths. A
     // header cell that carries a filter button needs room for it beside the
     // text, or the button covers the last characters of the name.
-    let button_allowance = if header_has_filter_buttons(config, row_count, columns.len()) {
-        FILTER_BUTTON_WIDTH
-    } else {
-        0.0
-    };
+    let table_buttons = table_options.is_none_or(TableOptions::has_filter_buttons);
+    let button_allowance =
+        if header_has_filter_buttons(config, row_count, columns.len(), table_buttons) {
+            FILTER_BUTTON_WIDTH
+        } else {
+            0.0
+        };
     let content_widths: Vec<f64> = if track_widths {
         max_lens
             .iter()
@@ -781,7 +1025,26 @@ pub(crate) fn write_frame(
         config,
         header_fmt.as_ref(),
         opts,
+        table_options.map(|options| (options, column_totals.as_slice())),
     )?;
+
+    // The table writes each total cell without a format. A total in the unit
+    // of its column takes the format the column's values carry, or a total of
+    // dates shows a serial number. Set on the cell the table wrote, after it,
+    // so the data cells and the table part stay as they are: the table
+    // column's own format (`TableColumn::set_format`) would replace the
+    // format of every data cell, the date formats included.
+    for (col_idx, (total, unit)) in column_totals.iter().zip(&units).enumerate() {
+        if !total.is_some_and(total_takes_column_format) {
+            continue;
+        }
+        let cell_format = col_formats.get(col_idx).and_then(Option::as_ref);
+        if let Some(format) = unit.total_format(cell_format, &date_format, &datetime_format) {
+            worksheet
+                .set_cell_format(total_row_idx, col_idx as u16, format)
+                .map_err(|e| format!("Failed to format the total row: {}", e))?;
+        }
+    }
 
     // Formula columns follow the frame's own, in the order they were given.
     let mut header_names = columns;
@@ -793,6 +1056,7 @@ pub(crate) fn write_frame(
     Ok(FrameOutcome {
         // Rows written, not the last row index: the offset is not part of the frame.
         rows: row_idx - config.startrow,
+        total_rows: u32::from(total_row),
         total_cols,
         col_count,
         content_widths,
@@ -812,19 +1076,26 @@ pub(crate) fn write_frame(
 const FILTER_BUTTON_WIDTH: f64 = 16.0 / 7.0;
 
 /// Whether the header cells of this sheet carry filter buttons: a plain-range
-/// autofilter, or an Excel table (see [`creates_table`]).
-fn header_has_filter_buttons(config: &WriteConfig<'_>, row_count: usize, col_count: usize) -> bool {
+/// autofilter, or an Excel table (see [`creates_table`]) whose `table_options`
+/// leave its filter on (`table_buttons`).
+fn header_has_filter_buttons(
+    config: &WriteConfig<'_>,
+    row_count: usize,
+    col_count: usize,
+    table_buttons: bool,
+) -> bool {
     if !config.include_header || config.constant_memory || col_count == 0 {
         return false;
     }
     config.autofilter
-        || creates_table(
-            config.constant_memory,
-            config.include_header,
-            config.table_style.is_some(),
-            row_count,
-            true,
-        )
+        || table_buttons
+            && creates_table(
+                config.constant_memory,
+                config.include_header,
+                config.table_style.is_some(),
+                row_count,
+                true,
+            )
 }
 
 /// Refuse the two `autofilter` combinations that cannot mean what they say,
@@ -969,8 +1240,23 @@ pub(crate) fn write_configured_sheet(
     } else {
         Vec::new()
     };
-    let frame = write_frame(py, worksheet, sheet_name, df, config, &opts, &header_edits)
-        .map_err(ConvertError::Config)?;
+    // Every cell write of the sheet, for the total row; only a total row reads it.
+    let sheet_writes = if opts.table_options.is_some_and(TableOptions::has_total_row) {
+        cell_writes(sheet_name, &opts)
+    } else {
+        Vec::new()
+    };
+    let frame = write_frame(
+        py,
+        worksheet,
+        sheet_name,
+        df,
+        config,
+        &opts,
+        &header_edits,
+        &sheet_writes,
+    )
+    .map_err(ConvertError::Config)?;
     finish_sheet(
         worksheet,
         config,
@@ -1070,6 +1356,7 @@ fn apply_frame_features(
     config: &WriteConfig<'_>,
     header_fmt: Option<&Format>,
     opts: &EffectiveOpts<'_>,
+    table_setup: Option<(&TableOptions, &[Option<&TableColumnTotal>])>,
 ) -> Result<u16, String> {
     // Warn about every skipped feature right here, next to the skip.
     if config.constant_memory {
@@ -1095,12 +1382,29 @@ fn apply_frame_features(
                 table = table.set_name(&sanitized);
             }
 
-            if let Some(fmt) = header_fmt {
-                let formatted = TableColumn::new().set_header_format(fmt);
-                table = table.set_columns(&vec![formatted; columns.len()]);
+            let no_options = TableOptions::default();
+            let (options, totals) = table_setup.unwrap_or((&no_options, &[]));
+            table = apply_table_options(table, options);
+
+            let has_totals = options.has_total_row() && totals.iter().any(Option::is_some);
+            if header_fmt.is_some() || has_totals {
+                let table_columns: Vec<TableColumn> = (0..columns.len())
+                    .map(|index| {
+                        let mut column = TableColumn::new();
+                        if let Some(fmt) = header_fmt {
+                            column = column.set_header_format(fmt);
+                        }
+                        match totals.get(index) {
+                            Some(Some(total)) if has_totals => apply_column_total(column, total),
+                            _ => column,
+                        }
+                    })
+                    .collect();
+                table = table.set_columns(&table_columns);
             }
 
-            let last_row = last_row_idx.saturating_sub(1);
+            // The total row is one more row of the table, below the data.
+            let last_row = last_row_idx.saturating_sub(1) + u32::from(options.has_total_row());
             let last_col = col_count.saturating_sub(1);
 
             worksheet
@@ -1430,7 +1734,18 @@ pub(crate) fn add_pivot_tables(
         .filter(|frame| !frame.constant_memory)
         .flat_map(|frame| cell_writes(frame.sheet, frame.opts))
         .collect();
-    let all_areas: Vec<&FrameArea> = areas.iter().flatten().collect();
+    // What each frame occupies, its table's total row included: a pivot table
+    // may not be placed there, though its source stops above the total row.
+    let occupied: Vec<FrameArea> = frames
+        .iter()
+        .filter_map(|frame| {
+            frame_area(frame.sheet, frame.startrow, frame.outcome).map(|mut area| {
+                area.last_row += frame.outcome.total_rows;
+                area
+            })
+        })
+        .collect();
+    let all_areas: Vec<&FrameArea> = occupied.iter().collect();
 
     let plan = plan_pivot_tables(py, &sheets, &all_areas, &requests, &writes)
         .map_err(ConvertError::Config)?;
@@ -1517,6 +1832,8 @@ mod constant_memory_tests {
             "charts",
             "sparklines",
             "cells",
+            // The table it configures is skipped (`table_requested`), so it is too.
+            "table_options",
         ];
 
         for &name in EffectiveOpts::COMPLEX_OPTION_NAMES {

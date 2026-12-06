@@ -49,6 +49,7 @@ drift from the implementation -- see `scripts/gen_capability_matrix.py`.
 | `sheet_view` | yes | yes | -- | yes | applies |
 | `properties` | yes | yes | -- | -- | applies |
 | `protection` | yes | yes | -- | yes | applies |
+| `table_options` | yes | yes | -- | yes | skipped |
 | `parallel` | -- | -- | yes | -- | applies |
 | `date_order` | -- | -- | yes | -- | applies |
 
@@ -60,9 +61,9 @@ reduced-feature version of the DataFrame path: to format a CSV export, read it i
 DataFrame and use `df_to_xlsx`.
 
 `constant_memory=True` keeps 7 of the feature options (`column_widths`, `header_format`, `column_formats`, `pivot_tables`, `page_setup`, `sheet_view`, `protection`) and skips
-16. None of the kept options needs to revisit a cell that was already written;
+17. None of the kept options needs to revisit a cell that was already written;
 everything else does, which streaming output cannot do. A new option defaults to skipped,
 so this list only grows deliberately.
 
-Of the 36 options, 29 can be overridden per sheet in `dfs_to_xlsx`. The rest are
+Of the 37 options, 30 can be overridden per sheet in `dfs_to_xlsx`. The rest are
 workbook-wide.

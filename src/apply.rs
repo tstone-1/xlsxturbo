@@ -16,6 +16,7 @@ mod protection;
 mod rich_text;
 mod sheet_view;
 mod sparklines;
+mod tables;
 mod validations;
 
 pub(crate) use annotations::{apply_comments, apply_hyperlinks, apply_merged_ranges};
@@ -31,4 +32,5 @@ pub(crate) use protection::apply_protection;
 pub(crate) use rich_text::apply_rich_text;
 pub(crate) use sheet_view::apply_sheet_view;
 pub(crate) use sparklines::apply_sparklines;
+pub(crate) use tables::{apply_column_total, apply_table_options, reject_total_row_writes};
 pub(crate) use validations::apply_validations;

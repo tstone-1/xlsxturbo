@@ -239,12 +239,16 @@ class TestMappingsAtRuntime:
         png.write_bytes(base64.b64decode(TINY_PNG_B64))
         values["images"] = {"P2": str(png)}
 
-        baseline = tmp_path / "none.xlsx"
-        xlsxturbo.df_to_xlsx(_frame(), baseline)
+        # An option that configures something another option creates is written
+        # beside it, and compared with a baseline that has it too.
+        companions: dict[str, dict[str, Any]] = {"table_options": {"table_style": "Medium2"}}
         for option, value in values.items():
+            companion = companions.get(option, {})
+            baseline = tmp_path / f"{option}-none.xlsx"
+            xlsxturbo.df_to_xlsx(_frame(), baseline, **companion)
             as_dict, as_mapping = tmp_path / f"{option}-dict.xlsx", tmp_path / f"{option}-mapping.xlsx"
-            dict_kwargs: dict[str, Any] = {option: value}
-            mapping_kwargs: dict[str, Any] = {option: MappingProxyType(value)}
+            dict_kwargs: dict[str, Any] = {**companion, option: value}
+            mapping_kwargs: dict[str, Any] = {**companion, option: MappingProxyType(value)}
             xlsxturbo.df_to_xlsx(_frame(), as_dict, **dict_kwargs)
             xlsxturbo.df_to_xlsx(_frame(), as_mapping, **mapping_kwargs)
             parts = _parts(as_dict)

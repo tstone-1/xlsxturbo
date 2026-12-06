@@ -70,6 +70,7 @@ SAMPLE_VALUES: dict[str, Any] = {
     "page_setup": {"orientation": "landscape", "repeat_rows": 0},
     "sheet_view": {"zoom": 150, "show_gridlines": False},
     "protection": {"autofilter": True, "unprotected_ranges": ["B2:B3"]},
+    "table_options": {"banded_columns": True},
     "constant_memory": False,
     "defined_names": {"MyName": "Sheet1!$A$1"},
     "properties": {"title": "Report", "custom": {"Revision": 3}},

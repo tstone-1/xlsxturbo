@@ -64,6 +64,7 @@ Power user features for richer Excel output.
 
 ### Recent Milestones
 
+- [x] Table total rows, banding, filter buttons and alt text via `table_options` parameter (unreleased)
 - [x] Sheet protection, permissions and editable ranges via `protection` parameter (unreleased)
 - [x] Document properties, custom properties and a fixed creation time via `properties` parameter (unreleased)
 - [x] Zoom, gridlines, selection and hidden or active sheets via `sheet_view` parameter (unreleased)

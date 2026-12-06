@@ -82,6 +82,7 @@ from xlsxturbo.types import (
     SheetOptions,
     SheetViewOptions,
     SparklineOptions,
+    TableOptions,
     TextboxOptions,
     ValidationOptions,
 )
@@ -177,6 +178,7 @@ class ExportOptions:
     # Excel table
     table_style: str | None = _UNSET
     table_name: str | None = _UNSET
+    table_options: TableOptions | None = _UNSET
 
     # Formatting
     header_format: HeaderFormat | None = _UNSET

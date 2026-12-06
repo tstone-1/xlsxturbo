@@ -94,6 +94,9 @@ __all__ = [
     "SheetViewOptions",
     "SparklineOptions",
     "SparklineType",
+    "TableColumnOptions",
+    "TableOptions",
+    "TableTotalFunction",
     "TextboxFont",
     "TextboxGradientFill",
     "TextboxOptions",
@@ -1210,6 +1213,40 @@ class DocumentProperties(TypedDict, total=False):
     custom: Mapping[str, str | int | float | bool | datetime]
 
 
+TableTotalFunction = Literal["average", "count", "count_nums", "max", "min", "std_dev", "sum", "var"]
+"""Excel's total-row functions, written as ``SUBTOTAL`` formulas that skip filtered-out rows."""
+
+
+class TableColumnOptions(TypedDict, total=False):
+    """What the total row of a table shows under one column: a function or a label, not both."""
+
+    # A function name, or a formula of your own starting with '=' (at most 8192 characters,
+    # an emoji counting as two). A sum, average, max or min takes the format of the column's
+    # values; the other functions and a formula of your own stay unformatted.
+    total_function: TableTotalFunction | str
+    # Text, 1 to 255 characters (an emoji counts as two), no control characters
+    total_label: str
+
+
+class TableOptions(TypedDict, total=False):
+    """Settings of the Excel table ``table_style`` writes for a frame. All keys are optional.
+
+    Needs ``table_style`` and the header row: a frame that writes no table refuses it.
+    A key left out keeps Excel's default, shown after it. ``{}`` changes nothing (per
+    sheet it switches a workbook-wide ``table_options`` off).
+    """
+
+    total_row: bool  # A total row below the data; default False
+    columns: Mapping[str, TableColumnOptions]  # Column name or pattern -> its total; needs total_row
+    banded_rows: bool  # Default True
+    banded_columns: bool  # Default False
+    first_column: bool  # Highlight the first column; default False
+    last_column: bool  # Highlight the last column; default False
+    autofilter: bool  # Filter buttons in the header row; default True
+    alt_text: str  # Alternative text for accessibility, 1 to 255 characters (an emoji counts as two)
+    alt_text_title: str  # Title of the alternative text, 1 to 255 characters (an emoji counts as two)
+
+
 class SheetOptions(TypedDict, total=False):
     """Per-sheet options for dfs_to_xlsx. All fields are optional.
 
@@ -1217,7 +1254,7 @@ class SheetOptions(TypedDict, total=False):
     column_formats, conditional_formats, formula_columns, merged_ranges,
     hyperlinks, comments, validations, rich_text, images, checkboxes,
     textboxes, charts, sparklines, pivot_tables, cells, page_setup,
-    sheet_view, protection): passing an explicitly empty dict/list for a sheet
+    sheet_view, protection, table_options): passing an explicitly empty dict/list for a sheet
     disables that global default for that sheet rather than falling back to
     it; ``protection=False`` does the same. Omitting the key entirely (or passing None) still falls back to the
     global default as before.
@@ -1263,3 +1300,4 @@ class SheetOptions(TypedDict, total=False):
     page_setup: PageSetupOptions | None  # Print settings; only the first entry for a sheet may set it
     sheet_view: SheetViewOptions | None  # Zoom, gridlines, sheet state; only the first entry for a sheet may set it
     protection: ProtectionOptions | bool | None  # Sheet protection; only the first entry for a sheet may set it
+    table_options: TableOptions | None  # Total row, banding and filter of this frame's table

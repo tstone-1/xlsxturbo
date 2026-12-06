@@ -58,6 +58,9 @@ from xlsxturbo.types import (
     SheetViewOptions as SheetViewOptions,
     SparklineOptions as SparklineOptions,
     SparklineType as SparklineType,
+    TableColumnOptions as TableColumnOptions,
+    TableOptions as TableOptions,
+    TableTotalFunction as TableTotalFunction,
     TextboxFont as TextboxFont,
     TextboxGradientFill as TextboxGradientFill,
     TextboxOptions as TextboxOptions,
@@ -122,6 +125,9 @@ __all__ = [
     "SheetViewOptions",
     "SparklineOptions",
     "SparklineType",
+    "TableColumnOptions",
+    "TableOptions",
+    "TableTotalFunction",
     "TextboxFont",
     "TextboxGradientFill",
     "TextboxOptions",
@@ -269,6 +275,7 @@ def df_to_xlsx(
     sheet_view: SheetViewOptions | None = None,
     properties: DocumentProperties | None = None,
     protection: ProtectionOptions | bool | None = None,
+    table_options: TableOptions | None = None,
 ) -> tuple[int, int]:
     """Convert a pandas or polars DataFrame to XLSX format.
 
@@ -308,7 +315,7 @@ def df_to_xlsx(
             When enabled, emits RuntimeWarning and disables: table_style,
             row_heights, autofit, column_widths with autofit cap, conditional_formats,
             formula_columns, merged_ranges, hyperlinks, comments, validations, rich_text,
-            images, checkboxes, textboxes, charts, sparklines, and cells. Plain column_widths,
+            images, checkboxes, textboxes, charts, sparklines, cells and table_options. Plain column_widths,
             header_format, column_formats, pivot_tables, page_setup, sheet_view,
             protection, properties, freeze_panes, autofilter and tab_color remain
             supported.
@@ -472,6 +479,24 @@ def df_to_xlsx(
             legacy 16-bit hash, not security: anyone with the file can remove it.
             No error message quotes a password.
             Example: {'password': 'x', 'autofilter': True, 'unprotected_ranges': ['B2:B9']}
+        table_options: Settings of the Excel table table_style writes (default: None).
+            Needs table_style and the header row; a frame that writes no table
+            refuses it. Keys: total_row (a total row below the data), columns (dict
+            of column name or pattern, matched as column_formats matches, to
+            {'total_function': ...} or {'total_label': ...}; needs total_row),
+            banded_rows (default True), banded_columns, first_column, last_column,
+            autofilter (filter buttons, default True), alt_text and alt_text_title
+            (at most 255 characters, an emoji counting as two; an empty string is
+            refused, as for total_label). total_function is 'average', 'count',
+            'count_nums', 'max', 'min', 'std_dev', 'sum', 'var' or a formula
+            starting with '='. A total is written as a formula whose cached result
+            is 0 until Excel recalculates it on opening; readers of cached values
+            (pandas, openpyxl with data_only=True) see 0. A sum, average, max or
+            min takes the format of the column's values (a date format, or the
+            column_formats format); a count, std_dev, var, own formula or label
+            stays unformatted. Frame-bound: each frame on a sheet has its own
+            table. constant_memory skips it with the table.
+            Example: {'total_row': True, 'columns': {'name': {'total_label': 'Total'}, 'q*': {'total_function': 'sum'}}}
 
     Note:
         date/datetime values before 1900-03-01 cannot be represented as a
@@ -483,7 +508,9 @@ def df_to_xlsx(
         real Excel datetimes/dates, not as their str() representation.
 
     Returns:
-        Tuple of (rows, columns) written to the Excel file.
+        Tuple of (rows, columns): the header row and the data rows, without
+        ``startrow`` and without a table's total row, and the frame's columns
+        with any formula columns.
     """
 
 def dfs_to_xlsx(
@@ -522,6 +549,7 @@ def dfs_to_xlsx(
     sheet_view: SheetViewOptions | None = None,
     properties: DocumentProperties | None = None,
     protection: ProtectionOptions | bool | None = None,
+    table_options: TableOptions | None = None,
 ) -> list[tuple[int, int]]:
     """Write multiple DataFrames to separate sheets in a single workbook.
 
@@ -530,7 +558,8 @@ def dfs_to_xlsx(
             Several tuples may name the same sheet: each writes its frame at its own
             ``startrow``. The frames may not overlap, and the first tuple for a sheet
             sets ``autofit``, ``freeze_panes``, ``tab_color``, ``column_widths``,
-            ``row_heights``, ``page_setup``, ``sheet_view`` and ``protection``.
+            ``row_heights``, ``page_setup``, ``sheet_view`` and ``protection``; each
+            tuple has its own ``table_options``.
         output_path: Path for the output XLSX file, or a binary file-like
             object (``io.BytesIO``, a file opened ``"wb"``) to write it into.
             The object is left open at its new position.
@@ -563,7 +592,7 @@ def dfs_to_xlsx(
             When enabled, emits RuntimeWarning and disables: table_style,
             row_heights, autofit, column_widths with autofit cap, conditional_formats,
             formula_columns, merged_ranges, hyperlinks, comments, validations, rich_text,
-            images, checkboxes, textboxes, charts, sparklines, and cells. Plain column_widths,
+            images, checkboxes, textboxes, charts, sparklines, cells and table_options. Plain column_widths,
             header_format, column_formats, pivot_tables, page_setup, sheet_view,
             protection, properties, freeze_panes, autofilter and tab_color remain
             supported.
@@ -705,6 +734,24 @@ def dfs_to_xlsx(
             legacy 16-bit hash, not security: anyone with the file can remove it.
             No error message quotes a password.
             Example: {'password': 'x', 'autofilter': True, 'unprotected_ranges': ['B2:B9']}
+        table_options: Settings of the Excel table table_style writes (default: None).
+            Needs table_style and the header row; a frame that writes no table
+            refuses it. Keys: total_row (a total row below the data), columns (dict
+            of column name or pattern, matched as column_formats matches, to
+            {'total_function': ...} or {'total_label': ...}; needs total_row),
+            banded_rows (default True), banded_columns, first_column, last_column,
+            autofilter (filter buttons, default True), alt_text and alt_text_title
+            (at most 255 characters, an emoji counting as two; an empty string is
+            refused, as for total_label). total_function is 'average', 'count',
+            'count_nums', 'max', 'min', 'std_dev', 'sum', 'var' or a formula
+            starting with '='. A total is written as a formula whose cached result
+            is 0 until Excel recalculates it on opening; readers of cached values
+            (pandas, openpyxl with data_only=True) see 0. A sum, average, max or
+            min takes the format of the column's values (a date format, or the
+            column_formats format); a count, std_dev, var, own formula or label
+            stays unformatted. Frame-bound: each frame on a sheet has its own
+            table. constant_memory skips it with the table.
+            Example: {'total_row': True, 'columns': {'name': {'total_label': 'Total'}, 'q*': {'total_function': 'sum'}}}
 
     Note:
         date/datetime values before 1900-03-01 cannot be represented as a
@@ -717,7 +764,10 @@ def dfs_to_xlsx(
 
     Returns:
         List of (rows, columns) tuples, one per entry of ``sheets``: two entries
-        that name one sheet give two tuples.
+        that name one sheet give two tuples. Each is counted as ``df_to_xlsx``
+        counts it: the header row and the data rows, without ``startrow`` and
+        without a table's total row, and the frame's columns with any formula
+        columns.
     """
 
 def version() -> str:

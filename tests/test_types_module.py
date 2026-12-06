@@ -279,6 +279,8 @@ FULLY_OPTIONAL = frozenset(
         "SheetViewOptions",
         "DocumentProperties",
         "ProtectionOptions",
+        "TableOptions",
+        "TableColumnOptions",
         # The first icon of an icon set takes no key at all, so `{}` is valid.
         "ConditionalIcon",
     }
