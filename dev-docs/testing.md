@@ -125,7 +125,7 @@ for it.
 
 **`tests/test_build_is_current.py` fails when the built extension is older than any tracked Rust source, `Cargo.toml`, `Cargo.lock` or `pyproject.toml`.** A stale `.so` does not error, it measures the wrong code with full confidence: on 2026-09-02 a whole review ran against 1.3.0 code believing it was HEAD, and a later gate run blamed a timing test for what was the build. CI builds immediately before pytest, so the test only ever fires locally, where `maturin develop --release` is the answer. A `git checkout` that touches a `.rs` file trips it on purpose. `pyproject.toml` is compared against the installed `.dist-info/RECORD` rather than the extension file, because cargo never reads it: after a `pyproject.toml`-only change `maturin develop --release` compiles nothing and leaves the extension's mtime alone.
 
-A comment-only edit to `Cargo.toml` trips it as well, and `maturin develop --release` did not clear it (observed once, 2026-11-10): cargo judged the crate fresh and left the extension's mtime alone. `cargo clean -p xlsxturbo --release` and a rebuild cleared it.
+A comment-only edit to `Cargo.toml` trips it as well, and `maturin develop --release` did not clear it (observed once, 2026-11-10): cargo judged the crate fresh and left the extension's mtime alone. `cargo clean -p xlsxturbo --release` and a rebuild cleared it. It recurred on 2026-12-06, when a process outside the session rewrote `Cargo.toml` and `Cargo.lock` with unchanged content after the build; touching a `.rs` file and rebuilding cleared it too. The failure message now names the `cargo clean` step.
 
 ## Reading a workbook back is not opening it in Excel
 

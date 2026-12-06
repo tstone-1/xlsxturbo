@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- Cell text that looks like rich-string XML, such as `<r>abc</r>`, is saved as text. It
+  previously read back as an empty or shortened string, because rust_xlsxwriter copied
+  it into the file unescaped (fixed in rust_xlsxwriter 0.105.0). Header names and CSV
+  values were affected too; the constant-memory path was not.
+
+### Changed
+- rust_xlsxwriter 0.105.0. Its other fixes concern options xlsxturbo does not expose
+  (Excel 2010+ icon sets, row grouping, shape and chart fonts).
+
 ## [1.14.1] - 2026-12-02
 
 ### Changed

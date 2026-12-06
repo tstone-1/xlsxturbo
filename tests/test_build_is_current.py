@@ -171,5 +171,7 @@ class TestBuildIsCurrent:
             f"{extension.name} was built before "
             f"{', '.join(sorted(p.relative_to(REPO_ROOT).as_posix() for p in newer))} "
             f"was last modified, so every test in this run is measuring stale code. "
-            f"Rebuild with: maturin develop --release"
+            f"Rebuild with: maturin develop --release. If only the mtime moved, cargo finds the "
+            f"crate fresh and that leaves the extension alone; then run "
+            f"cargo clean -p xlsxturbo --release first."
         )
