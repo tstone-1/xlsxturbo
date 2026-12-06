@@ -64,11 +64,11 @@ Power user features for richer Excel output.
 
 ### Recent Milestones
 
-- [x] Table total rows, banding, filter buttons and alt text via `table_options` parameter (unreleased)
-- [x] Sheet protection, permissions and editable ranges via `protection` parameter (unreleased)
-- [x] Document properties, custom properties and a fixed creation time via `properties` parameter (unreleased)
-- [x] Zoom, gridlines, selection and hidden or active sheets via `sheet_view` parameter (unreleased)
-- [x] Print settings via `page_setup` parameter (unreleased)
+- [x] Table total rows, banding, filter buttons and alt text via `table_options` parameter (v1.15.0)
+- [x] Sheet protection, permissions and editable ranges via `protection` parameter (v1.15.0)
+- [x] Document properties, custom properties and a fixed creation time via `properties` parameter (v1.15.0)
+- [x] Zoom, gridlines, selection and hidden or active sheets via `sheet_view` parameter (v1.15.0)
+- [x] Print settings via `page_setup` parameter (v1.15.0)
 - [x] Sparklines via `sparklines` parameter (v0.16.0)
 - [x] Native Excel charts via `charts` parameter (v0.15.0)
 - [x] Textboxes via `textboxes` parameter (v0.14.0)
