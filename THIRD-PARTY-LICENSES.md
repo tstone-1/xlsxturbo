@@ -12,7 +12,7 @@ their copyright notices to be distributed with the binaries, and this is that no
 
 | License | Crates |
 | --- | ---: |
-| MIT License | 76 |
+| MIT License | 78 |
 | Apache License 2.0 | 4 |
 | Unicode License v3 | 2 |
 | zlib License | 1 |
@@ -1193,16 +1193,16 @@ DEALINGS IN THE SOFTWARE.
 
 Applies to:
 
-- [anstream 1.0.0](https://github.com/rust-cli/anstyle.git)
-- [anstyle-parse 1.0.0](https://github.com/rust-cli/anstyle.git)
-- [anstyle-query 1.1.5](https://github.com/rust-cli/anstyle.git)
-- [anstyle-wincon 3.0.11](https://github.com/rust-cli/anstyle.git)
-- [anstyle 1.0.14](https://github.com/rust-cli/anstyle.git)
+- [anstream 1.0.1](https://github.com/rust-cli/anstyle.git)
+- [anstyle-parse 1.0.1](https://github.com/rust-cli/anstyle.git)
+- [anstyle-query 1.1.6](https://github.com/rust-cli/anstyle.git)
+- [anstyle-wincon 3.0.12](https://github.com/rust-cli/anstyle.git)
+- [anstyle 1.0.15](https://github.com/rust-cli/anstyle.git)
 - [clap 4.6.10](https://github.com/clap-rs/clap)
 - [clap_builder 4.6.10](https://github.com/clap-rs/clap)
 - [clap_derive 4.6.9](https://github.com/clap-rs/clap)
 - [clap_lex 1.1.2](https://github.com/clap-rs/clap)
-- [colorchoice 1.0.5](https://github.com/rust-cli/anstyle.git)
+- [colorchoice 1.0.6](https://github.com/rust-cli/anstyle.git)
 - [is_terminal_polyfill 1.70.2](https://github.com/polyfill-rs/is_terminal_polyfill)
 - [once_cell_polyfill 1.70.2](https://github.com/polyfill-rs/once_cell_polyfill)
 
@@ -1320,7 +1320,9 @@ Applies to:
 
 - [r-efi 6.0.0](https://github.com/r-efi/r-efi)
 - [rust_xlsxwriter 0.105.0](https://github.com/jmcnamara/rust_xlsxwriter)
+- [windows-link 0.101.0](https://github.com/microsoft/windows-rs)
 - [windows-link 0.2.1](https://github.com/microsoft/windows-rs)
+- [windows-sys 0.101.0](https://github.com/microsoft/windows-rs)
 - [windows-sys 0.61.2](https://github.com/microsoft/windows-rs)
 
 ```text

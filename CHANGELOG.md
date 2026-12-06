@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.14.2] - 2026-12-06
 
 ### Fixed
 - Cell text that looks like rich-string XML, such as `<r>abc</r>`, is saved as text. It
@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - rust_xlsxwriter 0.105.0. Its other fixes concern options xlsxturbo does not expose
   (Excel 2010+ icon sets, row grouping, shape and chart fonts).
+- Patch updates of the terminal-colour crates the command-line binary uses (anstyle
+  family), which bring in windows-sys 0.101.0.
 
 ## [1.14.1] - 2026-12-02
 
