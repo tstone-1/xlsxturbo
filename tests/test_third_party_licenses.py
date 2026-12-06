@@ -20,6 +20,8 @@ import json
 import re
 import shutil
 import subprocess
+import tomllib
+from collections import Counter
 
 import pytest
 
@@ -268,10 +270,9 @@ class TestNoticeCoversWhatWeShip:
         makes it work are asserted together, because either alone is useless.
         """
         pyproject = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
-        declared = re.search(r"^license-files = \[(.*)\]", pyproject, re.MULTILINE)
-        assert declared, "pyproject.toml declares no license-files"
-        assert "THIRD-PARTY-LICENSES.md" in declared.group(1)
-        assert "LICENSE" in declared.group(1)
+        declared = tomllib.loads(pyproject)["project"]["license-files"]
+        assert isinstance(declared, list), "project.license-files must be a TOML array"
+        assert {"LICENSE", "THIRD-PARTY-LICENSES.md"} <= set(declared)
 
         requires = re.search(r'^requires = \["maturin>=(\d+)\.(\d+)', pyproject, re.MULTILINE)
         assert requires, "pyproject.toml declares no maturin build requirement"
@@ -291,3 +292,16 @@ class TestNoticeCoversWhatWeShip:
         assert body.count("Permission is hereby granted, free of charge") >= 10, "MIT notice texts are missing"
         assert "Apache License" in body
         assert body.count("```text") >= 20, "license texts are not being emitted"
+
+    def test_summary_counts_match_the_listed_entries(self) -> None:
+        """One crate may have several notice texts. Each listing counts in the summary."""
+        header, sections = NOTICE.read_text(encoding="utf-8").split("\n## Crates\n")
+        summary = re.findall(r"^\| ([^|]+?) \| (\d+) \|$", header, re.MULTILINE)
+        assert summary
+        expected: Counter[str] = Counter()
+        for section in sections.split("\n### ")[1:]:
+            title, _, body = section.partition("\n")
+            entries = VERSIONED_ENTRY.findall(body.split("```text", 1)[0])
+            assert entries, f"{title}: no versioned crate entries"
+            expected[title] += len(entries)
+        assert sorted((title, int(count)) for title, count in summary) == sorted(expected.items())

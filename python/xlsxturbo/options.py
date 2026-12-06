@@ -127,7 +127,7 @@ def _masked(protection: object) -> str:
     """The repr of a ``protection`` value, its sheet and range passwords shown as ``'***'``.
 
     A value without a password is shown exactly as ``repr`` shows it. With one,
-    the dict (and the list or tuple of ranges) holding it is shown as a copy.
+    the mapping and affected range sequence are shown as masked copies.
     """
     if not isinstance(protection, Mapping):
         return repr(protection)
@@ -135,12 +135,15 @@ def _masked(protection: object) -> str:
     shown: dict[object, object] = dict(mapping)
     changed = False
     ranges = shown.get("unprotected_ranges")
-    if isinstance(ranges, (list, tuple)):
-        given = cast("Sequence[object]", ranges)
-        entries = [_without_password(entry) for entry in given]
-        if any(new is not old for new, old in zip(entries, given, strict=True)):
-            shown["unprotected_ranges"] = entries if isinstance(ranges, list) else tuple(entries)
-            changed = True
+    if isinstance(ranges, Sequence) and not isinstance(ranges, (str, bytes)):
+        entries: list[object] = []
+        for entry in cast("Sequence[object]", ranges):
+            masked = _without_password(entry)
+            entries.append(masked)
+            if masked is not entry:
+                changed = True
+        if changed:
+            shown["unprotected_ranges"] = tuple(entries) if isinstance(ranges, tuple) else entries
     if shown.get("password") is not None:
         shown["password"] = _MASK
         changed = True

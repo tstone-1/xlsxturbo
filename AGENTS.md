@@ -52,6 +52,7 @@
 - *CI's pip resolves only releases at least 3 days old, through `PIP_UPLOADED_PRIOR_TO: P3D` plus `.github/scripts/pip_bootstrap.py` before every `pip install`* -- the runner's pip ignores the variable silently; `TestCiResolvesOnlyAgedReleases` enforces the wiring. maturin comes from the exact pin in `requirements-build.txt` in CI and in maturin-action, which otherwise takes the newest release at run time. Full text: [dev-docs/build-and-release.md](dev-docs/build-and-release.md#ci-resolves-only-releases-at-least-3-days-old).
 - *To build against a crate release still inside the 3-day publish-age window, use a scratch worktree with a `[patch]` to its git tag and a raised requirement* -- never the repo; copy back without the patch. Full text: [dev-docs/build-and-release.md](dev-docs/build-and-release.md#building-against-a-crate-release-inside-the-3-day-window).
 - *Confirm a release at `https://pypi.org/pypi/xlsxturbo/<version>/json`* -- the aggregate endpoint lags minutes behind. Full text: [dev-docs/build-and-release.md](dev-docs/build-and-release.md#confirming-a-release-on-pypi).
+- Checkbox styles and rectangular sparkline groups: [dev-docs/testing.md](dev-docs/testing.md#checking-interactive-cells-and-in-cell-charts).
 - For multi-phase implementation work, run a deep diff review after each completed, verified phase before building the next phase on top of it.
 
 ## Adding a Feature - the Touchpoint Checklist

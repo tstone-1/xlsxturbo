@@ -142,7 +142,8 @@ can be populated without changing what the exception prints.
 On platforms whose native error numbers are not POSIX — Windows — `errno` carries the
 POSIX equivalent rather than the native code, so the comparison above means the same
 thing everywhere. Where no meaningful number is available it stays `None`, so compare
-against a specific constant rather than testing for truthiness.
+against a specific constant rather than testing for truthiness. A pickled filesystem error retains
+its error number, including when a worker process sends it to its caller.
 
 ### Save-time validation lands in `FileError`
 

@@ -523,11 +523,11 @@ class TestListSource:
         """Source is written as the list formula."""
         xml = _one_validation(tmp_xlsx, {"type": "list", "source": "=$H$1:$H$5"})
         assert 'type="list"' in xml
+        assert "<formula1>$H$1:$H$5</formula1>" in xml
 
     def test_values_none_beside_source_counts_as_absent(self, tmp_xlsx: str) -> None:
         """An explicit None for `values` is the same as leaving it out."""
         xml = _one_validation(tmp_xlsx, {"type": "list", "source": "=$H$1:$H$5", "values": None})
-        assert "<formula1>$H$1:$H$5</formula1>" in xml
         assert "<formula1>$H$1:$H$5</formula1>" in xml
 
     def test_source_must_be_a_formula(self, tmp_xlsx: str) -> None:

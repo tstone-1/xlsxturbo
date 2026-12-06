@@ -122,13 +122,14 @@ class TestGeneratorParsers:
         it compares the page with the generator's own output.
         """
         gen = _load_generator()
-        computed = {len(gen.parse_constant_memory_safe())}
+        kept = set(gen.parse_constant_memory_safe())
+        skipped = (set(gen.parse_complex_options()) - kept) | set(gen.parse_constant_memory_disabled_scalars())
         text = gen.build_matrix()
         start = text.index("`constant_memory=True` keeps")
         paragraph = text[start : text.index("\n\n", start)]
-        disabled_count = re.search(r"\) and skips\s+(\d+)\.", paragraph)
-        assert disabled_count, f"the paragraph no longer states the skipped count:\n{paragraph}"
-        computed.add(int(disabled_count.group(1)))
+        assert re.search(rf"\bkeeps {len(kept)} of the feature options\b", paragraph), paragraph
+        assert re.search(rf"\) and skips\s+{len(skipped)}\.", paragraph), paragraph
+        computed = {len(kept), len(skipped)}
         count = re.compile(r"\b(\d+|" + "|".join(NUMBER_WORDS) + r")\b", re.IGNORECASE)
         stated = [
             (word, int(word) if word.isdigit() else NUMBER_WORDS[word.lower()])

@@ -12,6 +12,7 @@ import dataclasses
 import re
 import warnings
 import zipfile
+from collections import UserList
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
@@ -698,6 +699,23 @@ class TestExportOptions:
         proxy = ExportOptions(protection=_untyped(MappingProxyType({"password": "s3cret"})))
         assert "s3cret" not in repr(proxy)
 
+    def test_password_in_a_non_list_sequence_is_masked(self, tmp_path: Path) -> None:
+        """A supported range sequence is safe to log and retains its password for export."""
+        marker = "synthetic-range-password"
+        entry: UnprotectedRange = {"range": "B2", "password": marker}
+        ranges: UserList[str | UnprotectedRange] = UserList([entry])
+        options = ExportOptions(protection={"unprotected_ranges": ranges})
+        for shown in (repr(options), str(options)):
+            assert "'password': '***'" in shown
+            assert marker not in shown
+        assert entry["password"] == marker
+        path = tmp_path / "protected.xlsx"
+        control = tmp_path / "control.xlsx"
+        xlsxturbo.df_to_xlsx(_frame(), path, **options.as_kwargs())
+        xlsxturbo.df_to_xlsx(_frame(), control, protection={"unprotected_ranges": [entry]})
+        assert _ranges(path) == _ranges(control)
+        assert 'password="' in _ranges(path)[0]
+
     @pytest.mark.parametrize(
         "kwargs",
         [
@@ -706,8 +724,9 @@ class TestExportOptions:
             {"protection": {"sort": True, "unprotected_ranges": ["B2", {"range": "C2", "name": "X"}]}},
             {"protection": {"password": None, "unprotected_ranges": [{"range": "C2", "password": None}]}},
             {"protection": MappingProxyType({"sort": True}), "table_style": "Medium9", "autofit": True},
+            {"protection": {"unprotected_ranges": UserList(["B2"])}},
         ],
-        ids=["empty", "true", "no-password", "password-none", "mapping"],
+        ids=["empty", "true", "no-password", "password-none", "mapping", "sequence"],
     )
     def test_repr_without_a_password_is_the_dataclass_repr(self, kwargs: dict[str, Any]) -> None:
         """Without a password the repr is byte-identical to what @dataclass prints."""

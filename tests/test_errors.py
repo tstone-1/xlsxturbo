@@ -439,6 +439,23 @@ class TestExports:
         assert type(restored) is cls
         assert str(restored) == "boom"
 
+    @pytest.mark.parametrize("name", ["FileError", "FilePermissionError"])
+    def test_raised_file_errors_keep_their_errno_after_pickling(self, name: str, tmp_path: Path) -> None:
+        """A failure sent to a different process still identifies the OS error."""
+        with pytest.raises(xlsxturbo.FileError) as caught:
+            TRIGGERS[name](tmp_path)
+        original = caught.value
+        original.add_note("source job")
+        restored = pickle.loads(pickle.dumps(original))  # noqa: S301 - our own exception
+        assert type(restored) is type(original)
+        assert original.errno is not None
+        assert restored.errno == original.errno
+        assert restored.args == original.args
+        assert str(restored) == str(original)
+        assert restored.strerror is None
+        assert restored.filename is None
+        assert restored.__notes__ == ["source job"]
+
     @pytest.mark.parametrize("name", sorted(EXPECTED_BASES))
     def test_class_has_a_docstring(self, name: str) -> None:
         """Each class documents itself; ``help()`` is the first thing users try."""

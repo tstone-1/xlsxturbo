@@ -36,6 +36,16 @@ from .xlsxturbo import (
     version,
 )
 
+
+def _reduce_file_error(self: FileError) -> tuple[object, ...]:
+    """Include the separately assigned errno in the native OSError pickle state."""
+    cls, args, *_ = OSError.__reduce__(self)
+    return cls, args, {**vars(self), "errno": self.errno}
+
+
+FileError.__reduce__ = _reduce_file_error
+
+
 __all__ = [
     "ConfigurationError",
     "ConfigurationTypeError",

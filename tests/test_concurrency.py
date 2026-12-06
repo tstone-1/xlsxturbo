@@ -10,11 +10,12 @@ accept the hazard.
 from __future__ import annotations
 
 import errno
+import multiprocessing
 import os
 import threading
 import time
 from collections.abc import Callable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypeVar
 
 import pandas as pd
 import pytest
@@ -31,7 +32,8 @@ ROWS = 4000
 # detached region -- the exact regression these tests exist to catch -- would stall CI
 # until the job timeout with no diagnosis attached.
 BARRIER_TIMEOUT_S = 30.0
-JOIN_TIMEOUT_S = 300.0
+CASE_TIMEOUT_S = 300.0
+_RESULT = TypeVar("_RESULT")
 
 # `scripts/coverage_report.py` builds the extension with `-Cinstrument-coverage` and sets
 # this for both of the pytest passes it drives. Under that build the timing comparison
@@ -55,6 +57,22 @@ def _frame() -> pd.DataFrame:
     )
 
 
+def _run_isolated(action: Callable[..., _RESULT], *args: object, timeout: float = CASE_TIMEOUT_S) -> _RESULT:
+    """Run one complete case in a disposable process, with a single wall-clock deadline."""
+    # A native deadlock can hold the GIL, so the watchdog has to live in a
+    # different process. Exiting the pool terminates and reaps the worker.
+    with multiprocessing.get_context("spawn").Pool(1) as pool:
+        result = pool.apply_async(action, args)
+        try:
+            value = result.get(timeout=timeout)
+        except multiprocessing.TimeoutError as exc:
+            raise TimeoutError(f"{action.__name__} exceeded {timeout:g}s") from exc
+        # A normal worker exit flushes instrumented Rust coverage profiles.
+        pool.close()
+        pool.join()
+        return value
+
+
 def _run_threads(n_threads: int, body: Callable[[int], None]) -> tuple[float, list[str]]:
     """Release `n_threads` at once through a barrier and time them to completion.
 
@@ -65,16 +83,15 @@ def _run_threads(n_threads: int, body: Callable[[int], None]) -> tuple[float, li
     Returns:
         The wall time in seconds, and a description of every failure. Failures are
         returned rather than raised so the caller reports all of them, not merely
-        whichever thread happened to finish first. A thread still running after
-        `JOIN_TIMEOUT_S` is itself reported as a failure.
+        whichever thread happened to finish first. The parent bounds the complete case.
     """
     barrier = threading.Barrier(n_threads)
     failures: list[str] = []
     lock = threading.Lock()
 
     def worker(index: int) -> None:
-        barrier.wait(timeout=BARRIER_TIMEOUT_S)
         try:
+            barrier.wait(timeout=BARRIER_TIMEOUT_S)
             body(index)
         except BaseException as exc:
             with lock:
@@ -84,11 +101,26 @@ def _run_threads(n_threads: int, body: Callable[[int], None]) -> tuple[float, li
     start = time.perf_counter()
     for thread in threads:
         thread.start()
-    for index, thread in enumerate(threads):
-        thread.join(timeout=JOIN_TIMEOUT_S)
-        if thread.is_alive():
-            failures.append(f"thread {index}: still running after {JOIN_TIMEOUT_S}s")
+    for thread in threads:
+        thread.join()
     return time.perf_counter() - start, failures
+
+
+def test_timed_out_case_reaps_its_worker() -> None:
+    """A case that cannot finish by its deadline leaves no process waiting at shutdown."""
+    existing = {child.pid for child in multiprocessing.active_children()}
+    with pytest.raises(TimeoutError, match="sleep exceeded"):
+        _run_isolated(time.sleep, 60, timeout=0.25)
+    assert {child.pid for child in multiprocessing.active_children()} <= existing
+
+
+def test_a_broken_thread_barrier_reports_each_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A worker failing before the export still fails the case."""
+    barrier = threading.Barrier(2)
+    barrier.abort()
+    monkeypatch.setattr(threading, "Barrier", lambda _count: barrier)
+    _, failures = _run_threads(2, lambda _index: pytest.fail("worker passed a broken barrier"))
+    assert sorted(failures) == ["thread 0: BrokenBarrierError: ", "thread 1: BrokenBarrierError: "]
 
 
 class TestConcurrentWrites:
@@ -104,6 +136,10 @@ class TestConcurrentWrites:
 
     def test_eight_threads_share_one_frame(self, tmp_path: Path) -> None:
         """One DataFrame, eight concurrent readers, twenty-four verified workbooks."""
+        _run_isolated(self._eight_threads_share_one_frame, tmp_path)
+
+    @staticmethod
+    def _eight_threads_share_one_frame(tmp_path: Path) -> None:
         frame = _frame()  # deliberately shared: every thread reads this one object
 
         def body(index: int) -> None:
@@ -123,6 +159,10 @@ class TestConcurrentWrites:
 
     def test_multi_sheet_writes_concurrently(self, tmp_path: Path) -> None:
         """`dfs_to_xlsx` releases the GIL at the same point and needs the same cover."""
+        _run_isolated(self._multi_sheet_writes_concurrently, tmp_path)
+
+    @staticmethod
+    def _multi_sheet_writes_concurrently(tmp_path: Path) -> None:
         frame = _frame()
 
         def body(index: int) -> None:
@@ -146,6 +186,10 @@ class TestConcurrentWrites:
         initialised for a long while. What it covers is concurrent *reads* of the cache
         while raising, and that `except` still matches -- which is identity, not equality.
         """
+        _run_isolated(self._configuration_errors_raise_correctly_from_many_threads, tmp_path)
+
+    @staticmethod
+    def _configuration_errors_raise_correctly_from_many_threads(tmp_path: Path) -> None:
         frame = _frame()
         caught: list[type[BaseException]] = []
         lock = threading.Lock()
@@ -175,6 +219,10 @@ class TestConcurrentWrites:
         is detected inside `save_workbook`, and the `PyErr` for it is built after the
         GIL comes back. Eight threads do it at once.
         """
+        _run_isolated(self._file_errors_from_inside_the_detached_save, tmp_path)
+
+    @staticmethod
+    def _file_errors_from_inside_the_detached_save(tmp_path: Path) -> None:
         frame = _frame()
         caught: list[tuple[type[BaseException], int | None]] = []
         lock = threading.Lock()
@@ -296,6 +344,17 @@ class TestSaveReleasesTheGil:
             record_property: pytest's junit-property recorder, used so a passing
                 run leaves its measured ratio behind.
         """
+        serial, parallel = _run_isolated(self._measure_batch, tmp_path, entry_point)
+        record_property("ratio", parallel / serial)
+
+        assert parallel < serial * 0.80, (
+            f"{entry_point}: four threads took {parallel:.3f}s against {serial:.3f}s on "
+            f"one thread ({serial / parallel:.2f}x). The archive write is not running "
+            f"without the GIL."
+        )
+
+    @staticmethod
+    def _measure_batch(tmp_path: Path, entry_point: str) -> tuple[float, float]:
         frame = _frame()
 
         if entry_point == "df_to_xlsx":
@@ -323,11 +382,4 @@ class TestSaveReleasesTheGil:
         # otherwise land entirely on whichever leg happens to run first.
         export("warmup.xlsx")
 
-        serial, parallel = self._interleaved_best_of_three(total, export)
-        record_property("ratio", parallel / serial)
-
-        assert parallel < serial * 0.80, (
-            f"{entry_point}: four threads took {parallel:.3f}s against {serial:.3f}s on "
-            f"one thread ({serial / parallel:.2f}x). The archive write is not running "
-            f"without the GIL."
-        )
+        return TestSaveReleasesTheGil._interleaved_best_of_three(total, export)

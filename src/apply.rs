@@ -5,6 +5,7 @@
 
 mod annotations;
 mod cells;
+mod chart_ranges;
 mod charts;
 mod conditional_formats;
 mod dimensions;

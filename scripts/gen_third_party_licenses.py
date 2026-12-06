@@ -32,6 +32,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -124,7 +125,17 @@ def _drop_self_section(rendered: str) -> str:
             f"({listed}); dropping it would drop their notice too"
         )
     del sections[ours[0]]
-    out = SECTION_MARK.join([head, *sections])
+    # One crate can have multiple notice texts for the same license. Count each
+    # listed entry and exclude the root crate, whose section we just removed.
+    counts: Counter[str] = Counter()
+    for section in sections:
+        title, _, body = section.partition("\n")
+        entries = body.partition("```text")[0].splitlines()
+        counts[title] += sum(line.startswith("- [") for line in entries)
+    if head.count("<!-- license counts -->") != 1:
+        raise RuntimeError("expected one license counts placeholder in the template")
+    overview = "\n".join(f"| {title} | {count} |" for title, count in counts.most_common())
+    out = SECTION_MARK.join([head.replace("<!-- license counts -->", overview), *sections])
     if f"- [{SELF_CRATE} " in out:
         raise RuntimeError(f"{SELF_CRATE} still appears after removing its section")
     return out

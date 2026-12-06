@@ -20,6 +20,8 @@ import pytest
 import xlsxturbo
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from xlsxturbo.types import ChartOptions
 
 DF = pd.DataFrame(
@@ -1570,23 +1572,23 @@ class TestChartSizeLimit:
         _write(tmp_xlsx, plain_chart("column", scale_height=347.22))
         assert f"<xdr:row>{1 + 99999 // 20}</xdr:row>" in _part(tmp_xlsx, DRAWING)
 
-    def test_a_huge_scale_is_refused_at_once(self) -> None:
+    def test_a_huge_scale_is_refused_at_once(self, tmp_path: Path) -> None:
         """scale_width=1e10 is refused before the writer's column walk, which took 48 s for it.
 
         Run in a child process with a 20 s limit, so a regression fails this test
         instead of stalling the suite; a larger scale would stall it for hours.
         """
         code = (
-            "import pandas as pd, xlsxturbo, tempfile, os\n"
-            "p = os.path.join(tempfile.mkdtemp(), 'o.xlsx')\n"
+            "import pandas as pd, xlsxturbo, sys\n"
             "try:\n"
-            "    xlsxturbo.df_to_xlsx(pd.DataFrame({'a': [1, 2]}), p, charts={'C2': {\n"
+            "    xlsxturbo.df_to_xlsx(pd.DataFrame({'a': [1, 2]}), sys.argv[1], charts={'C2': {\n"
             "        'type': 'column', 'values_range': 'Sheet1!$A$2:$A$3', 'scale_width': 1e10}})\n"
             "except xlsxturbo.ConfigurationError as e:\n"
             "    print(e)\n"
         )
         result = subprocess.run(  # noqa: S603 - the interpreter running this suite, no shell
-            [sys.executable, "-c", code], capture_output=True, text=True, timeout=20, check=True
+            [sys.executable, "-c", code, str(tmp_path / "chart.xlsx")],
+            capture_output=True, text=True, timeout=20, check=True,
         )
         assert re.search(r"charts\['C2'\]: 'scale_width' 10000000000 makes the chart \S+ pixels wide", result.stdout)
 

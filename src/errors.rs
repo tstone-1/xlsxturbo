@@ -302,6 +302,8 @@ pub(crate) mod errno {
     pub(crate) const ENOTDIR: i32 = 20;
     /// Invalid argument.
     pub(crate) const EINVAL: i32 = 22;
+    /// No space left on the device.
+    pub(crate) const ENOSPC: i32 = 28;
 }
 
 /// Map an `io::Error` to a POSIX `errno`, or `None` when it has no useful one.
@@ -328,6 +330,7 @@ fn posix_errno(error: &std::io::Error) -> Option<i32> {
         std::io::ErrorKind::NotADirectory => Some(errno::ENOTDIR),
         std::io::ErrorKind::AlreadyExists => Some(errno::EEXIST),
         std::io::ErrorKind::InvalidInput => Some(errno::EINVAL),
+        std::io::ErrorKind::StorageFull => Some(errno::ENOSPC),
         _ => None,
     }
 }
@@ -428,7 +431,23 @@ impl From<crate::convert::ConvertError> for PyErr {
 
 #[cfg(test)]
 mod permission_tests {
-    use super::{errno, is_permission_refusal};
+    use super::{errno, is_permission_refusal, posix_errno};
+
+    #[test]
+    fn full_storage_maps_to_enospc() {
+        let error = std::io::Error::from(std::io::ErrorKind::StorageFull);
+        assert_eq!(posix_errno(&error), Some(errno::ENOSPC));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn native_disk_full_errors_map_to_enospc() {
+        // ERROR_HANDLE_DISK_FULL and ERROR_DISK_FULL, respectively.
+        for code in [39, 112] {
+            let error = std::io::Error::from_raw_os_error(code);
+            assert_eq!(posix_errno(&error), Some(errno::ENOSPC), "Win32 {code}");
+        }
+    }
 
     #[test]
     fn eacces_and_eperm_are_refusals() {

@@ -151,6 +151,31 @@ class TestTestDependenciesAreDeclared:
         assert not stale, f"DISTRIBUTION_NAMES maps {sorted(stale)}, which tests/ no longer imports"
 
 
+def _pytest_jobs_without_requirements(workflow: dict) -> set[str]:
+    """Find jobs that invoke the suite before installing its shared requirements."""
+    missing: set[str] = set()
+    allowed = {REQUIREMENTS.name, *(path.name for path, _ in OLDER_MAJOR_LEGS.values())}
+    for job_id, job in workflow["jobs"].items():
+        installed = False
+        for step in job.get("steps", ()):
+            for line in step.get("run", "").splitlines():
+                command = line.partition("#")[0].strip()
+                if NEW_VENV.search(command):
+                    installed = False
+                if "if" not in step and re.match(r"(?:python3? -m )?pip install\s", command):
+                    if re.search(r"(?:^|\s)-r\s+requirements-test\.txt(?:\s|$)", command):
+                        installed = True
+                    if re.search(r"(?:^|\s)-r\s+\$\{\{ matrix\.requirements \}\}(?:\s|$)", command):
+                        matrix = job.get("strategy", {}).get("matrix", {})
+                        files = set(matrix.get("requirements", ()))
+                        files.update(leg["requirements"] for leg in matrix.get("include", ()) if "requirements" in leg)
+                        installed = installed or bool(files and files <= allowed)
+                runs_tests = re.match(r"(?:python3? -m )?pytest\b|python3? scripts/coverage_report\.py\b", command)
+                if runs_tests and not installed:
+                    missing.add(job_id)
+    return missing
+
+
 class TestWorkflowsUseTheSharedRequirements:
     """No workflow re-inlines the dependency list that drifted twice."""
 
@@ -170,18 +195,32 @@ class TestWorkflowsUseTheSharedRequirements:
         )
 
     def test_the_jobs_that_run_pytest_install_the_requirements(self) -> None:
-        """Every workflow that runs pytest also installs the shared requirements.
+        """Each pytest job installs the shared requirements before starting its suite."""
+        for name, workflow in _workflows().items():
+            missing = _pytest_jobs_without_requirements(workflow)
+            assert not missing, f"{name}: jobs run pytest without installing the test requirements: {sorted(missing)}"
 
-        Counts rather than names the jobs, because job names change and the
-        property that matters is that none of them runs the suite bare.
-        """
-        for workflow in sorted(WORKFLOWS.glob("*.yml")):
-            text = workflow.read_text(encoding="utf-8")
-            if "pytest" not in text:
-                continue
-            assert "requirements-test.txt" in text or ".[dev]" in text, (
-                f"{workflow.name} runs pytest without installing requirements-test.txt"
-            )
+    def test_an_install_in_another_job_or_after_pytest_does_not_count(self) -> None:
+        """The Windows leg has only a comment before pytest and its install comes too late."""
+        install = {"run": "pip install -r requirements-test.txt"}
+        suite = {"run": "python -m pytest tests/ -q"}
+        workflow = {"jobs": {
+            "linux": {"steps": [install, suite]},
+            "windows": {"steps": [{"run": "# pip install -r requirements-test.txt"}, suite, install]},
+            "conditional": {"steps": [{"if": "false", **install}, suite]},
+        }}
+        assert _pytest_jobs_without_requirements(workflow) == {"windows", "conditional"}
+
+    def test_every_matrix_requirements_file_must_install_test_dependencies(self) -> None:
+        """A matrix with one build-only leg leaves that pytest job without its imports."""
+        workflow = {"jobs": {"matrix-job": {
+            "strategy": {"matrix": {
+                "requirements": ["requirements-test.txt"],
+                "include": [{"requirements": "requirements-build.txt"}],
+            }},
+            "steps": [{"run": "pip install -r ${{ matrix.requirements }}\npytest tests/"}],
+        }}}
+        assert _pytest_jobs_without_requirements(workflow) == {"matrix-job"}
 
 
 BUILD_REQUIREMENTS = REPO_ROOT / "requirements-build.txt"

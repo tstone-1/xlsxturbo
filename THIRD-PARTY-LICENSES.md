@@ -10,9 +10,9 @@ their copyright notices to be distributed with the binaries, and this is that no
 
 ## Licenses in use
 
-| License | Crates |
+| License | Crate entries |
 | --- | ---: |
-| MIT License | 78 |
+| MIT License | 77 |
 | Apache License 2.0 | 4 |
 | Unicode License v3 | 2 |
 | zlib License | 1 |

@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- Sparkline data and date ranges now retain lowercase cell references and quoted sheet
+  names containing `!`. Previously a valid data range could be rejected or its date axis
+  silently dropped. A grouped destination must match the source row count (column count
+  with `column_order=True`), preventing a group from plotting cells outside its source.
+- Formatting an `ExportOptions` bundle now masks range passwords in custom sequences
+  such as `collections.UserList`, which previously exposed them in logs.
+- Filesystem errors retain their `errno` when sent between Python processes. Windows
+  disk-full errors now set `errno.ENOSPC` so callers can handle them consistently.
+
 ## [1.15.0] - 2026-12-06
 
 ### Added

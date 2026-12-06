@@ -11,7 +11,8 @@ mod format;
 mod kind;
 mod series;
 
-use crate::parse::{parse_cell_range, parse_cell_ref, WithOptionContext};
+use super::chart_ranges::qualified_range;
+use crate::parse::{parse_cell_ref, WithOptionContext};
 use crate::types::{pydict_to_hashmap_str, ChartConfig, OptionMap};
 use indexmap::IndexMap;
 use kind::{Family, Kind};
@@ -105,38 +106,14 @@ pub(super) fn chart_range(
     key: &str,
     value: &str,
 ) -> Result<(ChartRange, Option<usize>), String> {
-    let Some((sheet, range)) = value.rsplit_once('!') else {
-        return Err(format!(
-            "{}: '{}' must include a sheet name, e.g. 'Sheet1!{}'",
-            context, key, value
-        ));
-    };
     // The writer stores multi-area and structured formula references verbatim.
-    if value.starts_with("=(") || (value.starts_with('=') && value.contains('[')) {
+    if value.contains('!')
+        && (value.starts_with("=(") || (value.starts_with('=') && value.contains('[')))
+    {
         return Ok((ChartRange::new_from_string(value), None));
     }
-
-    let sheet = sheet.strip_prefix('=').unwrap_or(sheet);
-    let sheet = match sheet.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')) {
-        Some(quoted) => quoted.replace("''", "'"),
-        None => sheet.to_owned(),
-    };
-    if sheet.is_empty() {
-        return Err(format!("{}: '{}' has an empty sheet name", context, key));
-    }
-    let range = range.replace('$', "");
-    let (r0, c0, r1, c1) = if range.contains(':') {
-        parse_cell_range(&range)
-    } else {
-        parse_cell_ref(&range).map(|(r, c)| (r, c, r, c))
-    }
-    .map_err(|e| format!("{}: '{}': {}", context, key, e))?;
-    let rows = (r1.max(r0) - r1.min(r0)) as usize + 1;
-    let cols = (c1.max(c0) - c1.min(c0)) as usize + 1;
-    Ok((
-        ChartRange::new_from_range(&sheet, r0, c0, r1, c1),
-        Some(rows.max(cols)),
-    ))
+    let (range, rows, columns) = qualified_range(context, key, value)?;
+    Ok((range, Some(rows.max(columns))))
 }
 
 /// Add one series. `context` is the chart's (`charts['D2']`, or

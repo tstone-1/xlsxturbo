@@ -5,6 +5,7 @@
 //! key (e.g. `"D2:D10"`) places a grouped sparkline — one per row of the data
 //! range — via [`Worksheet::add_sparkline_group`].
 
+use super::chart_ranges::qualified_range;
 use crate::parse::{parse_cell_range, parse_cell_ref, parse_color_enum, WithOptionContext};
 use crate::types::{OptionMap, SparklineConfig};
 use indexmap::IndexMap;
@@ -72,22 +73,15 @@ fn build_sparkline(
     py: Python<'_>,
     loc: &str,
     config: &SparklineConfig,
-) -> Result<Sparkline, String> {
+) -> Result<(Sparkline, usize), String> {
     let view = OptionMap::new(py, config, format!("sparklines['{}']", loc));
     view.reject_unknown(SPARKLINE_KEYS)?;
 
     let range = view
         .string("range")?
         .ok_or_else(|| format!("sparklines['{}']: missing required 'range' key", loc))?;
-    // rust_xlsxwriter requires a sheet-qualified range string (like charts);
-    // a bare range silently yields an empty data range, so reject it early.
-    if !range.contains('!') {
-        return Err(format!(
-            "sparklines['{}']: 'range' must include a sheet name, e.g. 'Sheet1!{}'",
-            loc, range
-        ));
-    }
-    let mut sparkline = Sparkline::new().set_range(range.as_str());
+    let (data, rows, columns) = qualified_range(view.context(), "range", &range)?;
+    let mut sparkline = Sparkline::new().set_range(&data);
 
     if let Some(sparkline_type) = view.string("type")? {
         let parsed = parse_sparkline_type(&sparkline_type)
@@ -124,7 +118,8 @@ fn build_sparkline(
     apply_bool!("group_max", set_group_max);
     apply_bool!("group_min", set_group_min);
     apply_bool!("right_to_left", set_right_to_left);
-    apply_bool!("column_order", set_column_order);
+    let column_order = view.bool("column_order")?.unwrap_or(false);
+    sparkline = sparkline.set_column_order(column_order);
 
     // Color setters all take `impl Into<Color>`.
     macro_rules! apply_color {
@@ -154,20 +149,15 @@ fn build_sparkline(
         sparkline = sparkline.set_custom_min(min);
     }
     if let Some(date_range) = view.string("date_range")? {
-        if !date_range.contains('!') {
-            return Err(format!(
-                "sparklines['{}']: 'date_range' must include a sheet name, e.g. 'Sheet1!{}'",
-                loc, date_range
-            ));
-        }
-        sparkline = sparkline.set_date_range(date_range.as_str());
+        let (dates, _, _) = qualified_range(view.context(), "date_range", &date_range)?;
+        sparkline = sparkline.set_date_range(&dates);
     }
     if let Some(empty_cells) = view.string("show_empty_cells_as")? {
         sparkline = sparkline
             .show_empty_cells_as(parse_empty_cells(&empty_cells).in_option(view.context())?);
     }
 
-    Ok(sparkline)
+    Ok((sparkline, if column_order { columns } else { rows }))
 }
 
 /// Apply native Excel sparklines to a worksheet.
@@ -177,7 +167,7 @@ pub(crate) fn apply_sparklines(
     sparklines: &IndexMap<String, SparklineConfig>,
 ) -> Result<(), String> {
     for (loc, config) in sparklines {
-        let sparkline = build_sparkline(py, loc, config)?;
+        let (sparkline, source_slices) = build_sparkline(py, loc, config)?;
 
         if loc.contains(':') {
             let (first_row, first_col, last_row, last_col) =
@@ -189,6 +179,14 @@ pub(crate) fn apply_sparklines(
                 return Err(format!(
                     "sparklines['{}']: a grouped location must be a single row or column, not a 2D block",
                     loc
+                ));
+            }
+            let locations =
+                ((last_row - first_row) as usize).max(usize::from(last_col - first_col)) + 1;
+            if locations != source_slices {
+                return Err(format!(
+                    "sparklines['{}']: grouped location has {} cells, but 'range' supplies {} series in the selected order",
+                    loc, locations, source_slices
                 ));
             }
             worksheet

@@ -290,7 +290,7 @@ on the secondary axis.
 
 ## Sparklines
 
-Add sparklines - mini charts that live inside a single cell - to show trends next to your data. The dict key is the sparkline *location*: a single cell (e.g. `'D2'`) places one sparkline, while a range (e.g. `'D2:D10'`) places a grouped sparkline, one per row of the data range. The `range` key (the data to plot) is required and must be sheet-qualified (e.g. `'Sheet1!A2:C10'`), like chart ranges.
+Add sparklines - mini charts that live inside a single cell - to show trends next to your data. The dict key is the sparkline *location*: a single cell (e.g. `'D2'`) places one sparkline, while a range (e.g. `'D2:D10'`) places a group, with one sparkline per source row by default. The `range` key (the data to plot) is required and must be sheet-qualified (e.g. `'Sheet1!A2:C10'`), like chart ranges.
 
 ```python
 import xlsxturbo
@@ -338,6 +338,7 @@ xlsxturbo.df_to_xlsx(df, "sparklines.xlsx",
 
 **Notes:**
 - Works with both `df_to_xlsx` and `dfs_to_xlsx` (global or per-sheet)
+- A group needs one destination cell per source row, or per source column with `column_order=True`. A 2-row by 3-column source needs two destinations in row order and three in column order.
 - `range` and `date_range` must be sheet-qualified Excel ranges (e.g. `'Sheet1!A2:C10'`), as with chart ranges
 - Not available in constant memory mode
 

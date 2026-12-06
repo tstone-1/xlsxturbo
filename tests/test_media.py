@@ -173,6 +173,30 @@ class TestImages:
 class TestCheckboxes:
     """Tests for checkboxes feature (v0.13.0)."""
 
+    def test_only_checkbox_cells_reference_the_checkbox_control(self, tmp_xlsx: str) -> None:
+        """A plain boolean and two checkbox forms have distinct Excel cell controls."""
+        xlsxturbo.df_to_xlsx(
+            pd.DataFrame({"Plain boolean": [True]}), tmp_xlsx,
+            checkboxes={"B2": True, "C2": {"checked": False, "format": {"bold": True}}},
+        )
+        with zipfile.ZipFile(tmp_xlsx) as archive:
+            sheet = ElementTree.fromstring(archive.read("xl/worksheets/sheet1.xml"))  # noqa: S314
+            styles = ElementTree.fromstring(archive.read("xl/styles.xml"))  # noqa: S314
+            bags = ElementTree.fromstring(archive.read("xl/featurePropertyBag/featurePropertyBag.xml"))  # noqa: S314
+        assert bags.find("{*}bag[@type='Checkbox']") is not None
+        xfs = styles.findall("{*}cellXfs/{*}xf")
+        for ref in ("A2", "B2", "C2"):
+            cell = sheet.find(f".//{{*}}c[@r='{ref}']")
+            assert cell is not None, ref
+            assert cell.get("t") == "b", ref
+            style = xfs[int(cell.get("s", "0"))]
+            control = style.find("{*}extLst/{*}ext/{*}xfComplement")
+            if ref == "A2":
+                assert control is None
+            else:
+                assert control is not None, ref
+                assert control.get("i") == "0", ref
+
     def test_checkbox_simple_bool(self, tmp_xlsx: str) -> None:
         """Checkboxes with plain bool values."""
         df = pd.DataFrame({"A": [1, 2, 3]})
@@ -919,6 +943,55 @@ class TestSparklines:
         """Return the decoded worksheet XML (sparklines live there, not a separate part)."""
         with zipfile.ZipFile(path) as zf:
             return zf.read(f"xl/worksheets/{sheet}.xml").decode("utf-8")
+
+    def test_data_and_date_ranges_preserve_the_sheet_and_coordinates(self, tmp_xlsx: str) -> None:
+        """Mixed-case absolute A1 ranges and a quoted sheet survive both writer calls."""
+        sheet = "Report! It's ready"
+        ref = "'Report! It''s ready'!"
+        xlsxturbo.df_to_xlsx(
+            pd.DataFrame({"a": [1, 4], "b": [2, 5], "c": [3, 6]}), tmp_xlsx, sheet_name=sheet,
+            sparklines={"D3": {"range": ref + "$a3:C$3", "date_range": ref + "a$2:$c2"}},
+        )
+        xml = ElementTree.fromstring(self._sheet_xml(tmp_xlsx))  # noqa: S314
+        group = xml.find(".//{*}sparklineGroup")
+        assert group is not None
+        assert group.get("dateAxis") == "1"
+        assert group.findtext("{*}f") == ref + "A2:C2"
+        assert group.findtext("{*}sparklines/{*}sparkline/{*}f") == ref + "A3:C3"
+
+    @pytest.mark.parametrize("key", ["range", "date_range"])
+    @pytest.mark.parametrize("bad_ref", ["wrong", "A1$0:B1$0", "A$$1", "$$A1"])
+    def test_malformed_qualified_reference_names_the_key(self, tmp_xlsx: str, key: str, bad_ref: str) -> None:
+        """A bad date reference cannot silently turn off the date axis."""
+        options: Any = {"range": "Sheet1!A2:C2", key: "Sheet1!" + bad_ref}
+        with pytest.raises(xlsxturbo.ConfigurationError, match=rf"sparklines\['D2'\]: '{key}'"):
+            xlsxturbo.df_to_xlsx(pd.DataFrame({"a": [1]}), tmp_xlsx, sparklines={"D2": options})
+
+    @pytest.mark.parametrize(("column_order", "locations"), [(False, "E2:E4"), (True, "E2:F2")])
+    def test_group_size_must_match_the_selected_dimension(
+        self, tmp_xlsx: str, column_order: bool, locations: str,
+    ) -> None:
+        """Three destinations for two rows or two for three columns would misplot the source."""
+        options: SparklineOptions = {"range": "Sheet1!A2:C3", "column_order": column_order}
+        with pytest.raises(xlsxturbo.ConfigurationError, match=r"grouped location.*selected order"):
+            xlsxturbo.df_to_xlsx(pd.DataFrame({"a": [1, 2]}), tmp_xlsx, sparklines={locations: options})
+
+    @pytest.mark.parametrize(("column_order", "locations", "expected"), [
+        (False, "E2:F2", [("E2", "A2:C2"), ("F2", "A3:C3")]),
+        (True, "E2:E4", [("E2", "A2:A3"), ("E3", "B2:B3"), ("E4", "C2:C3")]),
+    ])
+    def test_rectangular_group_pairs_each_destination_with_its_source(
+        self, tmp_xlsx: str, column_order: bool, locations: str, expected: list[tuple[str, str]],
+    ) -> None:
+        """Destination orientation is independent of whether the source is sliced by row or column."""
+        options: SparklineOptions = {"range": "Sheet1!A2:C3", "column_order": column_order}
+        xlsxturbo.df_to_xlsx(
+            pd.DataFrame({"a": [1, 4], "b": [2, 5], "c": [3, 6]}), tmp_xlsx, sparklines={locations: options},
+        )
+        xml = ElementTree.fromstring(self._sheet_xml(tmp_xlsx))  # noqa: S314
+        assert [(s.findtext("{*}sqref"), s.findtext("{*}f")) for s in xml.findall(".//{*}sparkline")] == [
+            (cell, "Sheet1!" + source) for cell, source in expected
+        ]
 
     def test_single_sparkline(self, tmp_xlsx: str) -> None:
         """A single-cell location places one sparkline with its type and color."""
