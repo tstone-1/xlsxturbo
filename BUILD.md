@@ -285,9 +285,11 @@ After pushing the tag:
 1. Check the version and published files at `https://pypi.org/pypi/xlsxturbo/X.Y.Z/json`.
 2. From a temporary directory outside the checkout, install the exact release and verify the import.
    The package-specific age exception admits the new upload while other packages keep the usual cutoff.
+   `--refresh-package` is needed because uv answers from its cached index: without it the 1.15.2 check
+   failed with "there is no version of xlsxturbo==1.15.2" minutes after PyPI listed all six files.
 
    ```bash
-   uv run --no-project --exclude-newer-package "xlsxturbo=0 days" --with xlsxturbo==X.Y.Z python -c "import xlsxturbo; assert xlsxturbo.__version__ == 'X.Y.Z'"
+   uv run --no-project --refresh-package xlsxturbo --exclude-newer-package "xlsxturbo=0 days" --with xlsxturbo==X.Y.Z python -c "import xlsxturbo; assert xlsxturbo.__version__ == 'X.Y.Z'"
    ```
 
 ## Troubleshooting
