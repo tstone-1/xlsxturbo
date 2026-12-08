@@ -3,7 +3,9 @@
 use crate::parse::{
     matches_pattern, parse_color, parse_conditional_format, parse_icon_type, WithOptionContext,
 };
-use crate::types::{pytype_name, whole_formula, ConditionalFormatConfigs, OptionMap};
+use crate::types::{
+    pytype_name, reject_array_constant, whole_formula, ConditionalFormatConfigs, OptionMap,
+};
 use pyo3::prelude::*;
 use rust_xlsxwriter::{
     ConditionalFormat, ConditionalFormat2ColorScale, ConditionalFormat3ColorScale,
@@ -243,11 +245,15 @@ fn cf_threshold(
     Ok((v.into(), Some(v)))
 }
 
-/// Turn the text of a formula key into a `Formula`: it must start with `=` and
-/// hold something after it.
+/// Turn the text of a formula key into a `Formula`: it must start with `=`,
+/// hold something after it and no array constant, which Excel refuses in a
+/// conditional format.
 fn cf_formula(view: &OptionMap<'_, '_>, key: &str, text: &str) -> Result<Formula, String> {
     match text.strip_prefix('=') {
-        Some(body) if !body.trim().is_empty() => Ok(Formula::new(whole_formula(text))),
+        Some(body) if !body.trim().is_empty() => {
+            reject_array_constant(view.context(), key, text, "a conditional format")?;
+            Ok(Formula::new(whole_formula(text)))
+        }
         Some(_) => Err(format!(
             "{}: '{}' is an empty formula; give the expression after '='",
             view.context(),

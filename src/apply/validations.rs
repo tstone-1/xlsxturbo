@@ -4,7 +4,9 @@ use crate::parse::{
     is_excel_date_serial, matches_pattern, naive_datetime_to_excel, NaiveDate, NaiveDateTime,
     NaiveTime,
 };
-use crate::types::{pytype_name, whole_formula, OptionMap, ValidationConfig};
+use crate::types::{
+    pytype_name, reject_array_constant, whole_formula, OptionMap, ValidationConfig,
+};
 use indexmap::IndexMap;
 use pyo3::prelude::*;
 use pyo3::types::{PyDate, PyDateTime, PyString, PyTime};
@@ -221,7 +223,8 @@ fn formula_field(view: &OptionMap<'_, '_>, key: &str) -> Result<Option<Formula>,
     Ok(Some(Formula::new(whole_formula(&text))))
 }
 
-/// Refuse an empty formula and one longer than Excel takes in a validation.
+/// Refuse an empty formula, one longer than Excel takes in a validation, and
+/// one holding an array constant, which Excel refuses in a validation.
 fn check_formula_body(view: &OptionMap<'_, '_>, key: &str, body: &str) -> Result<(), String> {
     if body.trim().is_empty() {
         return Err(format!(
@@ -230,6 +233,12 @@ fn check_formula_body(view: &OptionMap<'_, '_>, key: &str, body: &str) -> Result
             key
         ));
     }
+    reject_array_constant(
+        view.context(),
+        key,
+        &format!("={body}"),
+        "a data validation",
+    )?;
     let length = body.encode_utf16().count();
     if length > MAX_VALIDATION_FORMULA_CHARS {
         return Err(format!(

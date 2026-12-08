@@ -194,6 +194,13 @@ of the same cells when this one applies.
 A relative reference in a `formula` rule, such as `A2`, refers to the first data cell of
 the column and moves down with each row; `$A$2` stays fixed.
 
+Excel refuses an array constant such as `{1,2}` in a conditional format formula,
+wherever it stands (`'=A2={1}'`, `'=OR(A2={1,2})'`, `'=SUM({1,2})>A1'`), and offers to
+repair the file. Such a `formula`, and a `'formula'` threshold of a colour scale, data
+bar or icon, raises `ConfigurationError`. Braces inside a `"..."` string or a quoted
+sheet name such as `'my{sheet'!A1` are text and are allowed. A worksheet formula, in
+`formula_columns` or a cell, may use an array constant.
+
 ```python
 import datetime
 import xlsxturbo

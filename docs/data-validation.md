@@ -136,6 +136,7 @@ Titles and messages can be supplied independently; every supplied value must be 
 - `min` above `max` is accepted and written as given; Excel opens the file, and the rule then rejects every entry
 - Booleans are not numeric bounds, including for `whole_number`
 - A string bound that does not start with `=` is not a formula and raises `ConfigurationError`, as before formulas were accepted; an empty formula and one longer than 255 characters, Excel's limit for a validation formula, are refused too
+- Excel refuses an array constant such as `{1,2}` in a validation formula, wherever it stands (`'=A2={1,2}'`, `'=OR(A2={1,2})'`, `'=SUM({1,2})>A1'`), and offers to repair the file. Such a `formula`, `source`, bound or `value` raises `ConfigurationError`. Braces inside a `"..."` string or a quoted sheet name such as `'my{sheet'!A1` are text and are allowed. A worksheet formula, in `formula_columns` or a cell, may use an array constant
 - `date` and `time` need at least one bound, or `criteria` with its operands. A `date` bound must be a `date` or `datetime` from 1900-03-01 to 9999-12-31; a `datetime` keeps its time of day
 - `any` needs an input or error title or message: Excel drops an `any` rule without one, so the config raises `ConfigurationError`
 - `source` and the `formula` of a `custom` rule must start with `=`

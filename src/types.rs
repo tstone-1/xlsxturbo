@@ -407,9 +407,6 @@ pub(crate) struct CellWrite {
     pub(crate) context: String,
 }
 
-/// Infallible variant of `PyAny::get_type().name()` returning "unknown" on failure.
-/// Used for error-message construction where we must produce a String even if the
-/// name lookup itself errors (e.g., during another exception's formatting).
 /// The text to hand to the writer for a formula, so that it is written whole.
 ///
 /// rust_xlsxwriter 0.105.0 strips one trailing `}` from every formula, as the
@@ -426,6 +423,50 @@ pub(crate) fn whole_formula(formula: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
+/// Whether `formula` holds an array constant such as `{1,2}`: a `{` outside a
+/// `"..."` string literal and outside a `'...'` quoted sheet name. A doubled
+/// quote inside either (`""`, `''`) closes and reopens it, which leaves the
+/// scan in the same state. An unterminated quote makes the rest of the text
+/// literal, so a brace after it is not counted; Excel refuses such a formula
+/// for the missing quote anyway.
+pub(crate) fn has_array_constant(formula: &str) -> bool {
+    let mut open_quote: Option<char> = None;
+    for c in formula.chars() {
+        match open_quote {
+            Some(q) if c == q => open_quote = None,
+            Some(_) => {}
+            None if c == '"' || c == '\'' => open_quote = Some(c),
+            None if c == '{' => return true,
+            None => {}
+        }
+    }
+    false
+}
+
+/// Refuse an array constant in the formula of `key`, given to an option whose
+/// formulas Excel evaluates outside a cell: `target` names that place ("a data
+/// validation", "a conditional format"). Excel opens such a file only after
+/// repairing it, wherever the constant stands (`=A2={1}`, `=OR(A2={1,2})`,
+/// `=SUM({1,2})>A1`; measured in Excel for Mac, 2026-12-08), while the same
+/// constant in a worksheet cell formula is fine.
+pub(crate) fn reject_array_constant(
+    context: &str,
+    key: &str,
+    formula: &str,
+    target: &str,
+) -> Result<(), String> {
+    if has_array_constant(formula) {
+        return Err(format!(
+            "{context}: '{key}' formula {formula:?} holds an array constant ('{{...}}'); \
+             Excel does not allow array constants in {target} formula"
+        ));
+    }
+    Ok(())
+}
+
+/// Infallible variant of `PyAny::get_type().name()` returning "unknown" on failure.
+/// Used for error-message construction where we must produce a String even if the
+/// name lookup itself errors (e.g., during another exception's formatting).
 pub(crate) fn pytype_name(v: &Bound<'_, PyAny>) -> String {
     v.get_type()
         .name()
@@ -1471,5 +1512,46 @@ mod reject_unknown_keys_tests {
             "error should include the range: {}",
             err
         );
+    }
+}
+
+#[cfg(test)]
+mod array_constant_tests {
+    use super::has_array_constant;
+
+    /// A brace outside literals is an array constant, wherever it stands.
+    #[test]
+    fn finds_a_constant_anywhere_outside_literals() {
+        for formula in [
+            "=A2={1}",
+            "=OR(A2={1,2})",
+            "=SUM({1,2})>A1",
+            "={1}",
+            "=\"a\"&{1}",
+            "='s'!A1={1}",
+            "=\"a\"\"b\"={1}",
+            "='it''s'!A1={1}",
+        ] {
+            assert!(has_array_constant(formula), "{formula}");
+        }
+    }
+
+    /// Braces inside a string literal or a quoted sheet name are text.
+    #[test]
+    fn ignores_braces_inside_literals() {
+        for formula in [
+            "=A2>0",
+            "=A2=\"a{b\"",
+            "=A2=\"}{\"",
+            "='my{sheet'!A1",
+            "=\"a\"\"{\"\"b\"=A1",
+            "='it''s{'!A1",
+            "=\"it's {\"=A1",
+            "='say \"{'!A1",
+            "=\"unterminated {",
+            "='unterminated {",
+        ] {
+            assert!(!has_array_constant(formula), "{formula}");
+        }
     }
 }

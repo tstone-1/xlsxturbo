@@ -314,7 +314,7 @@ class ConditionalFormat(_ConditionalRequired, total=False):
     format: _ConditionalCellFormat  # Format to apply when condition is met (bg_color, font_color, bold, etc.)
     stop_if_true: bool  # Rule types only: when this rule applies, Excel skips the later ones
     percent: bool  # 'top'/'bottom': value is a percentage of the cells
-    formula: str  # 'formula' type: the condition, starting with '='
+    formula: str  # 'formula' type: the condition, starting with '='; no array constant such as {1,2}
 
 
 class _CommentRequired(TypedDict):
@@ -396,7 +396,10 @@ class ValidationOptions(_ValidationRequired, total=False):
 
     'criteria' with 'value' (or with 'min' and 'max' for 'between' and
     'not_between') gives any comparison instead. A bound or value may be a
-    formula string starting with '=', such as '=$H$1'.
+    formula string starting with '=', such as '=$H$1'. Excel refuses an array
+    constant such as {1,2} in a validation formula, so one raises
+    ConfigurationError; braces inside a "..." string or a quoted sheet name
+    are text and are allowed.
 
     With only 'min' or only 'max' the rule is one-sided (at least / at most).
     'decimal' needs at least one of the two. A 'list' needs at least one
@@ -414,7 +417,7 @@ class ValidationOptions(_ValidationRequired, total=False):
     max: int | float | date | _time | str  # Upper bound; alone it gives a one-sided rule
     criteria: str  # 'between', 'not_between', 'equal_to', 'greater_than', 'less_than_or_equal_to', ...
     value: int | float | date | _time | str  # The operand of a single-value criteria
-    formula: str  # For 'custom' type: the condition, starting with '='
+    formula: str  # For 'custom' type: the condition, starting with '='; no array constant such as {1,2}
     input_title: str  # Title for input prompt
     input_message: str  # Message for input prompt
     error_title: str  # Title for error message

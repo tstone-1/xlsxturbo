@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- An array constant such as `{1,2}` in a data validation formula or a conditional format
+  formula now raises `ConfigurationError`. Previously the formula was written as given,
+  and Excel opened the file only after offering to repair it, wherever the constant
+  stood (`=A2={1}`, `=OR(A2={1,2})`, `=SUM({1,2})>A1`). This covers a validation's
+  `formula`, `source`, bounds and `value`, and a conditional format's `formula` and its
+  `'formula'` thresholds of colour scales, data bars and icons. Braces inside a `"..."`
+  string or a quoted sheet name are text and are still written. Array constants in
+  worksheet formulas (`formula_columns`, cell writes) are unchanged.
+
 ## [1.15.1] - 2026-12-06
 
 ### Fixed

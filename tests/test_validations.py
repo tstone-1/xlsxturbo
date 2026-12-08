@@ -510,10 +510,49 @@ class TestValidationFormulaOperands:
         assert f"<formula1>{body}</formula1>" in xml
         _refused(tmp_xlsx, {"type": "decimal", "max": "=" + body + "1"}, "Excel allows at most 255")
 
-    def test_a_formula_ending_in_an_array_constant_is_written_whole(self, tmp_xlsx: str) -> None:
-        """The closing brace survives; this fails with a doubled brace once the writer keeps it itself."""
-        xml = _one_validation(tmp_xlsx, {"type": "custom", "formula": "=A2={1,2}"})
-        assert "<formula1>A2={1,2}</formula1>" in xml
+
+
+class TestArrayConstantsAreRefused:
+    """Excel refuses an array constant in any data validation formula.
+
+    Measured in Excel for Mac, 2026-12-08: the file opens only after a repair, wherever
+    the constant stands. Braces inside a string literal or a quoted sheet name are text.
+    """
+
+    REFUSED = "holds an array constant.*Excel does not allow array constants in a data validation formula"
+
+    @pytest.mark.parametrize("formula", ["=A2={1,2}", "=OR(A2={1,2})", "=SUM({1,2})>A1"])
+    def test_a_custom_formula_is_refused(self, tmp_xlsx: str, formula: str) -> None:
+        """At the end, in the middle and as a function's first argument."""
+        _refused(tmp_xlsx, {"type": "custom", "formula": formula}, "'formula' formula .*" + self.REFUSED)
+
+    @pytest.mark.parametrize(
+        ("config", "key"),
+        [
+            ({"type": "list", "source": "=CHOOSE(1,{1,2})"}, "source"),
+            ({"type": "whole_number", "min": "=MIN({1,2})", "max": 9}, "min"),
+            ({"type": "decimal", "min": 0, "max": "=MAX({1,2})"}, "max"),
+            ({"type": "text_length", "criteria": "less_than", "value": "=SUM({1,2})"}, "value"),
+            ({"type": "date", "criteria": "greater_than", "value": "=MIN({1,2})"}, "value"),
+            ({"type": "time", "criteria": "less_than", "value": "=MAX({0.5})"}, "value"),
+        ],
+    )
+    def test_every_other_formula_operand_is_refused(self, tmp_xlsx: str, config: dict[str, Any], key: str) -> None:
+        """The list source and the formula operands of every typed rule."""
+        _refused(tmp_xlsx, config, f"'{key}' formula .*" + self.REFUSED)
+
+    @pytest.mark.parametrize(
+        ("formula", "written"),
+        [
+            ('=A2="a{b}"', 'A2="a{b}"'),
+            ("=COUNTA('my{sheet'!A1)>0", "COUNTA('my{sheet'!A1)&gt;0"),
+            ("=A2>0", "A2&gt;0"),
+        ],
+    )
+    def test_braces_inside_literals_are_written(self, tmp_xlsx: str, formula: str, written: str) -> None:
+        """A brace in a string literal or a quoted sheet name is not an array constant."""
+        xml = _one_validation(tmp_xlsx, {"type": "custom", "formula": formula})
+        assert f"<formula1>{written}</formula1>" in xml
 
 
 class TestListSource:

@@ -64,7 +64,9 @@ xlsxturbo.ConfigurationError: comments['B2']: unknown option 'txt'. Valid: text,
 
 An A1 reference uses ASCII column letters and unsigned row digits. A signed row such as
 `A+2` raises `ConfigurationError`. A chart or sparkline range and a textbox `text_link`
-must address cells within Excel's grid, ending at `XFD1048576`.
+must address cells within Excel's grid, ending at `XFD1048576`. An array constant such
+as `{1,2}` in a data validation or conditional format formula raises `ConfigurationError`,
+because Excel refuses it there; a worksheet formula may hold one.
 
 ### Existing `except ValueError` and `except TypeError` still work
 

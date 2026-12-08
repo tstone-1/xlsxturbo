@@ -843,6 +843,57 @@ class TestFormulaRule:
         _cf_refused(tmp_xlsx, {"type": "formula"}, "missing 'formula'")
 
 
+class TestArrayConstantsAreRefused:
+    """Excel refuses an array constant in any conditional format formula.
+
+    Measured in Excel for Mac, 2026-12-08: the file opens only after a repair, wherever
+    the constant stands. Braces inside a string literal or a quoted sheet name are text.
+    """
+
+    REFUSED = "holds an array constant.*Excel does not allow array constants in a conditional format formula"
+
+    @pytest.mark.parametrize("formula", ["=A2={1}", "=OR(A2={1,2})", "=SUM({1,2})>A1"])
+    def test_a_formula_rule_is_refused(self, tmp_xlsx: str, formula: str) -> None:
+        """At the end, in the middle and as a function's first argument."""
+        config = {"type": "formula", "formula": formula, "format": {"bold": True}}
+        _cf_refused(tmp_xlsx, config, "'formula' formula .*" + self.REFUSED)
+
+    @pytest.mark.parametrize(
+        ("config", "key"),
+        [
+            ({"type": "2_color_scale", "max_type": "formula", "max_value": "=MAX({1,2})"}, "max_value"),
+            ({"type": "3_color_scale", "mid_type": "formula", "mid_value": "=SUM({1,2})"}, "mid_value"),
+            ({"type": "data_bar", "min_type": "formula", "min_value": "=MIN({1,2})"}, "min_value"),
+            ({"type": "icon_set", "icon_type": "3_arrows", "icons": [
+                {"icon_type": "3_flags", "icon_index": 0},
+                {"type": "formula", "value": "=MIN({1,2})"},
+                {"type": "number", "value": 2},
+            ]}, "value"),
+        ],
+    )
+    def test_a_formula_threshold_is_refused(self, tmp_xlsx: str, config: dict[str, Any], key: str) -> None:
+        """The formula ends of colour scales and data bars, and an icon's formula threshold."""
+        _cf_refused(tmp_xlsx, config, f"'{key}' formula .*" + self.REFUSED)
+
+    @pytest.mark.parametrize(
+        ("formula", "written"),
+        [
+            ('=A2="a{b}"', 'A2="a{b}"'),
+            ("=COUNTA('my{sheet'!A1)>0", "COUNTA('my{sheet'!A1)&gt;0"),
+            ("=A2>0", "A2&gt;0"),
+        ],
+    )
+    def test_braces_inside_literals_are_written(self, tmp_xlsx: str, formula: str, written: str) -> None:
+        """A brace in a string literal or a quoted sheet name is not an array constant."""
+        rule = _one_rule(tmp_xlsx, {"type": "formula", "formula": formula, "format": {"bold": True}})
+        assert f"<formula>{written}</formula>" in rule
+
+    def test_a_brace_inside_a_threshold_literal_is_written(self, tmp_xlsx: str) -> None:
+        """The same for a formula end of a colour scale."""
+        rule = _one_rule(tmp_xlsx, {"type": "2_color_scale", "max_type": "formula", "max_value": '=LEN("{")'})
+        assert '<cfvo type="formula" val="LEN(&quot;{&quot;)"/>' in rule
+
+
 class TestDataBarExtras:
     """Negative bar colours, the axis, bar_only and show_border."""
 

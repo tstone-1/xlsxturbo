@@ -179,14 +179,15 @@ class TestFormulaEndingInAnArrayConstant:
             sheet = archive.read("xl/worksheets/sheet1.xml").decode("utf-8")
         assert f"<f>{written}</f>" in sheet
 
-    def test_conditional_format_formula_is_written_whole(self, tmp_xlsx: str) -> None:
-        """The same for the formula of a conditional format rule."""
+    def test_conditional_format_formula_is_refused(self, tmp_xlsx: str) -> None:
+        """An array constant in a conditional format formula is refused, not written.
+
+        Excel refuses it there; test_conditional_formats.py covers the other cases.
+        """
         df = pd.DataFrame({"a": [1, 2]})
-        xlsxturbo.df_to_xlsx(
-            df,
-            tmp_xlsx,
-            conditional_formats={"a": {"type": "formula", "formula": "=A2={1}", "format": {"bold": True}}},
-        )
-        with zipfile.ZipFile(tmp_xlsx) as archive:
-            sheet = archive.read("xl/worksheets/sheet1.xml").decode("utf-8")
-        assert "<formula>A2={1}</formula>" in sheet
+        with pytest.raises(xlsxturbo.ConfigurationError, match="does not allow array constants"):
+            xlsxturbo.df_to_xlsx(
+                df,
+                tmp_xlsx,
+                conditional_formats={"a": {"type": "formula", "formula": "=A2={1}", "format": {"bold": True}}},
+            )
