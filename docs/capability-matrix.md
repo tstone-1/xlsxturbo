@@ -50,6 +50,8 @@ drift from the implementation -- see `scripts/gen_capability_matrix.py`.
 | `properties` | yes | yes | -- | -- | applies |
 | `protection` | yes | yes | -- | yes | applies |
 | `table_options` | yes | yes | -- | yes | skipped |
+| `row_groups` | yes | yes | -- | yes | applies |
+| `column_groups` | yes | yes | -- | yes | applies |
 | `parallel` | -- | -- | yes | -- | n/a |
 | `date_order` | -- | -- | yes | -- | n/a |
 
@@ -60,10 +62,10 @@ formatting or feature options. CSV conversion is a straight-through fast path, n
 reduced-feature version of the DataFrame path: to format a CSV export, read it into a
 DataFrame and use `df_to_xlsx`.
 
-`constant_memory=True` keeps 7 of the feature options (`column_widths`, `header_format`, `column_formats`, `pivot_tables`, `page_setup`, `sheet_view`, `protection`) and skips
+`constant_memory=True` keeps 9 of the feature options (`column_widths`, `header_format`, `column_formats`, `pivot_tables`, `page_setup`, `sheet_view`, `protection`, `row_groups`, `column_groups`) and skips
 17. None of the kept options needs to revisit a cell that was already written;
 everything else does, which streaming output cannot do. A new option defaults to skipped,
 so this list only grows deliberately.
 
-Of the 34 options accepted by `dfs_to_xlsx`, 30 can be
+Of the 36 options accepted by `dfs_to_xlsx`, 32 can be
 overridden per sheet. The other 4 apply workbook-wide.

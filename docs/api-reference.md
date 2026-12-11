@@ -180,6 +180,7 @@ usually answers the question faster than the stub does:
 | Cell-keyed mapping | `cells`, `comments`, `images`, `charts` | An A1-style reference such as `"B7"` |
 | List of cell/link tuples | `hyperlinks` | Each tuple starts with a cell reference |
 | Row-keyed mapping | `row_heights` | Row index |
+| List of ranges | `row_groups`, `column_groups` | Excel rows such as `'5:20'` or columns such as `'C:E'`, or a dict with `collapsed` |
 | Format dictionary | `header_format`, and the nested `format` key in many options | Format property names |
 | Settings dictionary | `page_setup`, `sheet_view`, `properties`, `protection`, `table_options` | Setting names such as `orientation`, `margins`, `zoom`, `title` or `total_row`; `protection` also takes `True` |
 

@@ -2,15 +2,16 @@
 
 use crate::parse::{
     parse_cell_ref, parse_color, parse_horizontal_alignment, parse_vertical_alignment,
+    MAX_COLUMN_1BASED, MAX_ROW_1BASED,
 };
 use crate::types::{
     mapping_as_dict, pydict_to_hashmap, pytype_name,
     reject_unknown_keys as types_reject_unknown_keys, sequence_as_list, CellWrite, ChartConfig,
     CheckboxConfig, Comment, ConditionalFormatConfigs, CustomPropertyValue, DocumentProperties,
-    FreezePanes, Hyperlink, ImageConfig, MergedRange, PageSetup, PageView, PivotTableConfig,
-    RichTextSegment, SheetConfig, SheetProtection, SheetView, SheetVisibility, SparklineConfig,
-    TableColumnTotal, TableOptions, TextboxConfig, TotalFunction, UnprotectedRange, UtcSecond,
-    ValidationConfig,
+    FreezePanes, Hyperlink, ImageConfig, MergedRange, OutlineGroup, PageSetup, PageView,
+    PivotTableConfig, RichTextSegment, SheetConfig, SheetProtection, SheetView, SheetVisibility,
+    SparklineConfig, TableColumnTotal, TableOptions, TextboxConfig, TotalFunction,
+    UnprotectedRange, UtcSecond, ValidationConfig,
 };
 use indexmap::IndexMap;
 use pyo3::prelude::*;
@@ -47,6 +48,8 @@ const SHEET_OPTION_NAMES: &[&str] = &[
     "sheet_view",
     "protection",
     "table_options",
+    "row_groups",
+    "column_groups",
 ];
 
 /// Helper: extract a nested option value, classifying a conversion failure as a
@@ -365,6 +368,14 @@ pub(crate) fn extract_sheet_info<'py>(
             extract_merged_ranges
         );
         extract_list_field!(opts, config, "hyperlinks", hyperlinks, extract_hyperlinks);
+        extract_list_field!(opts, config, "row_groups", row_groups, extract_row_groups);
+        extract_list_field!(
+            opts,
+            config,
+            "column_groups",
+            column_groups,
+            extract_column_groups
+        );
 
         // Through the same extractor as the keyword, with a context that names
         // the entry, since a failure here is about this sheet only.
@@ -845,6 +856,258 @@ pub(crate) fn extract_formula_columns(
         formulas.insert(col_str, formula_str);
     }
     Ok(formulas)
+}
+
+/// Which grid axis an outline option groups: rows of `row_groups` or columns
+/// of `column_groups`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OutlineAxis {
+    Rows,
+    Columns,
+}
+
+impl OutlineAxis {
+    fn option(self) -> &'static str {
+        match self {
+            OutlineAxis::Rows => "row_groups",
+            OutlineAxis::Columns => "column_groups",
+        }
+    }
+
+    /// The dict key that holds the range.
+    fn key(self) -> &'static str {
+        match self {
+            OutlineAxis::Rows => "rows",
+            OutlineAxis::Columns => "columns",
+        }
+    }
+
+    fn unit(self) -> &'static str {
+        match self {
+            OutlineAxis::Rows => "row",
+            OutlineAxis::Columns => "column",
+        }
+    }
+
+    fn example(self) -> &'static str {
+        match self {
+            OutlineAxis::Rows => "'5:20' or '5'",
+            OutlineAxis::Columns => "'C:E' or 'C'",
+        }
+    }
+
+    /// The zero-based index of one end of a range: a row number from 1 to
+    /// 1048576, or column letters from A to XFD. Digits or letters only, so
+    /// "A5" is neither a row nor a column.
+    fn index(self, token: &str) -> Option<u32> {
+        let token = token.trim();
+        match self {
+            OutlineAxis::Rows => {
+                if token.is_empty() || !token.bytes().all(|b| b.is_ascii_digit()) {
+                    return None;
+                }
+                let row = parse_cell_ref(&format!("A{}", token)).ok()?.0;
+                (row < MAX_ROW_1BASED).then_some(row)
+            }
+            OutlineAxis::Columns => {
+                if token.is_empty() || !token.bytes().all(|b| b.is_ascii_alphabetic()) {
+                    return None;
+                }
+                parse_cell_ref(&format!("{}1", token))
+                    .ok()
+                    .map(|(_, col)| u32::from(col))
+            }
+        }
+    }
+
+    /// A zero-based index as Excel writes it: `5` or `C`.
+    fn name(self, index: u32) -> String {
+        match self {
+            OutlineAxis::Rows => (index + 1).to_string(),
+            OutlineAxis::Columns => {
+                let mut n = index + 1;
+                let mut letters = Vec::new();
+                while n > 0 {
+                    let rem = (n - 1) % 26;
+                    letters.push(b'A' + rem as u8);
+                    n = (n - 1) / 26;
+                }
+                letters.reverse();
+                String::from_utf8(letters).unwrap_or_default()
+            }
+        }
+    }
+
+    fn range_name(self, group: &OutlineGroup) -> String {
+        format!("{}:{}", self.name(group.first), self.name(group.last))
+    }
+
+    /// The last index of Excel's grid on this axis.
+    fn last_index(self) -> u32 {
+        match self {
+            OutlineAxis::Rows => MAX_ROW_1BASED - 1,
+            OutlineAxis::Columns => MAX_COLUMN_1BASED - 1,
+        }
+    }
+}
+
+/// Excel's deepest outline: eight levels, the sheet's own included, so seven
+/// nested groups.
+pub(crate) const MAX_OUTLINE_DEPTH: usize = 7;
+
+/// Extract `row_groups`.
+pub(crate) fn extract_row_groups(
+    py_list: &Bound<'_, pyo3::types::PyList>,
+) -> PyResult<Vec<OutlineGroup>> {
+    extract_outline_groups(py_list, OutlineAxis::Rows)
+}
+
+/// Extract `column_groups`.
+pub(crate) fn extract_column_groups(
+    py_list: &Bound<'_, pyo3::types::PyList>,
+) -> PyResult<Vec<OutlineGroup>> {
+    extract_outline_groups(py_list, OutlineAxis::Columns)
+}
+
+/// Extract a list of outline groups. Each item is a range in Excel's notation
+/// (`'5:20'`, `'C:E'`, or one row or column), which opens expanded, or a dict
+/// `{'rows': '5:20', 'collapsed': True}` (`'columns'` for `column_groups`).
+fn extract_outline_groups(
+    py_list: &Bound<'_, pyo3::types::PyList>,
+    axis: OutlineAxis,
+) -> PyResult<Vec<OutlineGroup>> {
+    let option = axis.option();
+    let mut groups = Vec::with_capacity(py_list.len());
+    for (index, item) in py_list.iter().enumerate() {
+        let context = format!("{}[{}]", option, index);
+        let (range_item, collapsed) = if let Ok(dict) = item.cast::<pyo3::types::PyDict>() {
+            reject_unknown_dict_keys(dict, &context, &[axis.key(), "collapsed"])?;
+            let range_item = dict.get_item(axis.key())?.ok_or_else(|| {
+                crate::errors::configuration_type(format!(
+                    "{}: missing '{}' key",
+                    context,
+                    axis.key()
+                ))
+            })?;
+            let collapsed = match dict.get_item("collapsed")? {
+                Some(v) if !v.is_none() => {
+                    if !v.is_instance_of::<pyo3::types::PyBool>() {
+                        return Err(crate::errors::configuration_type(format!(
+                            "{}: 'collapsed' must be a bool, got {}",
+                            context,
+                            pytype_name(&v)
+                        )));
+                    }
+                    v.extract::<bool>()?
+                }
+                _ => false,
+            };
+            (range_item, collapsed)
+        } else {
+            (item, false)
+        };
+        let text: String = range_item.extract().map_err(|_| {
+            crate::errors::configuration_type(format!(
+                "{}: expected a {} range such as {}, or a dict with '{}', got {}",
+                context,
+                axis.unit(),
+                axis.example(),
+                axis.key(),
+                pytype_name(&range_item)
+            ))
+        })?;
+        let (first_text, last_text) = text.split_once(':').unwrap_or((&text, &text));
+        let (Some(first), Some(last)) = (axis.index(first_text), axis.index(last_text)) else {
+            return Err(crate::errors::configuration(format!(
+                "{}: '{}' is not a {} range such as {}",
+                context,
+                text,
+                axis.unit(),
+                axis.example()
+            )));
+        };
+        if first > last {
+            return Err(crate::errors::configuration(format!(
+                "{}: '{}' ends before it starts",
+                context, text
+            )));
+        }
+        groups.push(OutlineGroup {
+            first,
+            last,
+            collapsed,
+        });
+    }
+    check_outline_groups(&groups, axis).map_err(crate::errors::configuration)?;
+    Ok(groups)
+}
+
+/// Check that a list of outline groups is one Excel can show as given.
+///
+/// Excel stores an outline as one level per row or column, so the groups a
+/// user sees are the runs of equal or deeper level. Two groups that partly
+/// overlap, two identical groups, and two groups of the same depth with no row
+/// or column between them would each be shown as some other group. A group
+/// may be at most `MAX_OUTLINE_DEPTH` deep, and a collapsed group needs the
+/// row or column after it, which carries its button.
+pub(crate) fn check_outline_groups(
+    groups: &[OutlineGroup],
+    axis: OutlineAxis,
+) -> Result<(), String> {
+    let option = axis.option();
+    let name = |i: usize| format!("{}[{}] ('{}')", option, i, axis.range_name(&groups[i]));
+    let contains = |outer: &OutlineGroup, inner: &OutlineGroup| {
+        outer.first <= inner.first && inner.last <= outer.last
+    };
+    for (i, a) in groups.iter().enumerate() {
+        for (j, b) in groups.iter().enumerate().skip(i + 1) {
+            if a.first == b.first && a.last == b.last {
+                return Err(format!("{} repeats {}", name(j), name(i)));
+            }
+            let overlap = a.first <= b.last && b.first <= a.last;
+            if overlap && !contains(a, b) && !contains(b, a) {
+                return Err(format!(
+                    "{} and {} overlap without one containing the other; Excel shows nested \
+                     groups only",
+                    name(i),
+                    name(j)
+                ));
+            }
+        }
+    }
+    let depth = |g: &OutlineGroup| groups.iter().filter(|o| contains(o, g)).count();
+    for (i, a) in groups.iter().enumerate() {
+        let level = depth(a);
+        if level > MAX_OUTLINE_DEPTH {
+            return Err(format!(
+                "{} is nested {} deep; Excel allows {} levels of groups",
+                name(i),
+                level,
+                MAX_OUTLINE_DEPTH
+            ));
+        }
+        for (j, b) in groups.iter().enumerate() {
+            if a.last.checked_add(1) == Some(b.first) && depth(b) == level {
+                return Err(format!(
+                    "{} and {} touch at the same level, so Excel would show them as one \
+                     group; leave a {} between them",
+                    name(i),
+                    name(j),
+                    axis.unit()
+                ));
+            }
+        }
+        if a.collapsed && a.last == axis.last_index() {
+            return Err(format!(
+                "{} cannot open collapsed: it ends on Excel's last {}, and the {} after a \
+                 collapsed group carries its button",
+                name(i),
+                axis.unit(),
+                axis.unit()
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Extract merged_ranges from Python list of tuples
@@ -2200,6 +2463,8 @@ const SHEET_VIEW_KEYS: &[&str] = &[
     "active",
     "selected",
     "first_tab",
+    "summary_rows_below",
+    "summary_columns_right",
 ];
 
 /// Excel's zoom range in percent; `Worksheet::set_zoom` prints a warning on
@@ -2402,6 +2667,8 @@ pub(crate) fn extract_sheet_view(
     view.active = page_setup_bool(dict, context, "active")?;
     view.selected = page_setup_bool(dict, context, "selected")?;
     view.first_tab = page_setup_bool(dict, context, "first_tab")?;
+    view.summary_rows_below = page_setup_bool(dict, context, "summary_rows_below")?;
+    view.summary_columns_right = page_setup_bool(dict, context, "summary_columns_right")?;
 
     if view.is_hidden() {
         if let Some(key) = [

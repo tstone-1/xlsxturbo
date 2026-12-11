@@ -111,6 +111,49 @@
         "A4": {"excel": "123456789012345", "xlsxturbo": "the number 123456789012345"},
         "A5": {"excel": "9007199254740990", "xlsxturbo": "the number 9007199254740992, exact; Excel keeps the double and shows 9.01E+15"}
       }
+    },
+    {
+      "file": "outline_rows.xlsx",
+      "sha256": "d3c4e630144dfd744a87af2d2bc3998c5b2f211a7cfec03c13ba6b0623463ebf",
+      "steps": [
+        "Type 'n' in A1 and 1 .. 14 in A2:A15.",
+        "Select rows 3:6, Data > Group; rows 8:12, Data > Group; rows 9:10, Data > Group (nested in 8:12).",
+        "Collapse rows 9:10 with the button of their group, on row 11 (Rows(11).ShowDetail = False)."
+      ],
+      "cells": {
+        "rows 3:6": {"excel": "outlineLevel=\"1\" on each <row>", "xlsxturbo": "row_groups=['3:6']: the same, in both export modes"},
+        "rows 9:10": {"excel": "hidden=\"1\" outlineLevel=\"2\"", "xlsxturbo": "{'rows': '9:10', 'collapsed': True} inside '8:12': the same"},
+        "row 11": {"excel": "outlineLevel=\"1\" collapsed=\"1\": the button row below the collapsed group", "xlsxturbo": "the same"},
+        "rows 7, 13": {"excel": "no outline attributes", "xlsxturbo": "the same"},
+        "sheetFormatPr": {"excel": "outlineLevelRow=\"2\", the deepest level", "xlsxturbo": "the same here; a sheet whose groups are one level deep gets no outlineLevelRow (a rust_xlsxwriter defect, no visible effect in Excel)"}
+      }
+    },
+    {
+      "file": "outline_rows_summary_above.xlsx",
+      "sha256": "ab9682ff0e030dff6e6ee5bc1cb7a76ec57f914f07916221dae8d96580b4d372",
+      "steps": [
+        "As outline_rows.xlsx, with Outline.SummaryRow = xlSummaryAbove (Data > Outline settings, 'Summary rows below detail' off) before the groups are made.",
+        "Collapse rows 9:10 with the button of their group, now on row 8 (Rows(8).ShowDetail = False)."
+      ],
+      "cells": {
+        "sheetPr": {"excel": "<outlinePr summaryBelow=\"0\"/>", "xlsxturbo": "sheet_view={'summary_rows_below': False}: the same element"},
+        "row 8": {"excel": "outlineLevel=\"1\" collapsed=\"1\": the button row is now above the group", "xlsxturbo": "outlineLevel=\"1\" without collapsed (a rust_xlsxwriter defect: it always marks the row below)"},
+        "row 11": {"excel": "outlineLevel=\"1\"", "xlsxturbo": "outlineLevel=\"1\" collapsed=\"1\"; Excel still draws + on row 8 and - on the summary row of a group below"},
+        "rows 9:10": {"excel": "hidden=\"1\" outlineLevel=\"2\"", "xlsxturbo": "the same"}
+      }
+    },
+    {
+      "file": "outline_columns.xlsx",
+      "sha256": "304ff9462213f2b4a755256209702fac5cd1b77ebddc57c84df2535465fa13c3",
+      "steps": [
+        "Type a .. h in A1:H1 and 1 .. 8 in A2:H2.",
+        "Select columns C:D, Data > Group; columns F:G, Data > Group.",
+        "Collapse C:D with the button of their group, on column E (Columns(5).ShowDetail = False)."
+      ],
+      "cells": {
+        "cols": {"excel": "<col min=\"3\" max=\"4\" width=\"0\" hidden=\"1\" customWidth=\"1\" outlineLevel=\"1\"/><col min=\"5\" max=\"5\" width=\"9.140625\" collapsed=\"1\"/><col min=\"6\" max=\"7\" width=\"9.140625\" outlineLevel=\"1\"/>", "xlsxturbo": "column_groups=[{'columns': 'C:D', 'collapsed': True}, 'F:G']: byte-identical <cols>, in both export modes"},
+        "sheetFormatPr": {"excel": "outlineLevelCol=\"1\"", "xlsxturbo": "no outlineLevelCol (the rust_xlsxwriter defect of outline_rows.xlsx, for columns)"}
+      }
     }
   ]
 }

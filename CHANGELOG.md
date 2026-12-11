@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `row_groups` and `column_groups`: Excel outline groups of rows and columns, given as
+  ranges such as `'5:20'` or `'C:E'`, or as `{'rows': '5:20', 'collapsed': True}` for a
+  group that opens collapsed. Groups nest up to seven deep and work with
+  `constant_memory=True`. Two new `sheet_view` keys, `summary_rows_below` and
+  `summary_columns_right`, put the group buttons above or left of the groups. See
+  [Grouping rows and columns](https://tstone-1.github.io/xlsxturbo/outline/).
+
 ### Security
 - serde 1.0.230; 1.0.229, which the lockfile held, was yanked
 

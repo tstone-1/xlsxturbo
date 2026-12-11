@@ -30,6 +30,7 @@ from xlsxturbo.types import (
     ChartUpDownBars as ChartUpDownBars,
     CheckboxOptions as CheckboxOptions,
     ColumnFormat as ColumnFormat,
+    ColumnGroup as ColumnGroup,
     CommentOptions as CommentOptions,
     ConditionalFormat as ConditionalFormat,
     ConditionalIcon as ConditionalIcon,
@@ -53,6 +54,7 @@ from xlsxturbo.types import (
     PivotValueField as PivotValueField,
     ProtectionOptions as ProtectionOptions,
     RichTextFormat as RichTextFormat,
+    RowGroup as RowGroup,
     SheetOptions as SheetOptions,
     SheetViewMode as SheetViewMode,
     SheetViewOptions as SheetViewOptions,
@@ -90,6 +92,7 @@ __all__ = [
     "ChartUpDownBars",
     "CheckboxOptions",
     "ColumnFormat",
+    "ColumnGroup",
     "CommentOptions",
     "ConditionalFormat",
     "ConditionalIcon",
@@ -120,6 +123,7 @@ __all__ = [
     "PivotValueField",
     "ProtectionOptions",
     "RichTextFormat",
+    "RowGroup",
     "SheetOptions",
     "SheetViewMode",
     "SheetViewOptions",
@@ -276,6 +280,8 @@ def df_to_xlsx(
     properties: DocumentProperties | None = None,
     protection: ProtectionOptions | bool | None = None,
     table_options: TableOptions | None = None,
+    row_groups: Sequence[str | RowGroup] | None = None,
+    column_groups: Sequence[str | ColumnGroup] | None = None,
 ) -> tuple[int, int]:
     """Convert a pandas or polars DataFrame to XLSX format.
 
@@ -437,7 +443,9 @@ def df_to_xlsx(
             the active cell), top_left_cell ('C10', the first cell shown),
             freeze_panes_top_left_cell (the first cell shown in the scrolling area;
             needs freeze_panes), hidden (True, False or 'very_hidden'), active,
-            selected, first_tab. Cells are plain references: no '$', sheet name,
+            selected, first_tab, summary_rows_below and summary_columns_right
+            (default True: where the button of an outline group sits). Cells are
+            plain references: no '$', sheet name,
             whole column or row, leading zero or space. One sheet is active, the
             first unless another sets active=True, and it cannot be hidden,
             selected=False or active=False; a hidden sheet cannot be selected or the
@@ -497,6 +505,21 @@ def df_to_xlsx(
             stays unformatted. Frame-bound: each frame on a sheet has its own
             table. constant_memory skips it with the table.
             Example: {'total_row': True, 'columns': {'name': {'total_label': 'Total'}, 'q*': {'total_function': 'sum'}}}
+        row_groups: Outline groups of rows (default: None): a list of Excel row ranges
+            such as '5:20' or '5', which open expanded, or {'rows': '5:20',
+            'collapsed': True} dicts. Rows are Excel's row numbers on the sheet,
+            counted from 1 whatever startrow is. A group inside another is nested,
+            at most seven deep; groups may not partly overlap, repeat, or touch a
+            group of the same depth, which Excel would show as one group. A
+            collapsed group hides its rows and may not end on Excel's last row.
+            The button of a group is on the row below it, or above it with
+            sheet_view summary_rows_below=False. Describes the whole sheet; works
+            with constant_memory.
+            Example: ['3:6', {'rows': '8:12', 'collapsed': True}]
+        column_groups: Outline groups of columns (default: None), as row_groups:
+            ranges such as 'C:E' or 'C', or {'columns': 'C:E', 'collapsed': True}
+            dicts. The button is on the column right of a group, or left of it with
+            sheet_view summary_columns_right=False.
 
     Note:
         date/datetime values before 1900-03-01 cannot be represented as a
@@ -550,6 +573,8 @@ def dfs_to_xlsx(
     properties: DocumentProperties | None = None,
     protection: ProtectionOptions | bool | None = None,
     table_options: TableOptions | None = None,
+    row_groups: Sequence[str | RowGroup] | None = None,
+    column_groups: Sequence[str | ColumnGroup] | None = None,
 ) -> list[tuple[int, int]]:
     """Write multiple DataFrames to separate sheets in a single workbook.
 
@@ -558,8 +583,9 @@ def dfs_to_xlsx(
             Several tuples may name the same sheet: each writes its frame at its own
             ``startrow``. The frames may not overlap, and the first tuple for a sheet
             sets ``autofit``, ``freeze_panes``, ``tab_color``, ``column_widths``,
-            ``row_heights``, ``page_setup``, ``sheet_view`` and ``protection``; each
-            tuple has its own ``table_options``.
+            ``row_heights``, ``page_setup``, ``sheet_view``, ``protection``,
+            ``row_groups`` and ``column_groups``; each tuple has its own
+            ``table_options``.
         output_path: Path for the output XLSX file, or a binary file-like
             object (``io.BytesIO``, a file opened ``"wb"``) to write it into.
             The object is left open at its new position.
@@ -693,7 +719,9 @@ def dfs_to_xlsx(
             the active cell), top_left_cell ('C10', the first cell shown),
             freeze_panes_top_left_cell (the first cell shown in the scrolling area;
             needs freeze_panes), hidden (True, False or 'very_hidden'), active,
-            selected, first_tab. Cells are plain references: no '$', sheet name,
+            selected, first_tab, summary_rows_below and summary_columns_right
+            (default True: where the button of an outline group sits). Cells are
+            plain references: no '$', sheet name,
             whole column or row, leading zero or space. One sheet is active, the
             first unless another sets active=True, and it cannot be hidden,
             selected=False or active=False; a hidden sheet cannot be selected or the
@@ -752,6 +780,21 @@ def dfs_to_xlsx(
             stays unformatted. Frame-bound: each frame on a sheet has its own
             table. constant_memory skips it with the table.
             Example: {'total_row': True, 'columns': {'name': {'total_label': 'Total'}, 'q*': {'total_function': 'sum'}}}
+        row_groups: Outline groups of rows (default: None): a list of Excel row ranges
+            such as '5:20' or '5', which open expanded, or {'rows': '5:20',
+            'collapsed': True} dicts. Rows are Excel's row numbers on the sheet,
+            counted from 1 whatever startrow is. A group inside another is nested,
+            at most seven deep; groups may not partly overlap, repeat, or touch a
+            group of the same depth, which Excel would show as one group. A
+            collapsed group hides its rows and may not end on Excel's last row.
+            The button of a group is on the row below it, or above it with
+            sheet_view summary_rows_below=False. Describes the whole sheet; works
+            with constant_memory.
+            Example: ['3:6', {'rows': '8:12', 'collapsed': True}]
+        column_groups: Outline groups of columns (default: None), as row_groups:
+            ranges such as 'C:E' or 'C', or {'columns': 'C:E', 'collapsed': True}
+            dicts. The button is on the column right of a group, or left of it with
+            sheet_view summary_columns_right=False.
 
     Note:
         date/datetime values before 1900-03-01 cannot be represented as a

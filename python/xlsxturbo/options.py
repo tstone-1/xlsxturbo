@@ -68,6 +68,7 @@ from xlsxturbo.types import (
     ChartOptions,
     CheckboxOptions,
     ColumnFormat,
+    ColumnGroup,
     CommentOptions,
     ConditionalFormat,
     DocumentProperties,
@@ -79,6 +80,7 @@ from xlsxturbo.types import (
     PivotTableOptions,
     ProtectionOptions,
     RichTextFormat,
+    RowGroup,
     SheetOptions,
     SheetViewOptions,
     SparklineOptions,
@@ -177,6 +179,8 @@ class ExportOptions:
     tab_color: str | None = _UNSET
     column_widths: Mapping[int, float] | Mapping[str, float] | Mapping[int | str, float] | None = _UNSET
     row_heights: Mapping[int, int | float] | None = _UNSET
+    row_groups: Sequence[str | RowGroup] | None = _UNSET
+    column_groups: Sequence[str | ColumnGroup] | None = _UNSET
 
     # Excel table
     table_style: str | None = _UNSET

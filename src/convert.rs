@@ -1,12 +1,13 @@
 //! Core conversion functions for CSV and DataFrame to XLSX
 
 use crate::apply::{
-    apply_cells, apply_charts, apply_checkboxes, apply_column_total, apply_column_widths,
-    apply_column_widths_with_autofit_cap, apply_comments, apply_conditional_formats,
-    apply_formula_columns, apply_hyperlinks, apply_images, apply_merged_ranges, apply_page_setup,
-    apply_protection, apply_rich_text, apply_sheet_view, apply_sparklines, apply_table_options,
-    apply_textboxes, apply_validations, cell_writes, plan_pivot_tables, reject_total_row_writes,
-    table_headers, CellWriteSpan, FrameArea, PivotRequest,
+    apply_cells, apply_charts, apply_checkboxes, apply_column_groups, apply_column_total,
+    apply_column_widths, apply_column_widths_with_autofit_cap, apply_comments,
+    apply_conditional_formats, apply_formula_columns, apply_hyperlinks, apply_images,
+    apply_merged_ranges, apply_page_setup, apply_protection, apply_rich_text, apply_row_groups,
+    apply_sheet_view, apply_sparklines, apply_table_options, apply_textboxes, apply_validations,
+    cell_writes, plan_pivot_tables, reject_total_row_writes, table_headers, CellWriteSpan,
+    FrameArea, PivotRequest,
 };
 use crate::errors::FileFailure;
 use crate::parse::{
@@ -1218,6 +1219,19 @@ fn temp_file_failure(sheet_name: &str, error: &rust_xlsxwriter::XlsxError) -> Fi
     }
 }
 
+/// Apply what has to be on a worksheet before its first row is written:
+/// `row_groups`, whose levels a `constant_memory` worksheet writes with each
+/// row. Runs once per sheet, with the options of its first entry.
+pub(crate) fn start_sheet(
+    worksheet: &mut Worksheet,
+    opts: &EffectiveOpts<'_>,
+) -> Result<(), String> {
+    if let Some(groups) = opts.row_groups {
+        apply_row_groups(worksheet, groups)?;
+    }
+    Ok(())
+}
+
 /// Write a sheet that holds one frame: all three steps of [`write_frame`].
 pub(crate) fn write_configured_sheet(
     py: Python<'_>,
@@ -1228,6 +1242,7 @@ pub(crate) fn write_configured_sheet(
     opts: EffectiveOpts<'_>,
 ) -> Result<FrameOutcome, ConvertError> {
     let worksheet = add_named_worksheet(workbook, sheet_name, config.constant_memory)?;
+    start_sheet(worksheet, &opts).map_err(ConvertError::Config)?;
     let header_edits = if table_requested(
         config.constant_memory,
         config.include_header,
@@ -1285,6 +1300,8 @@ const CONSTANT_MEMORY_SAFE_OPTIONS: &[&str] = &[
     "page_setup",
     "sheet_view",
     "protection",
+    "row_groups",
+    "column_groups",
 ];
 
 /// Emit a `RuntimeWarning` listing the features that `constant_memory` mode
@@ -1477,6 +1494,9 @@ pub(crate) fn finish_sheet(
         if let Some(widths) = opts.column_widths {
             apply_column_widths(worksheet, col_count, widths)?;
         }
+        if let Some(groups) = opts.column_groups {
+            apply_column_groups(worksheet, groups)?;
+        }
         return apply_tab_color_and_freeze(worksheet, config);
     }
 
@@ -1497,6 +1517,9 @@ pub(crate) fn finish_sheet(
         }
     } else if config.autofit {
         worksheet.autofit();
+    }
+    if let Some(groups) = opts.column_groups {
+        apply_column_groups(worksheet, groups)?;
     }
 
     // Apply custom row heights

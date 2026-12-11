@@ -26,16 +26,17 @@ pub use workbook::Destination;
 
 use convert::{
     add_named_worksheet, add_pivot_tables, apply_cell_options, claimed_table_name,
-    convert_dataframe_to_xlsx, dataframe_row_count, finish_sheet, finish_workbook,
+    convert_dataframe_to_xlsx, dataframe_row_count, finish_sheet, finish_workbook, start_sheet,
     table_total_rows, write_frame, FrameOutcome, PlacedFrame, WorkbookOptions,
 };
 use extract::{
     extract_cells, extract_charts, extract_checkboxes, extract_column_formats,
-    extract_column_widths, extract_comments, extract_conditional_formats, extract_formula_columns,
-    extract_header_format, extract_hyperlinks, extract_images, extract_merged_ranges,
-    extract_page_setup, extract_pivot_tables, extract_protection, extract_rich_text,
-    extract_row_heights, extract_sheet_info, extract_sheet_view, extract_sparklines,
-    extract_table_options, extract_textboxes, extract_validations,
+    extract_column_groups, extract_column_widths, extract_comments, extract_conditional_formats,
+    extract_formula_columns, extract_header_format, extract_hyperlinks, extract_images,
+    extract_merged_ranges, extract_page_setup, extract_pivot_tables, extract_protection,
+    extract_rich_text, extract_row_groups, extract_row_heights, extract_sheet_info,
+    extract_sheet_view, extract_sparklines, extract_table_options, extract_textboxes,
+    extract_validations,
 };
 use types::pytype_name;
 use types::ExtractedOptions;
@@ -327,6 +328,8 @@ struct RawOptions<'a, 'py> {
     sheet_view: Option<&'a Bound<'py, PyAny>>,
     protection: Option<&'a Bound<'py, PyAny>>,
     table_options: Option<&'a Bound<'py, PyAny>>,
+    row_groups: Option<&'a Bound<'py, PyAny>>,
+    column_groups: Option<&'a Bound<'py, PyAny>>,
 }
 
 /// Extract and validate all optional write parameters from Python into typed Rust structs.
@@ -446,6 +449,14 @@ fn extract_options(raw: &RawOptions<'_, '_>, sheet: Option<&str>) -> PyResult<Ex
                 require_dict(v, "table_options").and_then(|d| extract_table_options(&d, &context))
             })
             .transpose()?,
+        row_groups: raw
+            .row_groups
+            .map(|v| require_list(v, "row_groups").and_then(|l| extract_row_groups(&l)))
+            .transpose()?,
+        column_groups: raw
+            .column_groups
+            .map(|v| require_list(v, "column_groups").and_then(|l| extract_column_groups(&l)))
+            .transpose()?,
     })
 }
 
@@ -520,6 +531,8 @@ fn reject_whole_sheet_options(
         ("page_setup", config.page_setup.is_some()),
         ("sheet_view", config.sheet_view.is_some()),
         ("protection", config.protection.is_some()),
+        ("row_groups", config.row_groups.is_some()),
+        ("column_groups", config.column_groups.is_some()),
     ];
     match set.iter().find(|(_, present)| *present) {
         Some((option, _)) => Err(errors::configuration(format!(
@@ -868,7 +881,9 @@ fn csv_to_xlsx(
 ///                 is the active cell), top_left_cell ("C10", the first cell shown),
 ///                 freeze_panes_top_left_cell (the first cell shown in the scrolling
 ///                 area; needs freeze_panes), hidden (True, False or "very_hidden"),
-///                 active, selected, first_tab. Cells are plain references: no "$",
+///                 active, selected, first_tab, summary_rows_below and
+///                 summary_columns_right (default True: where the button of an outline
+///                 group sits). Cells are plain references: no "$",
 ///                 sheet name, whole column or row, leading zero or space. One sheet is
 ///                 active, the first unless another sets active=True, and it cannot be
 ///                 hidden, selected=False or active=False; a hidden sheet cannot be
@@ -927,6 +942,21 @@ fn csv_to_xlsx(
 ///                    column_formats format); a count, std_dev, var, own formula or
 ///                    label stays unformatted. Frame-bound: each frame on a sheet has
 ///                    its own table. constant_memory skips it with the table.
+///     row_groups: Outline groups of rows (default: None): a list of Excel row ranges
+///                 such as "5:20" or "5", which open expanded, or {"rows": "5:20",
+///                 "collapsed": True} dicts. Rows are Excel's row numbers on the sheet,
+///                 counted from 1 whatever startrow is. A group inside another is
+///                 nested, at most seven deep; groups may not partly overlap, repeat,
+///                 or touch a group of the same depth, which Excel would show as one
+///                 group. A collapsed group hides its rows and may not end on Excel's
+///                 last row. The button of a group is on the row below it, or above it
+///                 with sheet_view summary_rows_below=False. Describes the whole sheet;
+///                 works with constant_memory.
+///                 Example: ["3:6", {"rows": "8:12", "collapsed": True}]
+///     column_groups: Outline groups of columns (default: None), as row_groups: ranges
+///                    such as "C:E" or "C", or {"columns": "C:E", "collapsed": True}
+///                    dicts. The button is on the column right of a group, or left of
+///                    it with sheet_view summary_columns_right=False.
 ///
 /// Returns:
 ///     Tuple of (rows, columns): the header row and the data rows, without
@@ -993,6 +1023,8 @@ fn csv_to_xlsx(
     properties = None,
     protection = None,
     table_options = None,
+    row_groups = None,
+    column_groups = None,
 ))]
 #[allow(clippy::too_many_arguments)]
 fn df_to_xlsx<'py>(
@@ -1034,6 +1066,8 @@ fn df_to_xlsx<'py>(
     properties: Option<&Bound<'py, PyAny>>,
     protection: Option<&Bound<'py, PyAny>>,
     table_options: Option<&Bound<'py, PyAny>>,
+    row_groups: Option<&Bound<'py, PyAny>>,
+    column_groups: Option<&Bound<'py, PyAny>>,
 ) -> PyResult<(u32, u16)> {
     let output = OutputArg::from_py(output_path)?;
     require_supported_dataframe(df, None)?;
@@ -1067,6 +1101,8 @@ fn df_to_xlsx<'py>(
             sheet_view,
             protection,
             table_options,
+            row_groups,
+            column_groups,
         },
         Some(sheet_name),
     )?;
@@ -1175,14 +1211,15 @@ fn version() -> &'static str {
 ///             Several tuples may name the same sheet: each writes its frame at
 ///             its own startrow. The frames may not overlap, and the first tuple
 ///             for a sheet sets autofit, freeze_panes, tab_color, column_widths,
-///             row_heights, page_setup, sheet_view and protection; each tuple has
+///             row_heights, page_setup, sheet_view, protection, row_groups and
+///             column_groups; each tuple has
 ///             its own table_options.
 ///             Options dict keys: header, autofit, table_style, freeze_panes,
 ///             autofilter, tab_color, column_widths, row_heights, table_name, header_format, column_formats,
 ///             conditional_formats, formula_columns, merged_ranges, hyperlinks,
 ///             comments, validations, rich_text, images, checkboxes, textboxes, charts,
 ///             sparklines, pivot_tables, cells, startrow, page_setup, sheet_view,
-///             protection, table_options
+///             protection, table_options, row_groups, column_groups
 ///     output_path: Path for the output XLSX file, or a binary file-like
 ///         object (io.BytesIO, a file opened 'wb') to write the workbook into
 ///     header: Include column names as header row (default: True)
@@ -1323,7 +1360,9 @@ fn version() -> &'static str {
 ///                 is the active cell), top_left_cell ("C10", the first cell shown),
 ///                 freeze_panes_top_left_cell (the first cell shown in the scrolling
 ///                 area; needs freeze_panes), hidden (True, False or "very_hidden"),
-///                 active, selected, first_tab. Cells are plain references: no "$",
+///                 active, selected, first_tab, summary_rows_below and
+///                 summary_columns_right (default True: where the button of an outline
+///                 group sits). Cells are plain references: no "$",
 ///                 sheet name, whole column or row, leading zero or space. One sheet is
 ///                 active, the first unless another sets active=True, and it cannot be
 ///                 hidden, selected=False or active=False; a hidden sheet cannot be
@@ -1381,6 +1420,21 @@ fn version() -> &'static str {
 ///                    column_formats format); a count, std_dev, var, own formula or
 ///                    label stays unformatted. Frame-bound: each frame on a sheet has
 ///                    its own table. constant_memory skips it with the table.
+///     row_groups: Outline groups of rows (default: None): a list of Excel row ranges
+///                 such as "5:20" or "5", which open expanded, or {"rows": "5:20",
+///                 "collapsed": True} dicts. Rows are Excel's row numbers on the sheet,
+///                 counted from 1 whatever startrow is. A group inside another is
+///                 nested, at most seven deep; groups may not partly overlap, repeat,
+///                 or touch a group of the same depth, which Excel would show as one
+///                 group. A collapsed group hides its rows and may not end on Excel's
+///                 last row. The button of a group is on the row below it, or above it
+///                 with sheet_view summary_rows_below=False. Describes the whole sheet;
+///                 works with constant_memory.
+///                 Example: ["3:6", {"rows": "8:12", "collapsed": True}]
+///     column_groups: Outline groups of columns (default: None), as row_groups: ranges
+///                    such as "C:E" or "C", or {"columns": "C:E", "collapsed": True}
+///                    dicts. The button is on the column right of a group, or left of
+///                    it with sheet_view summary_columns_right=False.
 ///
 /// Returns:
 ///     List of (rows, columns) tuples, one per entry of sheets (two entries
@@ -1449,6 +1503,8 @@ fn version() -> &'static str {
     properties = None,
     protection = None,
     table_options = None,
+    row_groups = None,
+    column_groups = None,
 ))]
 #[allow(clippy::too_many_arguments)]
 fn dfs_to_xlsx<'py>(
@@ -1489,6 +1545,8 @@ fn dfs_to_xlsx<'py>(
     properties: Option<&Bound<'py, PyAny>>,
     protection: Option<&Bound<'py, PyAny>>,
     table_options: Option<&Bound<'py, PyAny>>,
+    row_groups: Option<&Bound<'py, PyAny>>,
+    column_groups: Option<&Bound<'py, PyAny>>,
 ) -> PyResult<Vec<(u32, u16)>> {
     let output = OutputArg::from_py(output_path)?;
     if sheets.is_empty() {
@@ -1530,6 +1588,8 @@ fn dfs_to_xlsx<'py>(
             sheet_view,
             protection,
             table_options,
+            row_groups,
+            column_groups,
         },
         None,
     )?;
@@ -1738,10 +1798,14 @@ fn dfs_to_xlsx<'py>(
         let config = write_config(index);
 
         let worksheet = if entry.first == index {
-            add_named_worksheet(&mut workbook, sheet, constant_memory).map_err(|e| match e {
-                ConvertError::Config(message) => in_sheet(message),
-                ConvertError::File(failure) => errors::file(failure),
-            })?
+            let worksheet = add_named_worksheet(&mut workbook, sheet, constant_memory).map_err(
+                |e| match e {
+                    ConvertError::Config(message) => in_sheet(message),
+                    ConvertError::File(failure) => errors::file(failure),
+                },
+            )?;
+            start_sheet(worksheet, &effective[index]).map_err(in_sheet)?;
+            worksheet
         } else {
             workbook
                 .worksheet_from_name(sheet)

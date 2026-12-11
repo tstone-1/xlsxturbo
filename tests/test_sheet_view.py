@@ -67,6 +67,8 @@ ACCEPTED: list[tuple[str, Any, str]] = [
     ("selection", "XFD1048576", 'activeCell="XFD1048576"'),
     ("top_left_cell", "C10", 'topLeftCell="C10"'),
     ("top_left_cell", "B1", 'topLeftCell="B1"'),
+    ("summary_rows_below", False, '<outlinePr summaryBelow="0"/>'),
+    ("summary_columns_right", False, '<outlinePr summaryRight="0"/>'),
 ]
 
 

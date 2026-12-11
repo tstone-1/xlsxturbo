@@ -66,6 +66,7 @@ __all__ = [
     "ChartUpDownBars",
     "CheckboxOptions",
     "ColumnFormat",
+    "ColumnGroup",
     "CommentOptions",
     "ConditionalFormat",
     "ConditionalIcon",
@@ -89,6 +90,7 @@ __all__ = [
     "PivotValueField",
     "ProtectionOptions",
     "RichTextFormat",
+    "RowGroup",
     "SheetOptions",
     "SheetViewMode",
     "SheetViewOptions",
@@ -1140,6 +1142,32 @@ class SheetViewOptions(TypedDict, total=False):
     active: bool  # The sheet shown when the workbook opens; default the first sheet
     selected: bool  # Tab selected (grouped) together with the active sheet's
     first_tab: bool  # Leftmost tab shown in the tab bar; default the first sheet
+    summary_rows_below: bool  # Outline button of a row group below it, default True; False puts it above
+    summary_columns_right: bool  # Outline button of a column group right of it, default True; False: left
+
+
+class _RowGroupRequired(TypedDict):
+    """Required fields of :class:`RowGroup`."""
+
+    rows: str  # Excel row numbers: '5:20', or '5' for one row
+
+
+class RowGroup(_RowGroupRequired, total=False):
+    """One outline group of ``row_groups``; a plain ``'5:20'`` string is an open group."""
+
+    collapsed: bool  # Hide the rows when the workbook opens; default False
+
+
+class _ColumnGroupRequired(TypedDict):
+    """Required fields of :class:`ColumnGroup`."""
+
+    columns: str  # Excel column letters: 'C:E', or 'C' for one column
+
+
+class ColumnGroup(_ColumnGroupRequired, total=False):
+    """One outline group of ``column_groups``; a plain ``'C:E'`` string is an open group."""
+
+    collapsed: bool  # Hide the columns when the workbook opens; default False
 
 
 class _UnprotectedRangeRequired(TypedDict):
@@ -1257,7 +1285,8 @@ class SheetOptions(TypedDict, total=False):
     column_formats, conditional_formats, formula_columns, merged_ranges,
     hyperlinks, comments, validations, rich_text, images, checkboxes,
     textboxes, charts, sparklines, pivot_tables, cells, page_setup,
-    sheet_view, protection, table_options): passing an explicitly empty dict/list for a sheet
+    sheet_view, protection, table_options, row_groups, column_groups): passing an explicitly
+    empty dict/list for a sheet
     disables that global default for that sheet rather than falling back to
     it; ``protection=False`` does the same. Omitting the key entirely (or passing None) still falls back to the
     global default as before.
@@ -1304,3 +1333,5 @@ class SheetOptions(TypedDict, total=False):
     sheet_view: SheetViewOptions | None  # Zoom, gridlines, sheet state; only the first entry for a sheet may set it
     protection: ProtectionOptions | bool | None  # Sheet protection; only the first entry for a sheet may set it
     table_options: TableOptions | None  # Total row, banding and filter of this frame's table
+    row_groups: Sequence[str | RowGroup] | None  # Outline groups; only the first entry for a sheet may set it
+    column_groups: Sequence[str | ColumnGroup] | None  # Outline groups; only the first entry for a sheet may set it

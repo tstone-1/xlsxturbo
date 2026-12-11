@@ -68,6 +68,8 @@ SAMPLE_VALUES: dict[str, Any] = {
     "sparklines": {"N2": {"range": "Sheet1!A2:B2"}},
     "pivot_tables": {"Pivot!A3": {"rows": ["Name"]}},
     "page_setup": {"orientation": "landscape", "repeat_rows": 0},
+    "row_groups": ["3:4", {"rows": "6:7", "collapsed": True}],
+    "column_groups": [{"columns": "C:D", "collapsed": False}],
     "sheet_view": {"zoom": 150, "show_gridlines": False},
     "protection": {"autofilter": True, "unprotected_ranges": ["B2:B3"]},
     "table_options": {"banded_columns": True},

@@ -224,6 +224,23 @@ pub(crate) struct SheetView {
     pub(crate) active: Option<bool>,
     pub(crate) selected: Option<bool>,
     pub(crate) first_tab: Option<bool>,
+    /// Excel's outline setting "Summary rows below detail"; `False` puts the
+    /// outline button of a row group on the row above it.
+    pub(crate) summary_rows_below: Option<bool>,
+    /// "Summary columns to right of detail"; `False` puts the button on the
+    /// column left of a column group.
+    pub(crate) summary_columns_right: Option<bool>,
+}
+
+/// One group of `row_groups` or `column_groups`: the zero-based first and last
+/// row or column, and whether the group opens collapsed (its rows or columns
+/// hidden). Validated at extract time: within Excel's grid, nested or apart
+/// from the other groups of the option, and at most seven deep.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct OutlineGroup {
+    pub(crate) first: u32,
+    pub(crate) last: u32,
+    pub(crate) collapsed: bool,
 }
 
 impl SheetView {
@@ -1024,6 +1041,8 @@ pub(crate) struct SheetConfig {
     pub(crate) sheet_view: Option<SheetView>,
     pub(crate) protection: Option<SheetProtection>,
     pub(crate) table_options: Option<TableOptions>,
+    pub(crate) row_groups: Option<Vec<OutlineGroup>>,
+    pub(crate) column_groups: Option<Vec<OutlineGroup>>,
 }
 
 /// Where a sheet's panes are frozen.
@@ -1234,6 +1253,8 @@ define_options! {
     sheet_view: SheetView,
     protection: SheetProtection,
     table_options: TableOptions,
+    row_groups: Vec<OutlineGroup>,
+    column_groups: Vec<OutlineGroup>,
 }
 
 /// The complex options addressed by an absolute cell reference. On a sheet that
@@ -1270,8 +1291,14 @@ pub(crate) const FRAME_BOUND_OPTIONS: &[&str] = &[
 /// The complex options that describe a whole sheet. The first entry for a sheet
 /// decides them.
 #[cfg(test)]
-pub(crate) const WHOLE_SHEET_OPTIONS: &[&str] =
-    &["column_widths", "page_setup", "sheet_view", "protection"];
+pub(crate) const WHOLE_SHEET_OPTIONS: &[&str] = &[
+    "column_widths",
+    "page_setup",
+    "sheet_view",
+    "protection",
+    "row_groups",
+    "column_groups",
+];
 
 impl<'a> EffectiveOpts<'a> {
     /// The options of a second or later frame on a sheet.
@@ -1281,9 +1308,10 @@ impl<'a> EffectiveOpts<'a> {
     /// workbook-wide `cells` or `images` is applied once per sheet, with the
     /// first entry. `column_widths` is the sheet's, decided by the first entry;
     /// the frame needs it only to know whether to estimate its widths.
-    /// `page_setup`, `sheet_view` and `protection` stay as merged: only the
-    /// first entry's is applied, by `finish_sheet`, and a later entry that sets
-    /// one is refused.
+    /// `page_setup`, `sheet_view`, `protection`, `row_groups` and
+    /// `column_groups` stay as merged: only the first entry's is applied, by
+    /// `start_sheet` or `finish_sheet`, and a later entry that sets one is
+    /// refused.
     ///
     /// Every field is listed in exactly one of `CELL_ADDRESSED_OPTIONS`,
     /// `FRAME_BOUND_OPTIONS` and `WHOLE_SHEET_OPTIONS`, which a test enforces,

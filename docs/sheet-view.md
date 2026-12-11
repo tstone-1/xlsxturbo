@@ -41,6 +41,8 @@ xlsxturbo.df_to_xlsx(df, "report.xlsx", sheet_name="Data",
 | `active` | `True` makes this the sheet shown when the workbook opens |
 | `selected` | `True` selects the sheet's tab together with the active sheet's |
 | `first_tab` | `True` makes this the leftmost tab shown in the tab bar |
+| `summary_rows_below` | `False` puts the button of a row group on the row above it (see [Grouping rows and columns](outline.md#where-the-buttons-go)) |
+| `summary_columns_right` | `False` puts the button of a column group on the column left of it |
 
 Cells are plain Excel references such as `'B2'` or `'B2:D5'`, in upper or lower case.
 `selection`, `top_left_cell` and `freeze_panes_top_left_cell` are stricter than `cells` and

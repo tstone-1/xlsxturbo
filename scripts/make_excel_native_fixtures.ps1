@@ -3,7 +3,8 @@
 # Each workbook holds one edge case the way Excel itself stores it: a blank cell
 # beside an empty string, dates in the 1900 and the 1904 date system, formulas
 # with their cached results, text that Excel would read as a number or formula,
-# and integers past Excel's 15 significant digits. tests/test_excel_native.py
+# integers past Excel's 15 significant digits, and row and column outline groups
+# (nested, collapsed, summary row above). tests/test_excel_native.py
 # compares xlsxturbo's output for the same values with these files, and
 # tests/excel_native/cases.json records, per file, the Excel version, the steps
 # below in words, the cells involved and the behaviour expected of xlsxturbo.
@@ -36,7 +37,8 @@ $xlPasteValues = -4163
 
 $files = @(
     'blank_and_empty_string.xlsx', 'dates_1900.xlsx', 'dates_1904.xlsx',
-    'formula_cached_results.xlsx', 'text_lookalikes.xlsx', 'large_integers.xlsx'
+    'formula_cached_results.xlsx', 'text_lookalikes.xlsx', 'large_integers.xlsx',
+    'outline_rows.xlsx', 'outline_rows_summary_above.xlsx', 'outline_columns.xlsx'
 )
 
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
@@ -131,6 +133,37 @@ try {
     Set-Typed $s 'A4' '123456789012345'
     Set-Typed $s 'A5' '9007199254740992'
     Save-Book $book 'large_integers.xlsx'
+
+    # outline_rows.xlsx and outline_rows_summary_above.xlsx: Data > Group on
+    # rows 3:6 and 8:12, a nested group 9:10, which is then collapsed through
+    # its summary row (Range.ShowDetail, the + / - button).
+    foreach ($above in $false, $true) {
+        $book = $excel.Workbooks.Add()
+        $s = $book.Worksheets.Item(1)
+        if ($above) { $s.Outline.SummaryRow = 0 }  # xlSummaryAbove
+        Set-Typed $s 'A1' 'n'
+        foreach ($r in 2..15) { Set-Typed $s "A$r" "$($r - 1)" }
+        $s.Rows('3:6').Group() | Out-Null
+        $s.Rows('8:12').Group() | Out-Null
+        $s.Rows('9:10').Group() | Out-Null
+        $summary = if ($above) { 8 } else { 11 }
+        $s.Rows($summary).ShowDetail = $false
+        Save-Book $book $(if ($above) { 'outline_rows_summary_above.xlsx' } else { 'outline_rows.xlsx' })
+    }
+
+    # outline_columns.xlsx: columns C:D grouped and collapsed through summary
+    # column E, columns F:G grouped and left open.
+    $book = $excel.Workbooks.Add()
+    $s = $book.Worksheets.Item(1)
+    $letters = 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'
+    for ($c = 0; $c -lt $letters.Count; $c++) {
+        $s.Cells.Item(1, $c + 1).Formula = $letters[$c]
+        $s.Cells.Item(2, $c + 1).Formula = "$($c + 1)"
+    }
+    $s.Columns('C:D').Group() | Out-Null
+    $s.Columns('F:G').Group() | Out-Null
+    $s.Columns(5).ShowDetail = $false
+    Save-Book $book 'outline_columns.xlsx'
 }
 finally {
     foreach ($b in @($excel.Workbooks)) { $b.Close($false) }

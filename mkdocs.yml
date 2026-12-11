@@ -74,6 +74,7 @@ nav:
       - Pivot tables: pivot-tables.md
       - Printing: printing.md
       - Sheet view: sheet-view.md
+      - Grouping rows and columns: outline.md
       - Document properties: document-properties.md
       - Sheet protection: protection.md
       - CSV conversion: csv-conversion.md

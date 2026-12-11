@@ -150,7 +150,7 @@ class TestFixtures:
         listed = {entry["file"]: entry["sha256"] for entry in CASES["files"]}
         on_disk = {p.name for p in NATIVE.glob("*.xlsx")}
         assert on_disk == set(listed)
-        assert len(listed) == 6  # emptiness control: a lost glob would compare two empty sets
+        assert len(listed) == 9  # emptiness control: a lost glob would compare two empty sets
         for name, digest in listed.items():
             assert hashlib.sha256((NATIVE / name).read_bytes()).hexdigest() == digest, (
                 f"{name} changed: it is an Excel original, regenerate it with "

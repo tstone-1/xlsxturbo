@@ -524,7 +524,20 @@ projects.
 
 ## The check of #232-#239 against `main` (2026-12-08)
 
+The issues: #233 (trailing `}` stripped), #234 (image underflow), #235 (`{num_rules}`), #236 (`useFirstPageNumber`), #237 (`&&P`), #238 (hidden first tab), #239 (`vt:r8`). Each has a cap, refusal or workaround here (`types::whole_formula` for #233) that goes with the fix; only the #233 and #239 pin tests go red against 3f11e68.
+
 All eight fixes were checked against rust_xlsxwriter `main` at 3f11e68: a reproducer per issue built against `main` (debug build) and against 0.105.0 as the control, the files opened in Excel for Mac with `bin/excel-recovery-probe.sh` from agent-memory, and xlsxturbo's suite run in a scratch worktree with a `[patch]` to that commit. The 0.105.0 files for #233, #234 and #239 drew the repair prompt; the `main` files for #234, #236, #237, #238 and #239 opened. The suite had 11 failures, all pin tests of the old #233 output (the `}}` from `whole_formula`) and #239 output. #239's fix writes `vt:r8` with an exponent and 15 significant digits, as Excel stores it: `0.12345678901234568` becomes `0.123456789012346`, which goes in the changelog of the release that takes it.
 
 The data validation example of #233 still drew the prompt with the brace written correctly, which is Excel's rule, not the crate's: Excel refuses an array constant anywhere in a data validation formula (`=A2={1}`, `=OR(A2={1,2})`, `=A1={1}+0`, `=SUM({1,2})>A1`) and in a conditional format rule formula (`=A2={1}`, `=OR(A2={1,2})`), and in a formula threshold (`<cfvo type="formula">`: `MAX({1,2})` in a colour scale, `MIN({1,2})` in a data bar; icon thresholds use the same element and were not measured), while `=A2>0` and `MAX(A1:A3)` open and worksheet formulas with array constants open. xlsxturbo 1.15.1 wrote both; `types::has_array_constant` now refuses them, ignoring braces inside `"..."` literals and `'...'` sheet names. The correction was posted on #233.
 
+
+## Outline groups: two crate defects
+
+Measured 2026-12-11; neither changes what Excel shows.
+
+`row_groups` and `column_groups` call `group_rows`, `group_rows_collapsed`, `group_columns` and `group_columns_collapsed` of rust_xlsxwriter 0.105.0. Their output was compared with workbooks Excel 16.0.20625 wrote for the same groups (`tests/excel_native/outline_*.xlsx`). Two differences come from the crate; neither is filed yet.
+
+- **No `outlineLevelRow` / `outlineLevelCol` for groups one level deep.** `set_grouped_row` and `set_grouped_column` raise the sheet's recorded maximum level only in the branch for a row or column that already had settings; a fresh one gets level 1 without it. So a sheet whose deepest group is one level deep has no `outlineLevelRow="1"` in `<sheetFormatPr>` (`outlineLevelCol` the same), where Excel writes it. Two levels or more are recorded correctly, because every level-2 row passes the other branch. Excel 16.0.20625 draws the level buttons and collapses and expands the groups the same either way (screenshot and COM, 2026-12-11).
+- **The collapsed marker ignores the summary position.** `group_rows_collapsed` always sets `collapsed="1"` on the row after the group. With `group_symbols_above(true)` (`summary_rows_below=False`) Excel puts it on the row before the group. Excel draws the `+` on the row above anyway and ignores the stray marker, also when that row is the summary row of an open group below (measured with groups 9:10 collapsed and 12:14 open). Columns have the same code path with `group_symbols_to_left`, not measured.
+
+No workaround: the crate has no public call that sets a row's collapsed marker, and the only call that creates a column entry, `set_column_width`, either overwrites a width xlsxturbo set or stops `autofit()` from narrowing that column (`store_column_width` keeps a user width unless the autofit width is larger). `TestCrateDefects` in `tests/test_outline_groups.py` pins both; when one fails, the crate was fixed: compare with the fixture again and delete the pin.

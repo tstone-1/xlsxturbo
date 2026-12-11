@@ -319,6 +319,24 @@ def _check_properties(path: str, _factory: PathFactory) -> None:
     assert "<dc:title>Coverage title</dc:title>" in xml
 
 
+def _check_row_groups(path: str, _factory: PathFactory) -> None:
+    """The row group must reach the rows' outline level."""
+    xlsxturbo.df_to_xlsx(_base_df(), path, row_groups=["2:3"])
+    with zipfile.ZipFile(path) as zf:
+        xml = zf.read("xl/worksheets/sheet1.xml").decode("utf-8")
+    assert '<row r="2" spans="1:2" outlineLevel="1">' in xml
+    assert '<row r="1" spans="1:2">' in xml
+
+
+def _check_column_groups(path: str, _factory: PathFactory) -> None:
+    """The column group must reach the columns' outline level."""
+    xlsxturbo.df_to_xlsx(_base_df(), path, column_groups=["B"])
+    with zipfile.ZipFile(path) as zf:
+        xml = zf.read("xl/worksheets/sheet1.xml").decode("utf-8")
+    assert 'min="2" max="2"' in xml
+    assert 'outlineLevel="1"' in xml
+
+
 def _check_protection(path: str, _factory: PathFactory) -> None:
     """The protection must reach the worksheet's sheetProtection element."""
     xlsxturbo.df_to_xlsx(_base_df(), path, protection={"sort": True})
@@ -372,6 +390,8 @@ COVERAGE: dict[str, Callable[[str, PathFactory], None]] = {
     "properties": _check_properties,
     "protection": _check_protection,
     "table_options": _check_table_options,
+    "row_groups": _check_row_groups,
+    "column_groups": _check_column_groups,
 }
 
 

@@ -261,6 +261,8 @@ REQUIRED_FIELDS: dict[str, tuple[str, dict[str, object]]] = {
     "CellValueOptions": ("value", {"cells": {"D1": {}}}),
     "PivotValueField": ("field", {"pivot_tables": {"Pivot!A3": {"values": [{}]}}}),
     "UnprotectedRange": ("range", {"protection": {"unprotected_ranges": [{"name": "Inputs"}]}}),
+    "RowGroup": ("rows", {"row_groups": [{"collapsed": True}]}),
+    "ColumnGroup": ("columns", {"column_groups": [{"collapsed": True}]}),
 }
 
 # Shapes where every field really is optional, so `total=False` throughout is
