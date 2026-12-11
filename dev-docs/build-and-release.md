@@ -2,6 +2,14 @@
 
 Moved verbatim from `AGENTS.md` on 2026-11-15, which keeps one index line per section.
 
+## cargo update and the license notice
+
+Moved from `AGENTS.md`'s Git Workflow rule on 2026-12-11. Confirm the lockfile changed whenever cargo printed `Updating` lines (on 2026-09-30 `cargo update` printed 55 updates and exited 0 three times in a row without writing the lockfile). The notice lists a version beside every crate, so a lock refresh makes it stale; the 1.3.0
+release commit refreshed the lock and shipped a notice naming the previous version of five
+crates — `rust_xlsxwriter 0.98.2` in the release that moved it to 0.99.0 — and the guard
+compared names only until 2026-09-02. It compares versions now, so
+forgetting this fails `tests/test_third_party_licenses.py` rather than shipping.
+
 ## The project-local venv
 
 This repo uses a project-local `.venv` (an exception to any central-venv convention). Test deps (`pytest pandas polars openpyxl`) must be installed there; if they are missing, `pytest` can resolve to a system Python with a stale extension and report bogus signature mismatches. Verify the interpreter in the pytest header is `.venv\Scripts\python.exe`; recover with `uv pip install -e ".[dev]" -r requirements-test.txt -r requirements-docs.txt` and rebuild via `maturin develop --release`.

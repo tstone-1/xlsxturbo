@@ -32,6 +32,10 @@ Formula columns appear after data columns (A=price, B=quantity, C=tax_rate, D=Su
 
 **Notes:**
 - `{row}` is replaced with the Excel row number (1-based, starting at 2 for data rows when header=True)
+- Each formula carries 0 as its cached result, and the workbook asks Excel to recalculate
+  everything when it opens, so Excel shows the real values. A program that reads cached
+  values instead of calculating, such as pandas or openpyxl with `data_only=True`, reads 0
+  for every formula cell, including formulas that give text, `TRUE`/`FALSE` or an error.
 - Formula columns inherit header formatting if specified
 - Column order is preserved (first formula = first new column)
 - Works with both `df_to_xlsx` and `dfs_to_xlsx` (global or per-sheet)

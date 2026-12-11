@@ -39,6 +39,21 @@ refusal is lifted or an upstream issue is filed.
   (`SUBTOTAL(109,[cost@site])` opens). If it does not, file it; if it does, lift the refusal.
 - [ ] `table_options`: that totals on date and currency columns read as dates and currency.
 - [ ] Formats: how `indent` of 250 renders. Charts: a secondary axis on a bar chart (refused).
+- [ ] Text such as `=1+1`, `001` or `TRUE` is written without Excel's quote marker
+  (`tests/excel_native/text_lookalikes.xlsx` has it). Unmeasured: whether F2 + Enter in
+  Excel turns such a cell into a formula, number or Boolean. Writing `Range.Formula` back
+  through COM cannot tell, because it converts Excel's own marked cells as well; it needs a
+  person or real keystrokes. If it converts, decide whether strings starting with `=`
+  should get the marker by default (a change of output, so 2.0) or the docs keep pointing
+  at `quote_prefix=True`.
+- [ ] Dates from 1900-01-01 to 1900-02-28 are written as text, while Excel stores them as
+  serials 1-59 (`tests/excel_native/dates_1900.xlsx`). Writing serials would show them as
+  dates but with Excel's wrong weekdays and differences across 1900-02-29. Changing it
+  changes 1.x output, so it is a 2.0 question, if at all.
+- [ ] `formula_columns` cache `<v>0</v>` for every formula, so pandas and openpyxl with
+  `data_only=True` read 0, even for text, Boolean and error results. The crate can write a
+  result (`Formula::set_result`); an option for it would only help if the caller knows the
+  results, so it waits for a request.
 
 ## Features not exposed yet
 

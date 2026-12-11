@@ -8,3 +8,4 @@
 *.vba text eol=crlf
 
 # Binary files
+*.xlsx binary

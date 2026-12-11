@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Rust dependencies refreshed (memchr 2.8.4, getrandom 0.4.4, borsh 1.9.0); the bundled
   license notice names the new versions.
 
+### Documentation
+- The compatibility page now states how empty strings, dates before 1900-03-01, the 1904
+  date system, text such as `=1+1` or `001`, and integers past 15 digits compare with what
+  Excel stores; the formulas page states that formula columns carry 0 as cached result.
+  Each statement is checked against a workbook Excel wrote itself, kept in
+  `tests/excel_native/`.
+
 ## [1.15.2] - 2026-12-08
 
 ### Fixed

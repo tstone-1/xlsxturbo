@@ -8,7 +8,11 @@ file on disk when a write fails.
 
 - **Datetime display precision**: Sub-second precision is preserved in the stored Excel datetime serial, but the default display format shows whole seconds.
 - **Timezone-aware datetimes**: Written as their local wall-clock value; the UTC offset is **not** preserved (Excel has no timezone concept). A `2024-01-01 12:00 US/Eastern` value is stored as `12:00`, not converted to UTC. Normalize to UTC beforehand (e.g. `df["ts"].dt.tz_convert("UTC").dt.tz_localize(None)`) if you need UTC.
-- **Large integers**: Integers exceeding 2^53 (9,007,199,254,740,992) are written as strings to prevent silent precision loss in Excel's floating-point representation.
+- **Large integers**: Integers exceeding 2^53 (9,007,199,254,740,992) are written as strings to prevent silent precision loss in Excel's floating-point representation. Excel itself keeps only 15 significant digits of a number typed into a cell: typed `9007199254740993` is stored as `9007199254740990`.
+- **Empty strings**: An empty string is written as an empty cell, the same as `None`, so `ISBLANK` is `TRUE` and `COUNTA` skips it. Excel can also hold a cell with empty text (a formula `=""` pasted as values), which `COUNTA` counts; xlsxturbo never writes one.
+- **Dates before 1900-03-01**: Written as text such as `1900-01-01`. Excel stores 1900-01-01 to 1900-02-28 as serials 1 to 59, but its serials before 61 include the non-existent 1900-02-29, so `WEEKDAY` and date differences across that day are off by one there. Dates before 1900 are text in Excel too.
+- **1904 date system**: Every workbook uses Excel's default 1900 date system; there is no option for the 1904 system. A serial in a 1904 workbook is 1462 lower for the same date.
+- **Text that Excel would read as something else**: A string such as `=1+1`, `001` or `TRUE` is stored as text and shown as written, but without the quote marker Excel sets when you type a leading apostrophe. Set `quote_prefix=True` in the column's format to write that marker.
 - **Validation lists**: Limited to 255 total characters (Excel limitation).
 - **Append mode**: Existing workbook mutation is not supported because the Rust writer is write-only. Create a new workbook instead.
 

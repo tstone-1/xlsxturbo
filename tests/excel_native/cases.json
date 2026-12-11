@@ -1,0 +1,116 @@
+{
+  "about": "Workbooks written by Microsoft Excel itself, one edge case each. They are originals: never open and re-save them, regenerate with scripts/make_excel_native_fixtures.ps1 instead. tests/test_excel_native.py compares xlsxturbo's output for the same values with them, and fails when a file's SHA-256 changes. 'excel' says what Excel stored (measured from the file), 'xlsxturbo' what xlsxturbo is expected to write for the same value.",
+  "excel": {
+    "product": "Microsoft Excel for Microsoft 365, Windows, 64-bit",
+    "version": "16.0.20625.20206",
+    "app_version_in_file": "16.0300",
+    "locale": "en-US (country code 1, decimal point '.')",
+    "created": "2026-12-11"
+  },
+  "generator": "scripts/make_excel_native_fixtures.ps1",
+  "steps_common": [
+    "New workbook (Workbooks.Add), first sheet.",
+    "Values entered through Range.Formula, which Excel parses like typed input.",
+    "RemovePersonalInformation switched on, so author and last editor are empty.",
+    "Saved as .xlsx (SaveAs, xlOpenXMLWorkbook = 51)."
+  ],
+  "files": [
+    {
+      "file": "blank_and_empty_string.xlsx",
+      "sha256": "f28194734e62de3dc78d69fb2b49e5d280681115a5d7c9409bcff310c109d3d8",
+      "steps": [
+        "Type 'value' in A1; leave A2 untouched.",
+        "Type =\"\" in A3, copy A3, Paste Special > Values onto A3 (this cannot be typed: typing nothing clears the cell).",
+        "Type =\"\" in A4.",
+        "Give A5 the number format 0.00 and leave it empty.",
+        "Type 'isblank' in B1 and =ISBLANK(A2) .. =ISBLANK(A5) in B2:B5."
+      ],
+      "cells": {
+        "A2": {"excel": "no <c> element; ISBLANK TRUE", "xlsxturbo": "None and '' in a frame are written exactly like this: no <c> element"},
+        "A3": {"excel": "t=\"s\" pointing at an empty shared string <si><t/></si>; ISBLANK FALSE, COUNTA counts it", "xlsxturbo": "never written: '' becomes a blank cell like A2 (a 1.x decision, see dev-docs/testing.md)"},
+        "A4": {"excel": "<f>\"\"</f>, t=\"str\", cached <v/>", "xlsxturbo": "formula_columns writes the same <f>, cached <v>0</v> without a type; Excel recalculates it to '' on open"},
+        "A5": {"excel": "<c s=\"1\"/>: a style, no value; ISBLANK TRUE", "xlsxturbo": "None in a column with a column format: <c s=\"..\"/> without a value"}
+      }
+    },
+    {
+      "file": "dates_1900.xlsx",
+      "sha256": "7c14ce162e4440f46fd6b7c528c09286b72c98e635dca63757f96519079c492d",
+      "steps": [
+        "Type 'date' in A1.",
+        "Type in A2:A9: 1900-01-01, 1900-02-28, 1900-02-29, 1900-03-01, 1904-01-01, 2024-01-15 13:45:30, 9999-12-31, 1899-12-31."
+      ],
+      "cells": {
+        "A2": {"excel": "serial 1, format 14", "xlsxturbo": "text '1900-01-01' (dates before 1900-03-01 are written as text)"},
+        "A3": {"excel": "serial 59", "xlsxturbo": "text '1900-02-28'"},
+        "A4": {"excel": "serial 60, Excel's phantom 1900-02-29", "xlsxturbo": "no Python date exists; the CSV text '1900-02-29' stays text"},
+        "A5": {"excel": "serial 61", "xlsxturbo": "serial 61, the same double"},
+        "A6": {"excel": "serial 1462", "xlsxturbo": "serial 1462"},
+        "A7": {"excel": "45306.573263888888, format 22", "xlsxturbo": "the same double (45306.57326388889 is its shortest spelling)"},
+        "A8": {"excel": "serial 2958465", "xlsxturbo": "serial 2958465"},
+        "A9": {"excel": "text '1899-12-31'", "xlsxturbo": "text '1899-12-31'"}
+      }
+    },
+    {
+      "file": "dates_1904.xlsx",
+      "sha256": "eeb8899cd6bad28c2d13159b23c2dbc3f72f2f8544efbf0b9d392822fc9fd2dc",
+      "steps": [
+        "Switch the new workbook to the 1904 date system (Workbook.Date1904 = True) before entering anything.",
+        "Type 'date' in A1 and the same eight entries as dates_1900.xlsx in A2:A9."
+      ],
+      "cells": {
+        "workbook": {"excel": "<workbookPr date1904=\"1\"/>", "xlsxturbo": "never writes date1904: every serial is in the 1900 system"},
+        "A2:A5": {"excel": "text: dates before 1904-01-01 do not exist in this system", "xlsxturbo": "not comparable: xlsxturbo has no 1904 mode"},
+        "A6": {"excel": "serial 0", "xlsxturbo": "serial 1462 = 0 + 1462"},
+        "A7": {"excel": "43844.573263888888", "xlsxturbo": "45306.57326388889 = 43844.573263888888 + 1462 as a double"},
+        "A8": {"excel": "serial 2957003", "xlsxturbo": "serial 2958465 = 2957003 + 1462"},
+        "A9": {"excel": "text '1899-12-31'", "xlsxturbo": "text '1899-12-31'"}
+      }
+    },
+    {
+      "file": "formula_cached_results.xlsx",
+      "sha256": "4ab27d84c4d9f0bbc5d523aba2a8add0ff01e8e09524f04c5a993378fee44eb6",
+      "steps": [
+        "Type the headers n, f, s, b, e, z in A1:F1 and 1, 2 in A2:A3.",
+        "Type in row 2 and row 3: =A2*2, =\"x\"&A2, =A2>1, =1/0, =\"\" (with A3 in row 3)."
+      ],
+      "cells": {
+        "B2:B3": {"excel": "<f>A2*2</f><v>2</v>, untyped", "xlsxturbo": "same <f>; <v>0</v>"},
+        "C2:C3": {"excel": "t=\"str\", <v>x1</v>", "xlsxturbo": "same <f>; <v>0</v> without a type, so a reader of cached values sees the number 0"},
+        "D2:D3": {"excel": "t=\"b\", <v>0</v> and <v>1</v>", "xlsxturbo": "same <f>; <v>0</v> without a type"},
+        "E2:E3": {"excel": "t=\"e\", <v>#DIV/0!</v>", "xlsxturbo": "same <f>; <v>0</v> without a type"},
+        "F2:F3": {"excel": "t=\"str\", <v/>", "xlsxturbo": "same <f>; <v>0</v> without a type"},
+        "workbook": {"excel": "<calcPr> without fullCalcOnLoad", "xlsxturbo": "<calcPr fullCalcOnLoad=\"1\">: Excel recalculates every formula on open and then shows the values Excel stored here"}
+      }
+    },
+    {
+      "file": "text_lookalikes.xlsx",
+      "sha256": "22a53c8db0e33ef8038b3695f3c933803de22528272678f574942b9cdb330ba8",
+      "steps": [
+        "Type 'text' in A1.",
+        "Type '=1+1, '001 and 'TRUE (each with a leading apostrophe) in A2:A4.",
+        "Type '  pad  ' (two spaces each side) in A5 and _x0041_ in A6.",
+        "Set A7 to a, U+0001, b through Range.Value2 (a control character cannot be typed)."
+      ],
+      "cells": {
+        "A2:A4": {"excel": "shared strings '=1+1', '001', 'TRUE' in a style with quotePrefix=\"1\"", "xlsxturbo": "the same shared strings, without quotePrefix (PrefixCharacter is empty in Excel); with quote_prefix=True in the column format, with it, as Excel"},
+        "A5": {"excel": "<t xml:space=\"preserve\">  pad  </t>", "xlsxturbo": "byte-identical <si>"},
+        "A6": {"excel": "<t>_x005F_x0041_</t> (the literal underscore escaped)", "xlsxturbo": "byte-identical <si>"},
+        "A7": {"excel": "<t>a_x0001_b</t>", "xlsxturbo": "byte-identical <si>"}
+      }
+    },
+    {
+      "file": "large_integers.xlsx",
+      "sha256": "f6cbf58aceb364a0a91ffe6425b13871d38c55639ea6967060c2afe068e1b7ef",
+      "steps": [
+        "Type 'big' in A1.",
+        "Type 9007199254740993, 12345678901234567890, 123456789012345 and 9007199254740992 in A2:A5."
+      ],
+      "cells": {
+        "A2": {"excel": "9007199254740990: typed input is cut to 15 significant digits", "xlsxturbo": "text '9007199254740993': beyond 2**53 an int is written as text, all digits kept"},
+        "A3": {"excel": "1.23456789012345E+19", "xlsxturbo": "text '12345678901234567890'"},
+        "A4": {"excel": "123456789012345", "xlsxturbo": "the number 123456789012345"},
+        "A5": {"excel": "9007199254740990", "xlsxturbo": "the number 9007199254740992, exact; Excel keeps the double and shows 9.01E+15"}
+      }
+    }
+  ]
+}

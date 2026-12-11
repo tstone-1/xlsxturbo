@@ -14,13 +14,8 @@
 - Do not include Claude-related or AI-generated footers in commit messages.
 - Before commit or push, run `cargo update` to check for Rust dependency updates, and confirm
   with `git diff --stat -- Cargo.lock` that the lockfile changed whenever cargo printed
-  `Updating` lines (on 2026-09-30 `cargo update` printed 55 updates and exited 0 three times in a row without writing the lockfile) — **and
-  regenerate `THIRD-PARTY-LICENSES.md` afterwards** (`python scripts/gen_third_party_licenses.py --write`).
-  The notice lists a version beside every crate, so a lock refresh makes it stale; the 1.3.0
-  release commit refreshed the lock and shipped a notice naming the previous version of five
-  crates — `rust_xlsxwriter 0.98.2` in the release that moved it to 0.99.0 — and the guard
-  compared names only until 2026-09-02. It compares versions now, so
-  forgetting this fails `tests/test_third_party_licenses.py` rather than shipping.
+  `Updating` lines — **and regenerate `THIRD-PARTY-LICENSES.md` afterwards**
+  (`python scripts/gen_third_party_licenses.py --write`). Why: [dev-docs/build-and-release.md](dev-docs/build-and-release.md#cargo-update-and-the-license-notice).
 - Follow `BUILD.md` before release or push-ready work.
 
 ## Account Enforcement
@@ -52,6 +47,7 @@
 - *CI's pip resolves only releases at least 3 days old, through `PIP_UPLOADED_PRIOR_TO: P3D` plus `.github/scripts/pip_bootstrap.py` before every `pip install`* -- the runner's pip ignores the variable silently; `TestCiResolvesOnlyAgedReleases` enforces the wiring. maturin comes from the exact pin in `requirements-build.txt` in CI and in maturin-action, which otherwise takes the newest release at run time. Full text: [dev-docs/build-and-release.md](dev-docs/build-and-release.md#ci-resolves-only-releases-at-least-3-days-old).
 - *To build against a crate release still inside the 3-day publish-age window, use a scratch worktree with a `[patch]` to its git tag and a raised requirement* -- never the repo; copy back without the patch. Full text: [dev-docs/build-and-release.md](dev-docs/build-and-release.md#building-against-a-crate-release-inside-the-3-day-window).
 - *Confirm a release at `https://pypi.org/pypi/xlsxturbo/<version>/json`* -- the aggregate endpoint lags minutes behind. Full text: [dev-docs/build-and-release.md](dev-docs/build-and-release.md#confirming-a-release-on-pypi).
+- *`tests/excel_native/` holds workbooks Excel itself wrote, pinned by SHA-256; regenerate with `scripts/make_excel_native_fixtures.ps1`, never re-save* -- Excel writes the account name unless `RemovePersonalInformation` is on; `XLSXTURBO_EXCEL=1` adds the checks that read cells in Excel. Full text: [dev-docs/testing.md](dev-docs/testing.md#workbooks-excel-wrote-itself-testsexcel_native).
 - Checkbox styles and rectangular sparkline groups: [dev-docs/testing.md](dev-docs/testing.md#checking-interactive-cells-and-in-cell-charts).
 - For multi-phase implementation work, run a deep diff review after each completed, verified phase before building the next phase on top of it.
 
