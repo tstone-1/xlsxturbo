@@ -1391,7 +1391,7 @@ Applies to:
 - [quote 1.0.47](https://github.com/dtolnay/quote)
 - [rustix 1.1.6](https://github.com/bytecodealliance/rustix)
 - [rustversion 1.0.23](https://github.com/dtolnay/rustversion)
-- [serde_core 1.0.229](https://github.com/serde-rs/serde)
+- [serde_core 1.0.230](https://github.com/serde-rs/serde)
 - [syn 2.0.119](https://github.com/dtolnay/syn)
 - [syn 3.0.10](https://github.com/dtolnay/syn)
 - [typed-path 0.13.0](https://github.com/chipsenkbeil/typed-path)
