@@ -566,6 +566,31 @@ class TestDependabotKeepsTestFloors:
             f"of requirements-test.txt and drops a supported major from CI"
         )
 
+    def test_older_major_legs_are_excluded(self) -> None:
+        """Dependabot never scans a file whose job is to cap the older major.
+
+        `increase-if-necessary` widens `pandas<3` to `<4` as soon as pandas 3
+        is out, which silently turns the pandas 2 leg into a pandas 3 leg (PRs
+        #77 and #87). Excluding the files is the only durable fix: a comment
+        ignore is server-side state nobody can see, and it came back.
+        """
+        config = yaml.safe_load(DEPENDABOT.read_text(encoding="utf-8"))
+        pip = next(u for u in config["updates"] if u["package-ecosystem"] == "pip")
+        excluded = set(pip.get("exclude-paths", ()))
+        legs = {path.name for path, _ in OLDER_MAJOR_LEGS.values()}
+        assert legs, "OLDER_MAJOR_LEGS is empty, so this test examines nothing"
+        missing = legs - excluded
+        assert not missing, (
+            f"the pip entry in {DEPENDABOT} does not list {sorted(missing)} under "
+            f"`exclude-paths`; Dependabot will widen that leg's cap to the newest "
+            f"major and CI stops testing the older one"
+        )
+        stale = {p for p in excluded if p.startswith("requirements-test-")} - legs
+        assert not stale, (
+            f"`exclude-paths` in {DEPENDABOT} still lists {sorted(stale)}, which is "
+            f"no longer an older-major leg; remove it with the leg"
+        )
+
 
 class TestDeferredMajorUpgradesExpireWithTheirReason:
     """A silenced Dependabot PR stops arriving, so its reason needs a deadline.

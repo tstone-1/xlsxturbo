@@ -68,6 +68,21 @@ updates:
     # requirements-docs.txt still move on every release.
     # `TestDependabotKeepsTestFloors` fails if this line goes.
     versioning-strategy: increase-if-necessary
+    # The older-major legs are out of Dependabot's reach entirely. Their whole
+    # content is a cap on the previous major (`pandas<3`, `polars<2`), and
+    # "increase-if-necessary" is exactly the rule that widens a cap the moment a
+    # release falls outside it -- so every new pandas 3.x reopened the PR that
+    # turns the pandas 2 leg into a second pandas 3 leg (#77, then #87 after
+    # #77 was closed with `@dependabot ignore this major version`, an invisible
+    # server-side hold that did not stick). Nothing in these files should ever
+    # move by itself: the cap moves only when the supported range drops a
+    # major, together with the leg. Every other floor and ceiling lives in
+    # requirements-test.txt, which Dependabot still updates.
+    # `TestDependabotKeepsTestFloors` fails if a leg in OLDER_MAJOR_LEGS is
+    # not listed here.
+    exclude-paths:
+      - "requirements-test-pandas2.txt"
+      - "requirements-test-polars1.txt"
     # CI installs only releases at least 3 days old (`PIP_UPLOADED_PRIOR_TO:
     # P3D` in the workflows), so a PR for a younger release cannot resolve its
     # own version there and would only go red. This also keeps the exact pins

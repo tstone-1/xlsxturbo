@@ -25,6 +25,17 @@ Moved verbatim from the repository-root `AGENTS.md`, which keeps a one-line inde
   local environment is a strict superset of CI — was simply false, in the direction nothing
   checks.
 
+  **Dependabot must never scan an older-major leg file.** Its pip entry uses
+  `increase-if-necessary`, which keeps the floors in `requirements-test.txt` but widens a cap
+  as soon as a release falls above it, and a leg file is nothing but such a cap. PR #77
+  changed `pandas<3` to `<4`, which would have turned the pandas 2 leg into a second pandas 3
+  leg. It was closed with `@dependabot ignore this major version`, a hold stored on GitHub
+  and visible nowhere in the repo, and the same change came back as #87 three weeks later.
+  Each leg is therefore listed under the pip entry's `exclude-paths`, and
+  `test_older_major_legs_are_excluded` fails if one is missing. Close any such PR; never merge
+  it. GitHub's options reference documents `exclude-paths` with an npm example only, so if a
+  PR for a leg file ever arrives again, the exclusion does not work for pip.
+
   That guard exists because the same bug landed three times in two days: `tests/test_docs_site.py` imported `yaml` (declared in `dev`, broke three CI jobs); fixing those three left a **fourth** copy of the list in `release.yml`'s smoke-test job, which failed the v0.19.0 release after every wheel had already built; and the guard's first run found `numpy` imported by `tests/test_core.py` and never declared anywhere — working only because pandas pulls it in. A comment saying "remember the other copies" was the fix after the first, and it did not survive a day.
 
 - **The release workflow must smoke-test every published wheel on a runner of its own architecture, not a representative subset.** All five legs install the wheel and run the full suite before the publish job. Two of them existed only from 1.1.0 onward: Linux `aarch64` and macOS `x86_64` are cross-compiled and had no hosted runner when the pipeline was written, so they shipped untested for every release before that. The runners are `ubuntu-24.04-arm` and `macos-15-intel` — note `macos-13`, the old Intel image, has been retired, so check the current label before assuming. Each leg asserts the platform tag of the wheel it downloaded; without that a mistyped `wheel-artifact` installs some other wheel twice and two green legs read as coverage. `tests/test_stability_policy.py` compares the build matrix and the smoke-test matrix in both directions and ties them to the table in `docs/stability.md`, so a new build target cannot be published untested and a leg naming a non-existent artifact fails locally rather than after every wheel has built.
