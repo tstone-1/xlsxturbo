@@ -1047,7 +1047,7 @@ DEALINGS IN THE SOFTWARE.
 
 Applies to:
 
-- [getrandom 0.4.3](https://github.com/rust-random/getrandom)
+- [getrandom 0.4.4](https://github.com/rust-random/getrandom)
 
 ```text
 Copyright (c) 2018-2026 The rust-random Project Developers
@@ -1318,7 +1318,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 Applies to:
 
-- [r-efi 6.0.0](https://github.com/r-efi/r-efi)
+- [r-efi 7.2.0](https://github.com/r-efi/r-efi)
 - [rust_xlsxwriter 0.105.0](https://github.com/jmcnamara/rust_xlsxwriter)
 - [windows-link 0.101.0](https://github.com/microsoft/windows-rs)
 - [windows-link 0.2.1](https://github.com/microsoft/windows-rs)
@@ -1476,7 +1476,7 @@ Applies to:
 
 - [csv-core 0.1.13](https://github.com/BurntSushi/rust-csv)
 - [csv 1.4.0](https://github.com/BurntSushi/rust-csv)
-- [memchr 2.8.3](https://github.com/BurntSushi/memchr)
+- [memchr 2.8.4](https://github.com/BurntSushi/memchr)
 
 ```text
 The MIT License (MIT)

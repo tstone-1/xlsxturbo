@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 - serde 1.0.230; 1.0.229, which the lockfile held, was yanked
 
+### Changed
+- Rust dependencies refreshed (memchr 2.8.4, getrandom 0.4.4, borsh 1.9.0); the bundled
+  license notice names the new versions.
+
 ## [1.15.2] - 2026-12-08
 
 ### Fixed
