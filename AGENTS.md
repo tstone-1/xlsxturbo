@@ -37,9 +37,7 @@
 - *Never run a bare `uv run` here; always `uv run --no-sync`* -- a plain one syncs `.venv` to `uv.lock` and uninstalls pytest and the other dev tools. Full text: [dev-docs/build-and-release.md](dev-docs/build-and-release.md#never-run-a-bare-uv-run).
 - *A new third-party import in a test goes in `requirements-test.txt`, not the `dev` extras* -- CI installs only that file, so the import passes locally and fails in CI. Full text: [dev-docs/build-and-release.md](dev-docs/build-and-release.md#a-new-third-party-import-in-a-test-goes-in-requirements-testtxt).
 
-  *A declared version range is only supported at the end CI installs* -- pandas 2 and polars 1 are each covered only by a layered `requirements-test-<package><major>.txt` leg; `OLDER_MAJOR_LEGS` in `tests/test_ci_config.py` fails on a two-major range without one. Full text: [dev-docs/testing.md](dev-docs/testing.md).
-
-  *Dependabot must never scan an older-major leg file* -- it widened `pandas<3` twice (#77, #87); each leg is in `exclude-paths`. Close such a PR.
+  *A declared version range is only supported at the end CI installs* -- pandas 2 and polars 1 are each covered only by a layered `requirements-test-<package><major>.txt` leg; `OLDER_MAJOR_LEGS` in `tests/test_ci_config.py` fails on a two-major range without one. Dependabot must not scan them: [dev-docs/testing.md](dev-docs/testing.md).
 
 - *The release smoke test runs `pytest tests/` outside the checkout* -- a test that reads repository files must skip via `repo_checkout_available()`; reproduce the job before tagging. Full text: [dev-docs/build-and-release.md](dev-docs/build-and-release.md#the-release-smoke-test-runs-outside-the-checkout).
 - Standard local checks: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --release`, `maturin develop --release`, then `pytest tests/`, then `mkdocs build --strict` when anything under `docs/` moved (needs `uv pip install -r requirements-docs.txt` into the venv once; the `dev` extras deliberately do not carry it). `BUILD.md`'s Pre-Push Checklist is the CI-verbatim list; this line is the short form.
