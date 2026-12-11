@@ -170,6 +170,13 @@ uv run --no-sync maturin develop --release # rebuild the extension after the ver
 .venv/bin/python -m pytest tests/ -q        # Windows: .venv\Scripts\python.exe
 ```
 
+**Read cargo's `Downgrading` lines before keeping the lockfile.** Cargo resolves only
+releases at least 3 days old, so a crate taken early for a security fix goes back to the
+older version while the fix is younger than that. On 2026-12-11 `cargo update` took serde
+from 1.0.230 back to 1.0.228, undoing the move off the yanked 1.0.229. In that case restore
+the lockfile (`git checkout -- Cargo.lock`) and run `cargo update --workspace`, which moves
+only this project's own version; 1.16.0 was released that way.
+
 1.3.0 is why this step is written down. The suite was green before the bump, only
 the two version-coupled modules were re-run after it, and `main` went red on
 `SECURITY.md` still naming 1.2.x as the current line -- a guard doing its job,
