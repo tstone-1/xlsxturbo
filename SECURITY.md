@@ -8,8 +8,8 @@ older one.
 
 | Version | Supported |
 |---------|-----------|
-| 1.15.x  | Yes -- the current line |
-| 1.13.x - 1.14.x | No -- any Python that runs 1.13 or 1.14 also runs 1.15; upgrade |
+| 1.16.x  | Yes -- the current line |
+| 1.13.x - 1.15.x | No -- any Python that runs 1.13 through 1.15 also runs 1.16; upgrade |
 | 1.12.x  | Security fixes only, while it remains the newest release installable on Python 3.10 |
 | 1.1.x - 1.11.x | No -- any Python that runs 1.1 through 1.11 also runs 1.12; upgrade |
 | 1.0.x   | Security fixes only, while it remains the newest release installable on a supported Python |
