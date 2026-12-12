@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime
 from collections.abc import Callable
 from pathlib import Path
-from typing import ClassVar
+from typing import Any, ClassVar
 
 import numpy as np
 import pandas as pd
@@ -48,7 +48,7 @@ class TestPolarsSupport:
         xlsxturbo.df_to_xlsx(df, tmp_xlsx, column_widths={"_all": 20})
         wb = load_workbook(tmp_xlsx)
         ws = active_ws(wb)
-        assert ws.column_dimensions["A"].width <= 21
+        assert 20 <= ws.column_dimensions["A"].width < 21
         wb.close()
 
     def test_polars_datetime_fractional_seconds(self, tmp_xlsx: str) -> None:
@@ -1185,3 +1185,28 @@ class TestDataFrameSubclasses:
 
         with pytest.raises(ValueError, match="Unsupported DataFrame type"):
             xlsxturbo.df_to_xlsx(NotAFrame(), tmp_xlsx)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("rows", [[(1, 2)], [()], [], [(1,), (2,)]])
+def test_inconsistent_frame_iterator(
+    tmp_xlsx: str, rows: list[tuple[int, ...]], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An iterator may not write outside the planned frame or truncate it."""
+    frame = pl.DataFrame({"a": [1]})
+    monkeypatch.setattr(pl.DataFrame, "iter_rows", lambda self: iter(rows))
+    with pytest.raises(xlsxturbo.ConfigurationError, match="DataFrame"):
+        xlsxturbo.df_to_xlsx(frame, tmp_xlsx, autofit=True, column_widths={"_all": 20})
+
+
+@pytest.mark.parametrize(("option", "key"), [("page_setup", "paper_size"), ("sheet_view", "hidden")])
+@pytest.mark.parametrize("multi", [True, False])
+def test_surrogate_option_text(tmp_xlsx: str, option: str, key: str, multi: bool) -> None:
+    """Bad string contents stay within the documented exception hierarchy."""
+    df = pd.DataFrame({"a": [1]})
+    options: dict[str, Any] = {option: {key: "\ud800"}}
+    if multi:
+        with pytest.raises(xlsxturbo.ConfigurationError, match=f"{key}.*surrogate"):
+            xlsxturbo.dfs_to_xlsx([(df, "A")], tmp_xlsx, **options)
+    else:
+        with pytest.raises(xlsxturbo.ConfigurationError, match=f"{key}.*surrogate"):
+            xlsxturbo.df_to_xlsx(df, tmp_xlsx, **options)

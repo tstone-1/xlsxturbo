@@ -124,10 +124,18 @@ fn save_workbook(workbook: &mut Workbook, output_path: &str) -> Result<(), FileF
 /// opaque library error. The in-memory save can still hit the filesystem:
 /// `constant_memory` stages worksheet data in temporary files.
 fn save_failure(context: &str, error: &XlsxError) -> FileFailure {
-    match error {
-        XlsxError::IoError(io) => FileFailure::from_io(context, io),
-        other => FileFailure {
-            message: format!("{}: {}", context, other),
+    let io = match error {
+        XlsxError::IoError(io) => Some(io),
+        // ZIP headers and finalization wrap writer errors one level deeper.
+        XlsxError::ZipError(zip) => {
+            std::error::Error::source(zip).and_then(|cause| cause.downcast_ref::<std::io::Error>())
+        }
+        _ => None,
+    };
+    match io {
+        Some(io) => FileFailure::from_io(context, io),
+        None => FileFailure {
+            message: format!("{context}: {error}"),
             errno: None,
         },
     }
@@ -763,4 +771,26 @@ mod frame_layout_tests {
             "{message}"
         );
     }
+}
+
+#[test]
+fn zip_write_failure_keeps_errno() {
+    use std::io::{ErrorKind, Result, Write};
+
+    struct Full;
+    impl Write for Full {
+        fn write(&mut self, _: &[u8]) -> Result<usize> {
+            Err(ErrorKind::StorageFull.into())
+        }
+
+        fn flush(&mut self) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    let error = Workbook::new().save_to_writer(Full).unwrap_err();
+    assert_eq!(
+        save_failure("export", &error).errno,
+        Some(crate::errors::errno::ENOSPC)
+    );
 }

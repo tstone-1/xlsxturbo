@@ -25,7 +25,9 @@ left exactly as it was, rather than being truncated. Re-exporting over yesterday
 can therefore never leave you with neither.
 
 Because the staging file is created in the destination's directory, that directory must
-exist and be writable. When an existing file is replaced, its permissions are preserved.
+exist and be writable. On Unix, replacement tries to retain the existing file's read,
+write and execute bits. On Windows the new file inherits permissions from the folder.
+File-specific access rules can be lost. Use a directory with appropriate access restrictions.
 
 A symlink at the output path is **written through**: the file it points at is replaced and
 the link itself survives, so exporting to `latest.xlsx -> archive/2026-09.xlsx` updates the

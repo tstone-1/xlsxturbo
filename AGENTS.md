@@ -88,12 +88,14 @@ Read [dev-docs/adding-a-feature.md](dev-docs/adding-a-feature.md) in full before
 - *Excel refuses an array constant anywhere in a validation or conditional format formula* -- `types::has_array_constant` refuses it. Same section.
 - *Closed by rust_xlsxwriter 0.103.0: #216, #217 and the unquoted `TRUE`/`FALSE` sheet name* -- `tests/test_attribute_escaping.py` and `tests/test_table_headers.py` pin the escaped output; `unwritable_table_header` keeps only the 255-unit length rule, for its clearer message.
 - *Filed as #221, fixed in 0.103.0: a failed `Workbook::save(path)` leaves a 0-byte file and replaces an existing workbook* -- xlsxturbo saves through `save_to_writer()` into a temporary file and renames it; keep that path.
-- *Pivot tables are `pivot_tables`, on rust_xlsxwriter 0.103.0's `PivotTable`: read the branch findings before changing `src/apply/pivot.rs`* -- the field names are always passed with `set_field_names()` (wrong ones give an empty table), and the crate checks placement in the first column only. The crate compares names and captions with the header cells only at the save, which would surface as `FileError`: `plan_pivot_tables` therefore refuses a cell-addressed write into a pivot source's header row and a caption equal to a column name; a new save-time pivot rule upstream needs the same pre-check.
+- *Pivot tables* -- read the [field, placement and save-time checks](dev-docs/upstream-rust-xlsxwriter.md#pivot-table-preflight) before changing `src/apply/pivot.rs`.
 
 - *`protection` refuses a non-ASCII password because the crate hashes UTF-8 bytes (unproven in Excel); `properties` refuses a `vt:r8` written with more than 22 characters (#239), as Excel refuses the crate's long form, and an `_xHHHH_` in `hyperlink_base`, unescaped by the crate (#240)* -- the password rule is not filed. Full text: [dev-docs/upstream-rust-xlsxwriter.md](dev-docs/upstream-rust-xlsxwriter.md).
 - *`table_options` refuses what the crate's tables half-write or write unescaped* -- a label beside a function, totals without `total_row`, an operator `@` in a total formula or under a named function, `_xHHHH_` in alt text, a cell write into the total row; the total row counts in every extent check, and a sum, average, max or min total takes its column's format through `set_cell_format`. Full text: [dev-docs/upstream-rust-xlsxwriter.md](dev-docs/upstream-rust-xlsxwriter.md).
 
 - *`sheet_view`'s sheet state rules exist because the crate fixes or ignores conflicts silently* -- `set_first_tab` keeps a hidden sheet hidden (#238), a hidden first sheet is unhidden at save, two active sheets stay selected; refused in `workbook::reject_sheet_state_conflicts`. The last two are not filed. Full text: [dev-docs/upstream-rust-xlsxwriter.md](dev-docs/upstream-rust-xlsxwriter.md).
+
+- *Chart names and combined scatter charts* -- test debug and release builds and inspect the saved formulas. Excel accepts incorrect references. [Details](dev-docs/upstream-rust-xlsxwriter.md#chart-titles-and-combined-scatter-charts).
 
 ## Name validation is ours now — upstream has drawn its line
 

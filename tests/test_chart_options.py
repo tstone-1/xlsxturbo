@@ -1659,3 +1659,49 @@ class TestMoveAndSizeAfter:
         # 480 px from A7 at 64 px per column, B counted as 0 px or as 64 px.
         assert "<xdr:to><xdr:col>8</xdr:col><xdr:colOff>304800</xdr:colOff>" in drawings["move_and_size"]
         assert "<xdr:to><xdr:col>7</xdr:col><xdr:colOff>304800</xdr:colOff>" in drawings["move_and_size_after"]
+
+
+@pytest.mark.parametrize("chart", [
+    plain_chart("column", title="'!A1"),
+    plain_chart("column", x_axis_name="='!A1"),
+    plain_chart("column", y_axis_name="'!A1"),
+    plain_chart("column", x_axis={"name": "'!A1"}),
+    series_chart("column", name="'!A1"),
+])
+def test_unpaired_sheet_quote_in_chart_name(tmp_xlsx: str, chart: dict[str, Any]) -> None:
+    """A malformed sheet reference must not panic inside the writer."""
+    with pytest.raises(xlsxturbo.ConfigurationError, match="sheet quote"):
+        _write(tmp_xlsx, chart)
+
+
+def test_combined_scatter_requires_x_values(tmp_xlsx: str) -> None:
+    """The child chart needs its own X range, even if the parent has one."""
+    child = {"type": "scatter", "values": MARGIN}
+    with pytest.raises(xlsxturbo.ConfigurationError, match=r"combine.*categories"):
+        _write(tmp_xlsx, plain_chart("column", combine=child))
+    child["categories"] = SALES
+    _write(tmp_xlsx, plain_chart("column", combine=child, title="'Sheet1'!A1"))
+    assert f"<c:xVal><c:numRef><c:f>{SALES}</c:f>" in _part(tmp_xlsx, CHART)
+
+
+@pytest.mark.parametrize("address", ["A0", "CRXQ1", "A1048577", "A4294967297"])
+@pytest.mark.parametrize("key", ["title", "x_axis_name"])
+def test_chart_names_cannot_wrap_to_a1(tmp_xlsx: str, key: str, address: str) -> None:
+    """A bad title reference must never silently select A1."""
+    with pytest.raises(xlsxturbo.ConfigurationError, match="chart name"):
+        _write(tmp_xlsx, plain_chart("column", **{key: f"Sheet1!{address}"}))
+
+
+def test_chart_title_reference_and_literal(tmp_xlsx: str) -> None:
+    """A valid reference stays linked and punctuation stays literal."""
+    _write(tmp_xlsx, plain_chart("column", title="Sheet1!XFD1048576", x_axis_name="Wow!2026"))
+    xml = _part(tmp_xlsx, CHART)
+    assert "<c:f>Sheet1!$XFD$1048576</c:f>" in xml
+    assert "Wow!2026" in xml
+
+
+@pytest.mark.parametrize("title", ["!A0", "=!A0", "''!A0"])
+def test_empty_sheet_prefix_is_literal(tmp_xlsx: str, title: str) -> None:
+    """No sheet means the writer displays the title as plain text."""
+    _write(tmp_xlsx, plain_chart("column", title=title))
+    assert f"<a:t>{title}</a:t>" in _part(tmp_xlsx, CHART)

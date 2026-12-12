@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- Out-of-bounds chart name references previously redirected to another cell now raise
+  `ConfigurationError`. Malformed sheet quotes in chart names and inconsistent DataFrame row iterators
+  now raise `ConfigurationError` instead of risking a panic or an incomplete frame.
+  Combined scatter series without X values now raise the same error as standalone
+  scatter series instead of writing an invalid reference.
+- Lone surrogates in `paper_size` and sheet visibility now raise `ConfigurationError`.
+  Handlers catching only `UnicodeEncodeError` should catch `ConfigurationError` instead.
+- ZIP writer failures now retain the underlying filesystem error number on
+  `FileError`. Permission failures raise its `FilePermissionError` subclass.
+
 ## [1.16.0] - 2026-12-11
 
 ### Added
@@ -1254,12 +1268,12 @@ Fixed upstream in rust_xlsxwriter 0.102.0, taken with the update:
   points share one config and must move together; Dependabot files one PR per path, so
   each of its three PRs failed with `Loaded a configuration file for version '4.37.6', but
   running version '4.37.4'` and none could pass alone.
-- Unreleased work now accumulates under `## [1.12.1] - 2026-10-21` in this file, and gains its
+- Unreleased work now accumulates under `## [Unreleased]` in this file, and gains its
   version number and date only at release time. The previous convention wrote the version
   in early (`## [1.1.2] - Unreleased`), which `release-notes.sh` matches — it tests
   `## [<version>]` as a prefix and ignores the rest of the line — so a tag pushed before
   the date was filled in would have published a GitHub Release whose notes say Unreleased,
-  with no job failing. `## [1.12.1] - 2026-10-21` matches no tag and fails the release job instead.
+  with no job failing. `## [Unreleased]` matches no tag and fails the release job instead.
   `BUILD.md` step 2 and `tests/test_ci_config.py::TestChangelogHeadings` now say so.
 
 ## [1.1.1] - 2026-08-06

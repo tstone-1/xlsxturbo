@@ -217,12 +217,13 @@ def written_dimension(filepath: str) -> str | None:
     return match.group(1) if match else None
 
 
-def check_output(filepath: str, frame: pd.DataFrame) -> None:
+def check_output(filepath: str, frame: pd.DataFrame, *, styled: bool = False) -> None:
     """Compare every generated cell with the input, outside the timed write.
 
     Args:
         filepath: The workbook.
         frame: The generated benchmark frame, including its column names.
+        styled: Also verify each data cell's number format.
 
     Raises:
         RuntimeError: When dimensions, populated cells or values differ.
@@ -237,9 +238,17 @@ def check_output(filepath: str, frame: pd.DataFrame) -> None:
     workbook = load_workbook(filepath, read_only=True, data_only=False)
     try:
         worksheet = workbook.worksheets[0]
+        formats = styled_formats(frame) if styled else {}
+        expected_formats = [formats.get(str(name), "General") for name in frame.columns]
         expected_rows = chain([tuple(frame.columns)], frame.itertuples(index=False, name=None))
-        for row, (actual, wanted) in enumerate(zip(worksheet.values, expected_rows, strict=True), start=1):
-            for col, (value, reference) in enumerate(zip(actual, wanted, strict=True), start=1):
+        for row, (actual, wanted) in enumerate(zip(worksheet.iter_rows(), expected_rows, strict=True), start=1):
+            for col, (cell, reference) in enumerate(zip(actual, wanted, strict=True), start=1):
+                value = cell.value
+                if styled and row > 1 and cell.number_format != expected_formats[col - 1]:
+                    raise RuntimeError(
+                        f"{column_letters(col)}{row} has number format {cell.number_format!r}, "
+                        f"expected {expected_formats[col - 1]!r}"
+                    )
                 if isinstance(reference, bool):
                     equal = isinstance(value, bool) and value == reference
                 elif isinstance(reference, float) and isinstance(value, (int, float)):
@@ -454,8 +463,6 @@ def check_styling(filepath: str, frame: pd.DataFrame) -> None:
     Raises:
         RuntimeError: When the table, its style, a column's number format or a width differs.
     """
-    from openpyxl import load_workbook
-
     rows, cols = frame.shape
     with zipfile.ZipFile(filepath) as archive:
         tables = [name for name in archive.namelist() if name.startswith("xl/tables/")]
@@ -466,23 +473,12 @@ def check_styling(filepath: str, frame: pd.DataFrame) -> None:
     if expected_ref not in table or f'name="{STYLED_TABLE_STYLE}"' not in table:
         raise RuntimeError(f"table does not cover {expected_ref} in {STYLED_TABLE_STYLE}")
     widths = column_widths(filepath)
-    workbook = load_workbook(filepath, read_only=True)
-    try:
-        worksheet = workbook.worksheets[0]
-        formats = styled_formats(frame)
-        second_row = next(worksheet.iter_rows(min_row=2, max_row=2))
-        for col, name in enumerate(frame.columns, start=1):
-            letter = column_letters(col)
-            wanted = formats.get(str(name), "General")
-            found = second_row[col - 1].number_format
-            if found != wanted:
-                raise RuntimeError(f"{letter}2 has number format {found!r}, expected {wanted!r}")
-            width = widths.get(col)
-            # Writers store the width with or without Excel's character padding.
-            if width is None or not STYLED_COLUMN_WIDTH <= width < STYLED_COLUMN_WIDTH + 1:
-                raise RuntimeError(f"column {letter} has width {width}, expected {STYLED_COLUMN_WIDTH}")
-    finally:
-        workbook.close()
+    for col in range(1, cols + 1):
+        width = widths.get(col)
+        # Writers store the width with or without Excel's character padding.
+        if width is None or not STYLED_COLUMN_WIDTH <= width < STYLED_COLUMN_WIDTH + 1:
+            raise RuntimeError(f"column {column_letters(col)} has width {width}, expected {STYLED_COLUMN_WIDTH}")
+    check_output(filepath, frame, styled=True)
 
 
 def column_widths(filepath: str) -> dict[int, float]:
@@ -529,7 +525,6 @@ def _timed_styled(
         write()
         elapsed = time.perf_counter() - start
         if verify_output:
-            check_output(output_path, frame)
             check_styling(output_path, frame)
         return BenchmarkResult(
             library=library,

@@ -46,7 +46,7 @@ xlsxturbo.df_to_xlsx(df, "charts.xlsx",
 **Available options:**
 - `type` (str, required): `area`, `bar`, `column`, `doughnut`, `line`, `pie`, `radar`, `scatter`, `stock`, plus stacked variants
 - `data_range`, `values_range`, `values` (str): Range for a single data series
-- `categories_range`, `categories` (str): Category/X-axis range
+- `categories_range`, `categories` (str): Category/X-axis range. Required for scatter series, including those in a combined chart
 - `series` (list): Multiple series, each with `values_range`/`data_range`, optional `categories_range`, and optional `name`
 - `title`, `x_axis_name`, `y_axis_name` (str): Chart and axis titles
 - `width`, `height`, `x_offset`, `y_offset` (int pixels): Size and position

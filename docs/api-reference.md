@@ -20,8 +20,8 @@ it cannot drift from what the extension actually takes.
 
 Writes one pandas or polars DataFrame to one worksheet.
 
-- **`df`** — any object exposing a pandas- or polars-compatible interface. The type is
-  detected at runtime; neither library is a dependency of xlsxturbo.
+- **`df`** — a pandas or polars DataFrame, including subclasses. The type is
+  detected at runtime. Neither library is a required dependency of xlsxturbo.
 - **`output_path`** — `str`, `os.PathLike`, or a binary file-like object such as
   `io.BytesIO`. See [Writing to memory](dataframe-export.md#writing-to-memory-instead-of-a-file).
 - **returns** `tuple[int, int]` — the number of rows and columns written, the header
@@ -48,7 +48,7 @@ Top-level keyword arguments become the default for every sheet. Not every option
 overridable per sheet; the capability matrix has the exact set. See
 [Multi-sheet workbooks](multi-sheet-workbooks.md).
 
-## `csv_to_xlsx(input_path, output_path, sheet_name=..., parallel=..., date_order=...)`
+## `csv_to_xlsx(input_path, output_path, sheet_name=..., parallel=..., date_order=..., compression_level=...)`
 
 Converts a CSV file to `.xlsx`, detecting each value's type from its text.
 

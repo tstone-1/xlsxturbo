@@ -24,7 +24,22 @@ This repo uses a project-local `.venv` (an exception to any central-venv convent
 
 ## The release smoke test runs outside the checkout
 
-**The release smoke test runs `pytest tests/` against an installed wheel from outside the checkout, with only `tests/` copied.** So a test module that reads *repository* files — `mkdocs.yml`, the capability matrix, the generator script, the workflows — has nothing to read there and must skip via `tests.helpers.repo_checkout_available()`, not fail. This is invisible in ordinary CI and surfaces only when a tag is pushed: `test_docs_site.py` and `test_capability_matrix.py` were both added after v0.18.0, so v0.19.0 was the first release to run them and all 16 failed. Inside a checkout a missing file stays a hard failure — the guard distinguishes "no repository here" from "the repository is broken". Reproduce the job locally before tagging: `cp -r tests "$TMP/smoke" && cd "$TMP/smoke" && python -m pytest tests/ -q`.
+**The release smoke test runs `pytest tests/` against an installed wheel from outside the checkout, with only `tests/` copied.** So a test module that reads *repository* files — `mkdocs.yml`, the capability matrix, the generator script, the workflows — has nothing to read there and must skip via `tests.helpers.repo_checkout_available()`, not fail. This is invisible in ordinary CI and surfaces only when a tag is pushed: `test_docs_site.py` and `test_capability_matrix.py` were both added after v0.18.0, so v0.19.0 was the first release to run them and all 16 failed. Inside a checkout a missing file stays a hard failure — the guard distinguishes "no repository here" from "the repository is broken". Before tagging, set `WHEEL` to the freshly built wheel for this platform and run this from the checkout in a POSIX shell.
+
+```bash
+(
+  set -e
+  smoke=$(mktemp -d)
+  uv venv "$smoke/venv"
+  py="$smoke/venv/bin/python"
+  uv pip install --python "$py" "${WHEEL:?Set WHEEL to the built wheel}" -r requirements-test.txt
+  cp -R tests "$smoke/tests"
+  unset PYTHONPATH
+  cd "$smoke"
+  "$py" -c 'import pathlib, xlsxturbo; assert "site-packages" in pathlib.Path(xlsxturbo.__file__).resolve().parts'
+  "$py" -m pytest tests/ -q
+)
+```
 
 ## Confirming a release on PyPI
 

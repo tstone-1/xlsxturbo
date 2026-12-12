@@ -14,13 +14,13 @@ cd xlsxturbo
 
 # This repo uses a project-local .venv on purpose.
 uv venv
-uv pip install -e ".[dev]"
+uv pip install -e ".[dev]" -r requirements-test.txt
 
 # Build the Rust extension into the venv.
-maturin develop --release
+uv run --no-sync maturin develop --release
 
 # Confirm it worked.
-python -c "import xlsxturbo; print(xlsxturbo.version())"
+uv run --no-sync python -c "import xlsxturbo; print(xlsxturbo.version())"
 ```
 
 `--release` matters. A debug build of the extension is 20-50x slower, which makes
@@ -36,8 +36,8 @@ without `--release` is a different build from the one CI runs.
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test --release
-maturin develop --release
-pytest tests/ -q
+uv run --no-sync maturin develop --release
+uv run --no-sync python -m pytest tests/ -q
 ```
 
 [BUILD.md](BUILD.md) holds the full pre-push checklist, copied verbatim from
@@ -55,8 +55,8 @@ Python lint, type and security gates:
 | pyright | `.venv\Scripts\pyright.exe` | `.venv/bin/pyright` |
 
 If a tool is missing, install the dev extras rather than reaching for a system copy:
-`uv pip install -e ".[dev]"`. A stale extension in the venv is the usual cause of
-confusing signature mismatches -- rebuild with `maturin develop --release` and check
+`uv pip install -e ".[dev]" -r requirements-test.txt`. A stale extension in the venv is the usual cause of
+confusing signature mismatches -- rebuild with `uv run --no-sync maturin develop --release` and check
 that the interpreter in pytest's header is the project `.venv`.
 
 If you change the `dev` dependencies, run `uv lock` -- the lockfile is tracked.
@@ -69,15 +69,15 @@ The site under `docs/` is MkDocs Material, published to GitHub Pages from `main`
 extension:
 
 ```bash
-pip install -r requirements-docs.txt
-mkdocs serve          # live preview on http://127.0.0.1:8000
-mkdocs build --strict # what CI runs; fails on a broken link or an orphan page
+uv pip install -r requirements-docs.txt
+uv run --no-sync mkdocs serve          # live preview on http://127.0.0.1:8000
+uv run --no-sync mkdocs build --strict # what CI runs; fails on a broken link or an orphan page
 ```
 
 Two things to know before editing:
 
 - **`docs/capability-matrix.md` is generated.** Never edit it by hand. Regenerate with
-  `python scripts/gen_capability_matrix.py --write`; `tests/test_capability_matrix.py`
+  `uv run --no-sync python scripts/gen_capability_matrix.py --write`; `tests/test_capability_matrix.py`
   fails if the committed page is stale.
 - **Do not run `mkdocs gh-deploy`.** Deployment happens only from the workflow, which
   builds from a clean checkout. A local deploy would publish whatever untracked files
@@ -90,14 +90,14 @@ unreachable.
 
 ## Building a wheel
 
-`maturin develop --release` installs into the venv, which is what you want while working.
+`uv run --no-sync maturin develop --release` installs into the venv, which is what you want while working.
 To produce a distributable wheel instead:
 
 ```bash
-maturin build --release   # writes to target/wheels/
+uv run --no-sync maturin build --release   # writes to target/wheels/
 ```
 
-The wheel contains only the Python extension module. The `xlsxturbo` command-line binary
+The wheel includes the Python package, its extension and the Python CLI. The `xlsxturbo` command-line binary
 is a separate Cargo `[[bin]]` target that is **not** packaged -- it is built by a plain
 `cargo build --release` and has never shipped on PyPI.
 

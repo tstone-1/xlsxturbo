@@ -20,7 +20,7 @@ import pandas as pd
 import pytest
 import xlsxturbo
 
-from tests.helpers import REPO_ROOT, repo_checkout_available
+from tests.helpers import REPO_ROOT, load_workbook, repo_checkout_available
 
 pytestmark = pytest.mark.skipif(not repo_checkout_available(), reason="imports benchmarks/ from a source checkout")
 
@@ -80,6 +80,21 @@ def test_generation_is_seeded(bench: ModuleType) -> None:
 def test_column_letters(bench: ModuleType, index: int, letters: str) -> None:
     """1-based column numbers map to Excel's letters."""
     assert bench.column_letters(index) == letters
+
+
+def test_styling_checks_after_first_row(bench: ModuleType, tmp_path: Path) -> None:
+    """A later number-format change leaves values and first-row formats intact."""
+    frame = bench.generate_test_data(12, 8)
+    target = str(tmp_path / "report.xlsx")
+    result = dict(bench.STYLED_BENCHMARK_FUNCS)["xlsxturbo"](frame, target, len(frame))
+    assert result.success, result.error
+    book = load_workbook(target)
+    book.worksheets[0]["C3"].number_format = "0.0"
+    book.save(target)
+    book.close()
+    bench.check_output(target, frame)
+    with pytest.raises(RuntimeError, match="C3 has number format"):
+        bench.check_styling(target, frame)
 
 
 def test_check_output_accepts_a_complete_workbook(bench: ModuleType, tmp_path: Path) -> None:

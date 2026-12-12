@@ -71,6 +71,50 @@ fn parse_legend_position(position: &str) -> Result<ChartLegendPosition, String> 
     }
 }
 
+/// Mirror the writer's reference detection so punctuation in literal titles
+/// stays literal. Validate before it strips quotes and converts columns to u16.
+fn chart_name<'a>(context: &str, name: &'a str) -> Result<&'a str, String> {
+    let Some((sheet, address)) = name.split_once('!') else {
+        return Ok(name);
+    };
+    if name.starts_with("=(") || (name.starts_with('=') && name.contains('[')) {
+        return Ok(name);
+    }
+    let address = address.replace('$', "");
+    if address.starts_with(|c: char| c.is_ascii_uppercase())
+        && address.ends_with(|c: char| c.is_ascii_digit())
+        && address
+            .bytes()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b':')
+    {
+        if matches!(sheet, "" | "=" | "''" | "=''") {
+            // The writer converts columns before deciding this is literal text.
+            // In debug builds its unchecked u16 arithmetic can panic first.
+            #[cfg(debug_assertions)]
+            for cell in address.splitn(2, ':') {
+                if let Some(end) = cell.find(|c: char| c.is_ascii_digit()) {
+                    cell[..end]
+                        .bytes()
+                        .try_fold(0u16, |col, byte| {
+                            col.checked_mul(26)?
+                                .checked_add(u16::from(byte.checked_sub(b'A')?) + 1)
+                        })
+                        .ok_or_else(|| {
+                            format!("{context}: invalid column in literal chart name")
+                        })?;
+                }
+            }
+            return Ok(name);
+        }
+        if matches!(sheet, "'" | "='") {
+            return Err(format!("{context}: unpaired sheet quote in chart name"));
+        }
+        crate::parse::parse_anchored_range(&address)
+            .map_err(|e| format!("{context}: chart name: {e}"))?;
+    }
+    Ok(name)
+}
+
 /// Look up the first of `keys` that is present in `config`, returning the
 /// matching key name alongside its string value so callers can report which
 /// key a validation error applies to.
@@ -154,7 +198,7 @@ fn add_chart_series(
         series.set_categories(cat);
     }
     if let Some(series_name) = name {
-        series.set_name(series_name.as_str());
+        series.set_name(chart_name(context, &series_name)?);
     }
 
     if styled {
@@ -326,6 +370,7 @@ fn build_combined(
 
     let mut chart = Chart::new(chart_type);
     let infos = add_all_series(py, &mut chart, &context, &config, &view, kind)?;
+    chart.validate().map_err(|e| format!("{context}: {e}"))?;
     if primary.family == Family::Bar && infos.iter().any(|i| !i.secondary) {
         return Err(format!(
             "{}: a chart combined with a bar chart must put every series on the \
@@ -387,13 +432,13 @@ pub(crate) fn apply_charts(
         let infos = add_all_series(py, &mut chart, &context, config, &view, kind)?;
 
         if let Some(title) = view.string("title")? {
-            chart.title().set_name(title.as_str());
+            chart.title().set_name(chart_name(&context, &title)?);
         }
         if let Some(name) = view.string("x_axis_name")? {
-            chart.x_axis().set_name(name.as_str());
+            chart.x_axis().set_name(chart_name(&context, &name)?);
         }
         if let Some(name) = view.string("y_axis_name")? {
-            chart.y_axis().set_name(name.as_str());
+            chart.y_axis().set_name(chart_name(&context, &name)?);
         }
         if let Some(width) = view.u32("width")? {
             chart.set_width(width);
@@ -444,4 +489,20 @@ pub(crate) fn apply_charts(
     }
 
     Ok(())
+}
+
+#[test]
+fn literal_chart_columns_do_not_panic() {
+    for name in ["!CRXQ1", "=!A1:$CRXQ$1", "''!A1:B:C1", "=''!ZZZZ1"] {
+        let result = chart_name("title", name);
+        if !cfg!(debug_assertions) {
+            assert_eq!(result.as_deref(), Ok(name));
+        }
+        if let Ok(title) = result {
+            Chart::new(ChartType::Column).title().set_name(title);
+        }
+    }
+    for name in ["!A0", "!CRXO1", "''!A1:B2", "!CRXQ1 text"] {
+        assert_eq!(chart_name("title", name).as_deref(), Ok(name));
+    }
 }

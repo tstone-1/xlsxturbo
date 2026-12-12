@@ -205,13 +205,12 @@ and changes when it is upgraded.
 
 One consequence is worth stating plainly, because it is easy to discover the hard way:
 
-!!! warning "Two exports of identical data are not identical files"
+!!! warning "Creation time can change the file hash"
 
-    `docProps/core.xml` records the moment the workbook was created, so hashing the output
-    to detect "did anything change?" reports a change every time. Every other part of the
-    archive **is** byte-identical across runs — measured, and pinned by a test — so compare
-    at the level you actually care about: read both files back and compare cell values, or
-    compare the archive members other than `docProps/core.xml`.
+    By default, `docProps/core.xml` records the creation time to the second. Exports
+    made within one second can match even when later exports differ. Set
+    [`properties.created`](document-properties.md) to a fixed time for reproducible
+    exports, or compare the cell values directly.
 
 ## Reporting a compatibility problem
 

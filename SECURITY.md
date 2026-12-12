@@ -2,9 +2,8 @@
 
 ## Supported versions
 
-Security fixes go into the next release from `main`. There are no maintained backport
-branches: a fix ships in a new minor or patch on the current line, never as a patch to an
-older one.
+Security fixes ship in the next release from `main`. The table below lists the
+only exceptions for older versions that need a security patch.
 
 | Version | Supported |
 |---------|-----------|

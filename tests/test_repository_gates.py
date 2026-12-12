@@ -162,6 +162,9 @@ def test_a_merge_only_file_change_is_checked(history: tuple[Path, Path, str]) ->
     (repo / "report.txt").write_text(FILE_MARKER, encoding="utf-8")
     git(repo, "add", "report.txt")
     git(repo, "commit", "-m", "Resolve report")
+    # Keep the prohibited blob only in the merge, outside the tip scan.
+    (repo / "report.txt").write_text("ordinary", encoding="utf-8")
+    git(repo, "commit", "-am", "Restore report")
     result = audit(repo, remote, ("refs/heads/main", git(repo, "rev-parse", "HEAD"), base))
     assert result.returncode == 1
     assert "restricted file content" in result.stderr

@@ -561,6 +561,7 @@ proptest! {
     #[test]
     fn strings_keep_their_original_padding(core in "[a-zA-Z]{1,8}", pad in "[ \t]{1,4}") {
         prop_assume!(core.parse::<f64>().is_err());
+        prop_assume!(!core.eq_ignore_ascii_case("true") && !core.eq_ignore_ascii_case("false"));
         let padded = format!("{}{}{}", pad, core, pad);
         let parsed = parse_value(&padded, DateOrder::Auto);
         prop_assert!(
@@ -667,5 +668,14 @@ proptest! {
             }
             _ => {}
         }
+    }
+}
+
+#[test]
+fn padded_booleans_are_detected() {
+    for (text, expected) in [(" TrUe ", true), ("\tfAlSe\t", false)] {
+        assert!(
+            matches!(parse_value(text, DateOrder::Auto), CellValue::Boolean(b) if b == expected)
+        );
     }
 }

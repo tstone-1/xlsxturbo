@@ -291,23 +291,26 @@ class TestWorkflowMaturinFloorsMatchTheBuildBackend:
 
     def test_every_job_that_builds_installs_the_pin(self) -> None:
         """A job running `maturin develop` gets maturin from the pin, never inline."""
-        builders = 0
+        builders = set()
         for name, workflow in _workflows().items():
             for job_id, job in workflow["jobs"].items():
-                runs = "\n".join(str(step.get("run", "")) for step in job.get("steps", ()))
-                installs = [line for line in runs.splitlines() if PIP_INSTALL.search(line)]
-                assert not any(re.search(r"\bmaturin\b", line) for line in installs), (
-                    f"{name} {job_id} names a maturin version inline; install "
-                    f"`-r {BUILD_REQUIREMENTS.name}` instead"
-                )
-                if "maturin develop" in runs:
-                    builders += 1
-                    assert f"-r {BUILD_REQUIREMENTS.name}" in runs, (
-                        f"{name} {job_id} runs `maturin develop` without installing "
-                        f"{BUILD_REQUIREMENTS.name}"
-                    )
-        # The three python-test jobs; the coverage job builds inside its script.
-        assert builders >= 3, f"expected at least 3 jobs running `maturin develop`, found {builders}"
+                installed = False
+                for step in job.get("steps", ()):
+                    for line in step.get("run", "").splitlines():
+                        command = line.partition("#")[0].strip()
+                        if NEW_VENV.search(command):
+                            installed = False
+                        if re.match(r"(?:python3? -m )?pip install\s", command):
+                            assert not re.search(r"\bmaturin\b", command), (
+                                f"{name} {job_id} names maturin inline"
+                            )
+                            if "if" not in step and re.search(r"-r\s+requirements-build\.txt(?:\s|$)", command):
+                                installed = True
+                        if re.match(r"maturin develop\b|python3? scripts/coverage_report\.py\b", command):
+                            builders.add((name, job_id))
+                            assert installed, f"{name} {job_id} builds before installing {BUILD_REQUIREMENTS.name}"
+        assert ("ci.yml", "coverage") in builders, builders
+        assert len(builders) >= 4, builders
 
     def test_every_release_build_uses_the_pin(self) -> None:
         """Each maturin-action use names the version `release-check` read."""

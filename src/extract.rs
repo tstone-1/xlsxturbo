@@ -2298,7 +2298,7 @@ pub(crate) fn extract_page_setup(
     if let Some(v) = page_setup_value(dict, "paper_size")? {
         setup.paper_size = Some(if v.is_instance_of::<pyo3::types::PyString>() {
             // Case-sensitive, as 'orientation' and 'page_order' are.
-            let name: String = v.extract()?;
+            let name = option_text(&v, context, "'paper_size'")?;
             PAPER_NAMES
                 .iter()
                 .find(|(known, _)| *known == name)
@@ -2642,7 +2642,7 @@ pub(crate) fn extract_sheet_view(
     if let Some(v) = page_setup_value(dict, "hidden")? {
         view.hidden = Some(if v.is_instance_of::<pyo3::types::PyString>() {
             // Case-sensitive, as every enum string of this library.
-            let text: String = v.extract()?;
+            let text = option_text(&v, context, "'hidden'")?;
             if text != "very_hidden" {
                 return Err(crate::errors::configuration(format!(
                     "{}: 'hidden' must be True, False or 'very_hidden', got '{}'",

@@ -964,11 +964,22 @@ pub(crate) fn write_frame(
         .try_iter()
         .map_err(|e| format!("Failed to create DataFrame row iterator: {}", e))?;
     for row_result in iter {
+        if row_idx >= total_row_idx {
+            return Err(format!("DataFrame yielded more than {row_count} rows"));
+        }
         let row = row_result.map_err(|e| format!("Failed to read DataFrame row: {}", e))?;
         let row_iter = row
             .try_iter()
             .map_err(|e| format!("Failed to iterate DataFrame row values: {}", e))?;
+        let mut width = 0;
         for (col_idx, value) in row_iter.enumerate() {
+            if col_idx >= columns.len() {
+                return Err(format!(
+                    "DataFrame row {} exceeds {col_count} columns",
+                    row_idx + 1
+                ));
+            }
+            width += 1;
             let value = value.map_err(|e| format!("Failed to read DataFrame cell: {}", e))?;
             let written = write_row_cell(
                 worksheet,
@@ -985,9 +996,19 @@ pub(crate) fn write_frame(
                 *unit = unit.add(written);
             }
         }
+        if width != columns.len() {
+            return Err(format!(
+                "DataFrame row {} has {width} columns, expected {col_count}",
+                row_idx + 1
+            ));
+        }
         row_idx = row_idx
             .checked_add(1)
             .ok_or("Row count exceeds u32 limit")?;
+    }
+
+    if row_idx != total_row_idx {
+        return Err(format!("DataFrame yielded fewer than {row_count} rows"));
     }
 
     // Convert tracked content lengths to approximate Excel column widths. A

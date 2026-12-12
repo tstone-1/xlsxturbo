@@ -37,7 +37,7 @@ The workbook retains populated cells in memory until the save.
 
 ## Formula Injection
 
-CSV and DataFrame string values are always written as literal string cells, never as formulas. A value starting with `=`, `+`, `-`, or `@` is stored as-is and does not execute in Excel. The only ways to produce a live formula are the explicit `formula_columns` option and the `hyperlinks` option; nothing else in xlsxturbo interprets cell content as a formula.
+CSV fields and DataFrame strings never become formulas automatically. CSV type detection still converts signed numbers such as `+42` to numbers and non-finite values such as `+Inf` to blanks. Text that remains a string is written literally, including a leading `=` or `@`. Treat explicit formulas, including `formula_columns` and table total formulas, and explicit hyperlinks as trusted options.
 
 ## CLI Usage
 

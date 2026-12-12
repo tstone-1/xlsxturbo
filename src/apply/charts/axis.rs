@@ -263,7 +263,7 @@ pub(super) fn apply_axis(
     )?;
 
     if let Some(name) = view.string("name")? {
-        axis_obj.set_name(name.as_str());
+        axis_obj.set_name(super::chart_name(view.context(), &name)?);
     }
     if let Some(font) = font_field(view, "name_font")? {
         // Without a name the writer writes no axis title, so the font would

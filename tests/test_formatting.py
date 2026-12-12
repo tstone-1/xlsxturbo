@@ -14,6 +14,15 @@ import xlsxturbo
 from tests.helpers import active_ws, load_workbook
 
 
+def _stored_width(ws: Any, letter: str) -> float:
+    """Resolve grouped dimensions without creating openpyxl's default width."""
+    index = ord(letter) - ord("A") + 1
+    for dimension in ws.column_dimensions.values():
+        if dimension.min <= index <= dimension.max:
+            return dimension.width
+    pytest.fail(f"No stored width for column {letter}")
+
+
 class TestColumnWidthCap:
     """Tests for column_widths={'_all': value} feature."""
 
@@ -24,7 +33,7 @@ class TestColumnWidthCap:
         wb = load_workbook(tmp_xlsx)
         ws = active_ws(wb)
         for col in ["A", "B", "C"]:
-            assert ws.column_dimensions[col].width <= 21
+            assert 20 <= _stored_width(ws, col) < 21
         wb.close()
 
     def test_specific_overrides_all(self, tmp_xlsx: str) -> None:
@@ -34,7 +43,7 @@ class TestColumnWidthCap:
         wb = load_workbook(tmp_xlsx)
         ws = active_ws(wb)
         assert ws.column_dimensions["A"].width > 25
-        assert ws.column_dimensions["B"].width <= 11
+        assert 10 <= _stored_width(ws, "B") < 11
         wb.close()
 
     def test_all_with_autofit(self, tmp_xlsx: str) -> None:
@@ -44,7 +53,7 @@ class TestColumnWidthCap:
         wb = load_workbook(tmp_xlsx)
         ws = active_ws(wb)
         # Long column should be capped at ~25
-        assert ws.column_dimensions["B"].width <= 26
+        assert 25 <= _stored_width(ws, "B") < 26
         wb.close()
 
     def test_dfs_to_xlsx_per_sheet_all(self, tmp_xlsx: str) -> None:
@@ -62,8 +71,8 @@ class TestColumnWidthCap:
         # Sheet1 should have narrower column than Sheet2
         w1 = wb["Sheet1"].column_dimensions["A"].width or 0
         w2 = wb["Sheet2"].column_dimensions["A"].width or 0
-        assert w1 <= 21, f"Sheet1 col A width {w1} should be <= 21"
-        assert w2 > 21, f"Sheet2 col A width {w2} should be > 21"
+        assert 20 <= w1 < 21
+        assert 40 <= w2 < 41
         wb.close()
 
     def test_autofit_with_all_cap(self, tmp_xlsx: str) -> None:
@@ -76,13 +85,13 @@ class TestColumnWidthCap:
         xlsxturbo.df_to_xlsx(df, tmp_xlsx, autofit=True, column_widths={"_all": 25})
         wb = load_workbook(tmp_xlsx)
         ws = active_ws(wb)
-        w_short = ws.column_dimensions["A"].width or 0
-        w_long = ws.column_dimensions["B"].width or 0
-        w_med = ws.column_dimensions["C"].width or 0
+        w_short = _stored_width(ws, "A")
+        w_long = _stored_width(ws, "B")
+        w_med = _stored_width(ws, "C")
         # Short column should be narrow (content-fitted, not inflated to 25)
         assert w_short < 15, f"Short col width {w_short} should be < 15"
         # VeryLong column should be capped at ~25
-        assert w_long <= 26, f"VeryLong col width {w_long} should be <= 26"
+        assert 25 <= w_long < 26, f"VeryLong col width {w_long} should be <= 26"
         # Medium column should be content-fitted (< 25)
         assert w_med < 20, f"Medium col width {w_med} should be < 20"
         wb.close()
@@ -93,10 +102,10 @@ class TestColumnWidthCap:
         xlsxturbo.df_to_xlsx(df, tmp_xlsx, autofit=True, column_widths={"_all": 20})
         wb = load_workbook(tmp_xlsx)
         ws = active_ws(wb)
-        w_short = ws.column_dimensions["A"].width or 0
-        w_long = ws.column_dimensions["B"].width or 0
+        w_short = _stored_width(ws, "A")
+        w_long = _stored_width(ws, "B")
         assert w_short < 15, f"Short col width {w_short} should be < 15"
-        assert w_long <= 21, f"Long col width {w_long} should be <= 21"
+        assert 20 <= w_long < 21, f"Long col width {w_long} should be <= 21"
         wb.close()
 
     def test_empty_column_widths_does_not_suppress_autofit_per_sheet(self, tmp_xlsx: str) -> None:

@@ -138,7 +138,7 @@ Follow SemVer:
 ### 2. Update CHANGELOG.md
 
 Work in progress accumulates under a single `## [Unreleased]` heading. Releasing means
-renaming that heading to `## [X.Y.Z] - YYYY-MM-DD`, so the entry gains:
+renaming only the whole heading line (leave inline examples unchanged) to `## [X.Y.Z] - YYYY-MM-DD`, so the entry gains:
 
 - The version number
 - The date

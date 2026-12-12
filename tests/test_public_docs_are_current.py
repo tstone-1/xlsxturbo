@@ -76,30 +76,25 @@ class TestSecurityPolicyMatchesTheRelease:
         """
         major, minor, _ = _declared_version().split(".")
         line = f"{major}.{minor}.x"
-        assert line in SECURITY.read_text(encoding="utf-8"), (
-            f"SECURITY.md does not mention {line}, the line pyproject.toml declares. Its "
-            f"support table is describing versions that are no longer current."
-        )
+        statuses = [support for version, support in _support_rows() if version == line]
+        assert len(statuses) == 1, (line, statuses)
+        assert statuses[0].split()[:1] == ["yes"], (line, statuses)
 
     def test_no_superseded_major_is_still_claimed_as_supported(self) -> None:
-        """No pre-1.0 line is listed as supported.
+        """Check the pre-1.0 catch-all and any individually listed 0.x lines."""
+        old = [(v, status) for v, status in _support_rows() if v == "< 1.0" or v.startswith("0.")]
+        assert old
+        assert all(status.split()[:1] == ["no"] for _, status in old), old
 
-        The failure this catches is specific: a table row whose version column
-        is `0.x` and whose support column says yes. Mentioning old versions as
-        *unsupported* is exactly what the table is for, so the check reads the
-        support column rather than searching for version strings.
-        """
-        offenders: list[str] = []
-        for row in SECURITY.read_text(encoding="utf-8").splitlines():
-            if not row.strip().startswith("|"):
-                continue
-            cells = [cell.strip() for cell in row.strip().strip("|").split("|")]
-            if len(cells) < 2:
-                continue
-            version, support = cells[0], cells[1].lower()
-            if re.match(r"^0\.", version) and support.startswith("yes"):
-                offenders.append(row.strip())
-        assert not offenders, f"SECURITY.md still claims support for a 0.x line: {offenders}"
+
+def _support_rows() -> list[tuple[str, str]]:
+    """Read the two-column policy table, ignoring mentions in prose."""
+    return [
+        (version.strip(), support.strip().lower())
+        for version, support in re.findall(
+            r"^\|([^|\n]+)\|([^|\n]+)\|[ \t]*$", SECURITY.read_text(encoding="utf-8"), re.MULTILINE
+        )
+    ]
 
 
 def _xlsxturbo_version_fields() -> list[tuple[str, str, str]]:

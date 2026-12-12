@@ -242,7 +242,9 @@ serialised once every option has been applied. Two consequences:
 
 Because the staging file is created beside the destination, that directory must exist and
 be writable — a path into a directory that does not exist is a save failure, not a
-silently created tree. When an existing file is replaced, its permissions are preserved.
+silently created tree. On Unix, replacement tries to retain the existing file's read,
+write and execute bits. On Windows the new file inherits permissions from the folder.
+File-specific access rules can be lost. Use a directory with appropriate access restrictions.
 
 See [Compatibility and limitations](compatibility.md) for the full note on output safety.
 
