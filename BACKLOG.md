@@ -53,12 +53,67 @@ numbers refer to jmcnamara/rust_xlsxwriter, and the full account of each is in
     is missing. `dfs_to_xlsx` with several frames on a sheet was not tried; it needs the widest
     frame's column count beforehand.
 
+## Close the gap to rust_xlsxwriter 0.107.0
+
+Found on 2026-12-26 by comparing the crate's public methods with the names used in `src/`. The
+comparison matches names only, so a missing argument or enum value can still be hidden. Planned
+order; option names are proposals. Every item follows `dev-docs/adding-a-feature.md`, and what it
+writes is opened in Excel with `scripts/excel_open_check.ps1` before it counts as done.
+
+**Phase 1: small settings**
+
+- [ ] `calculation_mode` (workbook): `Workbook::set_calculation_mode`, automatic, manual or
+  automatic except data tables. Formula cells hold a cached 0 today, so manual mode would show 0
+  until F9. The docs have to say so, or it ships together with stored formula results.
+- [ ] `tab_ratio` (workbook): `Workbook::set_tab_ratio`, 0 to 100 percent.
+- [ ] `background_image` (sheet): `Worksheet::insert_background_image`, a path or bytes as in
+  `header_images`. Excel shows it on screen and does not print it.
+- [ ] Images placed in the cell: `Worksheet::embed_image` and `embed_image_with_format`, as a key
+  of `images`. The cell then holds the image, so it counts as a cell write (`cell_writes`, total
+  row, frame bounds). Position, size and `object_movement` keys have no meaning there.
+
+**Phase 2: filters**
+
+- [ ] `filters` (sheet, per column): `Worksheet::filter_column` with `FilterCondition`, either a
+  list of values (blanks included) or one or two comparisons joined by and/or. Needs the
+  autofilter range. The crate hides the rows that do not match by reading the cells it holds, so
+  constant memory needs its own check, and so do a table's own filter and `cells` that overwrite a
+  filtered value later. The list filter rescans per row (#227); measure it with many values.
+
+**Phase 3: charts**
+
+- [ ] Own text, formula or format per data label: `ChartSeries::set_custom_data_labels`.
+- [ ] Trendline label format: `ChartTrendline::set_label_format`.
+- [ ] Manual position of an axis title: `ChartAxis::set_label_layout`.
+- [ ] Chartsheets: `Workbook::add_chartsheet`, with `set_zoom_to_fit`, which has no effect on a
+  normal worksheet. The largest item: a chartsheet has no frame, so it needs a workbook-level
+  option and rules for sheet names, sheet order and which sheet is active.
+
+**Phase 4: formulas and tables**
+
+- [ ] Results for formulas: `Formula::set_result`. `formula_columns` cache `<v>0</v>` for every
+  formula, so pandas and openpyxl with `data_only=True` read 0, even for text, Boolean and error
+  results. The caller has to supply the results.
+- [ ] Calculated table columns: `TableColumn::set_formula`. `formula_columns` writes its formulas
+  beside the table today. The crate rewrites `@` through `escape_table_functions()`.
+
+**Phase 5: workbook look**
+
+- [ ] Default font, row height and column width: `Workbook::set_default_format`. It must run before
+  the first worksheet, takes only some column widths, and the crate's `autofit()` does not adapt to
+  the font; our capped autofit does not either.
+- [ ] Themes: `Workbook::use_excel_2023_theme` and `use_custom_theme`. A custom theme needs a
+  matching default format with `FontScheme::Body`, so it comes after the default format.
+
+**Decided otherwise**
+
+- Streaming to a file-like output has its own entry above, with three open questions.
+- Macros, form buttons and custom ribbon UI stay out: xlsxturbo writes no macros.
+- `TableColumn::set_format`, `TableColumn::set_header` and `Table::set_header_row(false)` stay out,
+  for the reasons in `dev-docs/upstream-rust-xlsxwriter.md`.
+
 ## Features not exposed yet
 
-- [ ] `formula_columns` cache `<v>0</v>` for every formula, so pandas and openpyxl with
-  `data_only=True` read 0, even for text, Boolean and error results. The crate can write a
-  result (`Formula::set_result`); an option for it would only help if the caller knows the
-  results, so it waits for a request.
 - [ ] Not possible today: workbook structure protection (the crate writes no
   `<workbookProtection>`).
 
