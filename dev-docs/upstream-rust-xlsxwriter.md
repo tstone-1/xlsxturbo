@@ -632,10 +632,12 @@ one a fix listed below. Excel 16.0.20625 on Windows gave the answers about behav
 - XlsxWriter #1244: no `_xlfn.` inside a quoted sheet name.
 - Not used here: streaming mode (#246) and the `log` feature.
 
-## In-cell images: two crate findings
+## In-cell images: crate findings
 
-Measured on 2026-12-26 against 0.107.0, for `place_in_cell` (`Worksheet::embed_image`). Neither
-is filed yet.
+Measured on 2026-12-26 against 0.107.0 and `main` at 57d33da, for `place_in_cell`
+(`Worksheet::embed_image`), each with a plain Rust program. Filed
+the same day as [#249](https://github.com/jmcnamara/rust_xlsxwriter/issues/249), [#250](https://github.com/jmcnamara/rust_xlsxwriter/issues/250) and
+[#251](https://github.com/jmcnamara/rust_xlsxwriter/issues/251), in this order. When one is fixed, remove its workaround.
 
 - **Excel refuses a workbook in which only some in-cell images have alt text.**
   `write_s` (`rich_value_structure.rs`) declares the `Text` key for every image as soon as one image of the workbook
@@ -649,7 +651,14 @@ is filed yet.
 - **The same picture is stored once, with the alt text and decorative flag of its first use.** The
   registry is keyed by the hash of the file contents alone, across all sheets, so a second use
   loses its own text without a message. `place_in_cell` refuses two different settings for one
-  picture.
+  picture. If only the second use has a text, Excel refuses the workbook as in the first finding.
+- **The link of an embedded image keeps the cell reference in the file name.** `Image::set_url`
+  marks the URL as an object link, so for an absolute file path the relationship target keeps the
+  whole URL. The image stores it as a cell link, which writes the reference as `location` too.
+  For `file:///C:/x/b.xlsx#Sheet1!A1` Excel reads the address `C:\x\b.xlsx#Sheet1!A1`. With
+  `https` the anchor is also stored twice, but Excel reads the right address; relative paths are
+  correct. Workaround: `place_in_cell` writes the link with `write_url_with_format` and embeds the
+  image over it without a URL. Pinned by `test_a_link_is_stored_like_a_cell_link`.
 
 ## Outline groups: two crate defects
 

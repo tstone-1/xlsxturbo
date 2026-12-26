@@ -8,8 +8,8 @@ use crate::types::{
     mapping_as_dict, pydict_to_hashmap, pytype_name,
     reject_unknown_keys as types_reject_unknown_keys, sequence_as_list, CellWrite, ChartConfig,
     CheckboxConfig, Comment, ConditionalFormatConfigs, CustomPropertyValue, DocumentProperties,
-    FreezePanes, HeaderFooter, Hyperlink, ImageConfig, MergedRange, OutlineGroup, PageSetup,
-    PageView, PivotTableConfig, PrintImage, RichTextSegment, SheetConfig, SheetProtection,
+    FreezePanes, HeaderFooter, Hyperlink, ImageConfig, ImageSource, MergedRange, OutlineGroup,
+    PageSetup, PageView, PivotTableConfig, RichTextSegment, SheetConfig, SheetProtection,
     SheetView, SheetVisibility, SparklineConfig, TableColumnTotal, TableOptions, TextboxConfig,
     TotalFunction, UnprotectedRange, UtcSecond, ValidationConfig, PRINT_SECTIONS,
 };
@@ -501,18 +501,12 @@ pub(crate) fn extract_calculation_mode(
     value: &Bound<'_, PyAny>,
 ) -> PyResult<rust_xlsxwriter::CalculationMode> {
     use rust_xlsxwriter::CalculationMode;
-    if !value.is_instance_of::<pyo3::types::PyString>() {
-        return Err(crate::errors::configuration_type(format!(
-            "calculation_mode must be a string, got {}",
-            pytype_name(value)
-        )));
-    }
     match option_text(value, "calculation_mode", "the mode")?.as_str() {
         "automatic" => Ok(CalculationMode::Automatic),
         "manual" => Ok(CalculationMode::Manual),
-        "automatic_except_tables" => Ok(CalculationMode::Partial),
+        "automatic_except_data_tables" => Ok(CalculationMode::Partial),
         other => Err(crate::errors::configuration(format!(
-            "calculation_mode must be 'automatic', 'manual' or 'automatic_except_tables', got '{other}'"
+            "calculation_mode must be 'automatic', 'manual' or 'automatic_except_data_tables', got '{other}'"
         ))),
     }
 }
@@ -2329,11 +2323,13 @@ fn page_setup_breaks(
 }
 
 /// An image given as a path or as the bytes of the file.
-fn image_source(source: &Bound<'_, PyAny>, context: &str, key: &str) -> PyResult<PrintImage> {
+fn image_source(source: &Bound<'_, PyAny>, context: &str, key: &str) -> PyResult<ImageSource> {
     if let Ok(data) = source.cast::<pyo3::types::PyBytes>() {
-        Ok(PrintImage::Data(data.as_bytes().to_vec()))
+        Ok(ImageSource::Data(data.as_bytes().to_vec()))
+    } else if let Ok(data) = source.cast::<pyo3::types::PyByteArray>() {
+        Ok(ImageSource::Data(data.to_vec()))
     } else if source.is_instance_of::<pyo3::types::PyString>() {
-        Ok(PrintImage::Path(option_text(source, context, key)?))
+        Ok(ImageSource::Path(option_text(source, context, key)?))
     } else {
         Err(crate::errors::configuration_type(format!(
             "{context}: '{key}' must be an image path (str) or bytes, got {}",
@@ -2346,7 +2342,7 @@ fn page_setup_images(
     dict: &Bound<'_, pyo3::types::PyDict>,
     context: &str,
     image_key: &str,
-) -> PyResult<[Option<PrintImage>; 3]> {
+) -> PyResult<[Option<ImageSource>; 3]> {
     let mut images = [None, None, None];
     if let Some(value) = page_setup_value(dict, image_key)? {
         let map = mapping_as_dict(&value)?.ok_or_else(|| {

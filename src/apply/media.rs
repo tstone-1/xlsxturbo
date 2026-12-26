@@ -4,16 +4,27 @@ use crate::parse::{
     parse_anchored_cell_ref, parse_cell_ref, parse_color_enum, parse_column_format,
     WithOptionContext,
 };
-use crate::types::{pytype_name, CheckboxConfig, ImageConfig, OptionMap, TextboxConfig};
+use crate::types::{
+    pytype_name, CheckboxConfig, ImageConfig, ImageSource, OptionMap, TextboxConfig,
+};
 use indexmap::IndexMap;
 use pyo3::prelude::*;
 use rust_xlsxwriter::{
-    Color, Image, ObjectMovement, Shape, ShapeFont, ShapeFormat, ShapeGradientFill,
+    Color, Format, Image, ObjectMovement, Shape, ShapeFont, ShapeFormat, ShapeGradientFill,
     ShapeGradientFillType, ShapeGradientStop, ShapeLine, ShapeLineDashType, ShapePatternFill,
     ShapePatternFillType, ShapeSolidFill, ShapeText, ShapeTextDirection,
-    ShapeTextHorizontalAlignment, ShapeTextVerticalAlignment, Url, Worksheet,
+    ShapeTextHorizontalAlignment, ShapeTextVerticalAlignment, Url, Worksheet, XlsxError,
 };
 use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
+
+/// Load an image given as a path or as bytes.
+pub(super) fn load_image(source: &ImageSource) -> Result<Image, XlsxError> {
+    match source {
+        ImageSource::Path(path) => Image::new(path),
+        ImageSource::Data(bytes) => Image::new_from_buffer(bytes),
+    }
+}
 
 /// Read `key` as one of the names in `table`, case-insensitively.
 fn choice<T: Clone>(
@@ -261,34 +272,53 @@ const FIT_TO_CELL_CONFLICTS: &[&str] = &[
     "keep_aspect_ratio",
 ];
 
-/// Keys that place, size or move a floating image, or that the file has no
-/// place for once the image is the value of a cell.
-const IN_CELL_CONFLICTS: &[&str] = &[
-    "fit_to_cell",
-    "x_offset",
-    "y_offset",
+/// Every key of an `images` entry. The first three keep their place: the
+/// unknown-key message lists them first.
+const IMAGE_KEYS: &[&str] = &[
     "scale_width",
     "scale_height",
+    "alt_text",
+    "data",
+    "x_offset",
+    "y_offset",
     "width",
     "height",
     "keep_aspect_ratio",
+    "fit_to_cell",
+    "url",
+    "tip",
+    "decorative",
     "object_movement",
+    "place_in_cell",
+    "format",
+];
+
+/// The keys an image in a cell takes. Every other key of [`IMAGE_KEYS`] places,
+/// sizes or moves a floating image, and is refused with `place_in_cell`.
+const IN_CELL_KEYS: &[&str] = &[
+    "data",
+    "alt_text",
+    "url",
+    "tip",
+    "decorative",
+    "place_in_cell",
+    "format",
 ];
 
 /// What the in-cell images of one workbook share.
 pub(crate) struct InCellImages {
-    /// The images placed so far, by their file contents: the option that placed
-    /// each, its alt text and its decorative flag.
+    /// The images placed so far, by the hash of their file contents: the option
+    /// that placed each, its alt text and its decorative flag.
     ///
     /// The writer stores each distinct picture once per workbook, together with
     /// the alt text and the flag of its first use, and drops those of every
-    /// later use without a message.
-    placed: HashMap<Vec<u8>, (String, Option<String>, bool)>,
+    /// later use without a message (rust_xlsxwriter #250).
+    placed: HashMap<u64, (String, Option<String>, bool)>,
     /// Whether any in-cell image of the workbook has an alt text.
     ///
     /// The writer then declares a text for every image but writes none for an
     /// image without one, and Excel refuses the workbook (rust_xlsxwriter
-    /// 0.107.0). Such an image gets [`NO_ALT_TEXT`].
+    /// #249). Such an image gets [`NO_ALT_TEXT`].
     any_alt_text: bool,
 }
 
@@ -324,16 +354,22 @@ fn place_in_cell(
     shared: &mut InCellImages,
 ) -> Result<(), String> {
     let context = view.context();
-    for key in IN_CELL_CONFLICTS {
+    for key in IMAGE_KEYS.iter().filter(|key| !IN_CELL_KEYS.contains(key)) {
         refuse_together(view, "place_in_cell", key)?;
     }
-    let bytes = match &config.path {
-        Some(path) => std::fs::read(path)
-            .map_err(|e| format!("{context}: Failed to load image '{path}': {e}"))?,
-        None => image_data(view)?,
+    let (bytes, source) = match &config.path {
+        Some(path) => {
+            let bytes = std::fs::read(path)
+                .map_err(|e| format!("{context}: Failed to load image '{path}': {e}"))?;
+            (bytes, format!("'{path}'"))
+        }
+        None => (image_data(view)?, "from 'data'".to_string()),
     };
     let mut image = Image::new_from_buffer(&bytes)
-        .map_err(|e| format!("{context}: Failed to load image: {e}"))?;
+        .map_err(|e| format!("{context}: Failed to load image {source}: {e}"))?;
+    let mut hasher = DefaultHasher::new();
+    bytes.hash(&mut hasher);
+    let content = hasher.finish();
     let alt = alt_text(view)?.filter(|text| !text.is_empty());
     if let Some(text) = alt
         .as_deref()
@@ -343,12 +379,7 @@ fn place_in_cell(
     }
     let decorative = view.bool("decorative")?.unwrap_or(false);
     image = image.set_decorative(decorative);
-    if let Some(link) = object_url(view)? {
-        image = image
-            .set_url(link)
-            .map_err(|e| format!("{context}: 'url': {e}"))?;
-    }
-    match shared.placed.get(&bytes) {
+    match shared.placed.get(&content) {
         Some((first, first_alt, first_decorative)) => {
             if (first_alt, *first_decorative) != (&alt, decorative) {
                 return Err(format!(
@@ -359,13 +390,22 @@ fn place_in_cell(
         }
         None => {
             let first = format!("{context} (sheet '{}')", worksheet.name());
-            shared.placed.insert(bytes, (first, alt, decorative));
+            shared.placed.insert(content, (first, alt, decorative));
         }
     }
-    let format = view
+    let mut format = view
         .dict("format")?
         .map(|format| parse_column_format(view.py(), &format, context))
         .transpose()?;
+    if let Some(link) = object_url(view)? {
+        // The link is written as a cell link, and the image then replaces the
+        // cell's text. `Image::set_url` prepares a link for a drawing, which
+        // keeps a `#Sheet1!A1` in the file name (rust_xlsxwriter #251).
+        let format = format.get_or_insert_with(|| Format::new().set_hyperlink());
+        worksheet
+            .write_url_with_format(row, col, link, format)
+            .map_err(|e| format!("{context}: 'url': {e}"))?;
+    }
     match &format {
         Some(format) => worksheet.embed_image_with_format(row, col, &image, format),
         None => worksheet.embed_image(row, col, &image),
@@ -381,26 +421,6 @@ pub(crate) fn apply_images(
     images: &IndexMap<String, ImageConfig>,
     shared: &mut InCellImages,
 ) -> Result<(), String> {
-    // The first three keep their place: the unknown-key message lists them first.
-    const IMAGE_KEYS: &[&str] = &[
-        "scale_width",
-        "scale_height",
-        "alt_text",
-        "data",
-        "x_offset",
-        "y_offset",
-        "width",
-        "height",
-        "keep_aspect_ratio",
-        "fit_to_cell",
-        "url",
-        "tip",
-        "decorative",
-        "object_movement",
-        "place_in_cell",
-        "format",
-    ];
-
     for (cell_ref, config) in images {
         let context = format!("images['{}']", cell_ref);
         let (row, col) = parse_cell_ref(cell_ref).in_option(&context)?;

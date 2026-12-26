@@ -129,7 +129,7 @@ class BinaryWriter(Protocol):
 OutputTarget = PathArg | BinaryWriter
 
 # When Excel recalculates the formulas; "tables" are its What-If data tables.
-CalculationMode = Literal["automatic", "manual", "automatic_except_tables"]
+CalculationMode = Literal["automatic", "manual", "automatic_except_data_tables"]
 DateOrder = Literal["auto", "mdy", "us", "dmy", "eu", "european"]
 ValidationType = Literal[
     "list",

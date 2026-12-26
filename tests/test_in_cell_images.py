@@ -15,6 +15,7 @@ from typing import Any
 import pandas as pd
 import pytest
 import xlsxturbo
+from openpyxl import load_workbook
 
 from tests.helpers import TINY_PNG_B64
 
@@ -97,6 +98,56 @@ class TestPlaceInCell:
         assert '<hyperlink ref="D2"' in _part(path, SHEET)
 
     @pytest.mark.parametrize(
+        "url",
+        [
+            "file:///C:/data/other.xlsx#Sheet1!A1",
+            "https://example.com/page#part",
+            "https://example.com/",
+            "internal:Sheet1!A1",
+        ],
+    )
+    def test_a_link_is_stored_like_a_cell_link(self, url: str, tmp_path: Path) -> None:
+        """The part after '#' is the location and stays out of the target.
+
+        rust_xlsxwriter 0.107.0 keeps it in both for `Image::set_url` (#251), and
+        Excel then reads a file named ``other.xlsx#Sheet1!A1`` (2026-12-26).
+        """
+
+        def link(path: Path) -> tuple[list[str], list[str]]:
+            rels = "xl/worksheets/_rels/sheet1.xml.rels"
+            targets = re.findall(r'hyperlink" Target="([^"]*)"', _part(path, rels) if rels in _members(path) else "")
+            return targets, re.findall(r'<hyperlink ref="D2"[^>]* location="([^"]*)"', _part(path, SHEET))
+
+        image = _write(tmp_path / "image.xlsx", images={"D2": _in_cell(url=url, tip="Go")})
+        cell = _write(tmp_path / "cell.xlsx", hyperlinks=[("D2", url)])
+        assert link(image) == link(cell)
+        assert link(image) != ([], [])
+        assert 'tooltip="Go"' in _part(image, SHEET)
+        assert re.search(r'<c r="D2" s="[1-9]\d*" t="e" vm="1">', _part(image, SHEET))
+        # The text of the replaced link cell must not stay in the file.
+        assert "example.com" not in _part(image, "xl/sharedStrings.xml")
+
+    def test_a_format_stays_beside_a_link(self, tmp_path: Path) -> None:
+        """The given format wins over the hyperlink style, as in a cell link."""
+        images = {"D2": _in_cell(url="https://example.com/", format={"align_horizontal": "center"})}
+        path = _write(tmp_path / "in.xlsx", images=images)
+        assert re.search(r'<c r="D2" s="[1-9]\d*" t="e" vm="1">', _part(path, SHEET))
+        assert 'horizontal="center"' in _part(path, "xl/styles.xml")
+        assert "<u/>" not in _part(path, "xl/styles.xml")
+
+    @pytest.mark.parametrize(("decorative", "flag"), [(True, "6"), (False, "5")])
+    def test_decorative_reaches_the_rich_value(self, decorative: bool, flag: str, tmp_path: Path) -> None:
+        """Excel stores 6 for a decorative picture and 5 for any other."""
+        path = _write(tmp_path / "in.xlsx", images={"D2": _in_cell(decorative=decorative)})
+        assert f"<v>0</v><v>{flag}</v></rv>" in _part(path, RICH_VALUES)
+
+    def test_what_readers_see(self, tmp_path: Path) -> None:
+        """The docs name both results: the error text and a missing value."""
+        path = _write(tmp_path / "in.xlsx", images={"B2": _in_cell()})
+        assert load_workbook(path)["Sheet1"]["B2"].value == "#VALUE!"
+        assert pd.isna(pd.read_excel(path)["Score"].iloc[0])
+
+    @pytest.mark.parametrize(
         ("key", "value"),
         [
             ("fit_to_cell", "stretch"),
@@ -129,6 +180,15 @@ class TestPlaceInCell:
         """The message holds the path."""
         with pytest.raises(xlsxturbo.XlsxTurboError, match=r"images\['D2'\].*missing\.png"):
             _write(tmp_path / "bad.xlsx", images={"D2": {"path": "missing.png", "place_in_cell": True}})
+
+    def test_a_file_that_is_no_image_is_named(self, tmp_path: Path) -> None:
+        """The message holds the path, or says that the bytes are wrong."""
+        source = tmp_path / "notes.txt"
+        source.write_text("no image")
+        with pytest.raises(xlsxturbo.XlsxTurboError, match=r"images\['D2'\].*notes\.txt"):
+            _write(tmp_path / "bad.xlsx", images={"D2": {"path": str(source), "place_in_cell": True}})
+        with pytest.raises(xlsxturbo.XlsxTurboError, match=r"images\['D2'\].*from 'data'"):
+            _write(tmp_path / "bad.xlsx", images={"D2": _in_cell(data=b"no image")})
 
 
 class TestCellWriteRules:
@@ -195,7 +255,7 @@ class TestOneRecordPerImage:
 class TestSomeImagesWithoutAltText:
     """Excel refuses a workbook in which only some rich values have the declared text.
 
-    rust_xlsxwriter 0.107.0 writes such a file, so an image without alt text gets
+    rust_xlsxwriter 0.107.0 writes such a file (#249), so an image without alt text gets
     a space beside one that has a text. Checked in Excel on 2026-12-26.
     """
 
@@ -204,10 +264,13 @@ class TestSomeImagesWithoutAltText:
         """How many values each stored image has."""
         return [record.count("<v>") for record in re.findall(r"<rv .*?</rv>", _part(path, RICH_VALUES))]
 
+    @pytest.mark.parametrize("without", [{}, {"alt_text": ""}, {"alt_text": None}])
     @pytest.mark.parametrize("text_on_first", [True, False])
-    def test_every_image_has_the_declared_values(self, text_on_first: bool, tmp_path: Path) -> None:
-        """The order of the two images does not matter."""
-        first, second = ({"alt_text": "Logo"}, {}) if text_on_first else ({}, {"alt_text": "Logo"})
+    def test_every_image_has_the_declared_values(
+        self, text_on_first: bool, without: dict[str, Any], tmp_path: Path
+    ) -> None:
+        """Neither the order of the images nor the way to give no text matters."""
+        first, second = ({"alt_text": "Logo"}, without) if text_on_first else (without, {"alt_text": "Logo"})
         images = {"D2": _in_cell(**first), "D3": _in_cell(data=OTHER_PNG, **second)}
         path = _write(tmp_path / "in.xlsx", images=images)
         assert self._values_per_image(path) == [3, 3]
@@ -237,7 +300,7 @@ class TestBackgroundImage:
         """Both sources put the file into the package and refer to it."""
         source = tmp_path / "paper.png"
         source.write_bytes(PNG)
-        for image in (PNG, str(source)):
+        for image in (PNG, bytearray(PNG), str(source)):
             path = _write(
                 tmp_path / "bg.xlsx", sheet_view={"background_image": image}, constant_memory=constant_memory
             )
@@ -273,7 +336,7 @@ class TestWorkbookSettings:
             ("automatic", '<calcPr calcId="124519" fullCalcOnLoad="1"/>'),
             (None, '<calcPr calcId="124519" fullCalcOnLoad="1"/>'),
             ("manual", '<calcPr calcId="124519" calcMode="manual" calcOnSave="0"/>'),
-            ("automatic_except_tables", '<calcPr calcId="124519" calcMode="autoNoTable" fullCalcOnLoad="1"/>'),
+            ("automatic_except_data_tables", '<calcPr calcId="124519" calcMode="autoNoTable" fullCalcOnLoad="1"/>'),
         ],
     )
     def test_calculation_mode(

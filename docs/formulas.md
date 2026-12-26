@@ -1,6 +1,7 @@
 # Formulas and defined names
 
-xlsxturbo writes formulas and Excel calculates them when the file opens. You can
+xlsxturbo writes formulas and Excel calculates them when the file opens (unless
+[`calculation_mode`](#calculation-mode) is `'manual'`). You can
 reference a cell that will be written later, including a cell on another sheet.
 
 ## Formula Columns
@@ -32,7 +33,8 @@ Formula columns appear after data columns (A=price, B=quantity, C=tax_rate, D=Su
 **Notes:**
 - `{row}` is replaced with the Excel row number (1-based, starting at 2 for data rows when header=True)
 - Each formula carries 0 as its cached result, and the workbook asks Excel to recalculate
-  everything when it opens, so Excel shows the real values. A program that reads cached
+  everything when it opens, so Excel shows the real values. With
+  [`calculation_mode='manual'`](#calculation-mode) it does so when the reader presses F9. A program that reads cached
   values instead of calculating, such as pandas or openpyxl with `data_only=True`, reads 0
   for every formula cell, including formulas that give text, `TRUE`/`FALSE` or an error.
 - Formula columns inherit header formatting if specified
@@ -130,7 +132,7 @@ Excel recalculates every formula when it opens the workbook and after each chang
 |---|---|
 | `'automatic'` | On opening and after every change (the default) |
 | `'manual'` | Only when the reader presses F9 |
-| `'automatic_except_tables'` | As `'automatic'`, but not the data tables of a What-If analysis |
+| `'automatic_except_data_tables'` | As `'automatic'`, but not the data tables of a What-If analysis |
 
 ```python
 import pandas as pd

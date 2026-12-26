@@ -229,7 +229,8 @@ xlsxturbo.df_to_xlsx(df, "report.xlsx",
 ```
 
 A total is a formula, and the file carries 0 as its cached result. Excel calculates it
-when it opens the workbook; a program that reads the cached values instead, such as
+when it opens the workbook, or when the reader presses F9 with
+[`calculation_mode='manual'`](formulas.md#calculation-mode); a program that reads the cached values instead, such as
 `pandas.read_excel` or openpyxl with `data_only=True`, sees 0.
 
 A `'sum'`, `'average'`, `'max'` or `'min'` total is in the unit of its column, so its cell

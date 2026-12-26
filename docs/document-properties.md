@@ -74,8 +74,8 @@ xlsxturbo.df_to_xlsx(df, "report.xlsx", read_only_recommended=True)
 
 ## Tab bar width
 
-`tab_ratio` sets how much of the window's width the sheet tabs take, in percent from 0 to
-100. The horizontal scroll bar takes the rest. Excel's default is 60; a higher value shows
+`tab_ratio` divides the space the sheet tabs share with the horizontal scroll bar. It is the
+share of the tabs in percent, from 0 to 100, and the scroll bar takes the rest. Excel's default is 60; a higher value shows
 more tabs of a workbook with many sheets. Like `read_only_recommended` it is an argument of
 `df_to_xlsx` and `dfs_to_xlsx` and applies to the whole workbook.
 

@@ -66,7 +66,8 @@ writes is opened in Excel with `scripts/excel_open_check.ps1` before it counts a
   list of values (blanks included) or one or two comparisons joined by and/or. Needs the
   autofilter range. The crate hides the rows that do not match by reading the cells it holds, so
   constant memory needs its own check, and so do a table's own filter and `cells` that overwrite a
-  filtered value later. The list filter rescans per row (#227); measure it with many values.
+  filtered value, or an image with `place_in_cell` that replaces it, later. The list filter
+  rescans per row (#227); measure it with many values.
 
 **Phase 3: charts**
 
@@ -81,7 +82,9 @@ writes is opened in Excel with `scripts/excel_open_check.ps1` before it counts a
 
 - [ ] Results for formulas: `Formula::set_result`. `formula_columns` cache `<v>0</v>` for every
   formula, so pandas and openpyxl with `data_only=True` read 0, even for text, Boolean and error
-  results. The caller has to supply the results.
+  results. The caller has to supply the results. The sentence that formulas show 0 in manual
+  mode then changes in `docs/formulas.md`, `docs/tables.md` and both `calculation_mode` docstrings
+  in `src/lib.rs` and `xlsxturbo.pyi`.
 - [ ] Calculated table columns: `TableColumn::set_formula`. `formula_columns` writes its formulas
   beside the table today. The crate rewrites `@` through `escape_table_functions()`.
 
@@ -89,7 +92,9 @@ writes is opened in Excel with `scripts/excel_open_check.ps1` before it counts a
 
 - [ ] Default font, row height and column width: `Workbook::set_default_format`. It must run before
   the first worksheet, takes only some column widths, and the crate's `autofit()` does not adapt to
-  the font; our capped autofit does not either.
+  the font; our capped autofit does not either. The workbook is created in two places, so this
+  needs one shared start step beside `finish_workbook`. Its row height overlaps
+  `sheet_view['default_row_height']`.
 - [ ] Themes: `Workbook::use_excel_2023_theme` and `use_custom_theme`. A custom theme needs a
   matching default format with `FontScheme::Body`, so it comes after the default format.
 
@@ -126,6 +131,3 @@ writes is opened in Excel with `scripts/excel_open_check.ps1` before it counts a
 - [ ] File the upstream findings that have no visible fault yet, once one is shown: the two
   silent sheet-state fixes, the unescaped alt texts of a table, a total label written beside a
   total function.
-- [ ] File the two in-cell image findings (`dev-docs/upstream-rust-xlsxwriter.md`, "In-cell
-  images"). The first has a visible fault: Excel refuses a workbook in which only some in-cell
-  images have alt text. Needs a plain Rust reproducer and the independent audit first.

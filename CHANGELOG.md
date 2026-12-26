@@ -14,8 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   show `#VALUE!`.
 - `background_image` in `sheet_view` shows a picture behind the cells on screen.
 - `calculation_mode` sets when Excel recalculates the formulas of the workbook:
-  `automatic`, `manual` or `automatic_except_tables`.
-- `tab_ratio` sets the width of the sheet tab bar in percent of the window.
+  `automatic`, `manual` or `automatic_except_data_tables`.
+- `tab_ratio` sets the width of the sheet tab bar in percent of the space it shares with the
+  horizontal scroll bar.
 
 ### Fixed
 

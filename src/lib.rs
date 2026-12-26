@@ -800,8 +800,8 @@ fn csv_to_xlsx(
 ///                      formula_columns, merged_ranges, hyperlinks, comments, validations,
 ///                      rich_text, images, checkboxes, textboxes, charts, sparklines, array_formulas, cells and table_options.
 ///                      Plain column_widths, header_format, header_formats, column_formats, pivot_tables,
-///                      page_setup, sheet_view, protection, properties, read_only_recommended, freeze_panes,
-///                      autofilter and tab_color remain supported.
+///                      page_setup, sheet_view, protection, freeze_panes, autofilter, tab_color and
+///                      every option of the whole workbook, such as properties, remain supported.
 ///     column_formats: Dict mapping column name patterns to format dicts (default: None)
 ///                     Supports wildcards: "prefix*", "*suffix", "*contains*", or exact match.
 ///                     Format options: bg_color, font_color, num_format, bold, italic, underline, border.
@@ -952,10 +952,11 @@ fn csv_to_xlsx(
 ///     read_only_recommended: Ask Excel to suggest opening the workbook read-only
 ///                            (default: False). This does not prevent editing.
 ///     calculation_mode: When Excel recalculates formulas: 'automatic' (the default),
-///                       'manual' or 'automatic_except_tables'. In manual mode
-///                       formulas show 0 until the reader presses F9.
-///     tab_ratio: Width of the sheet tab bar in percent of the window, 0 to 100
-///                (default: None, which is Excel's 60). The scroll bar takes the rest.
+///                       'manual' or 'automatic_except_data_tables' (the data tables of a
+///                       What-If analysis). In manual mode formulas show 0 until
+///                       the reader presses F9.
+///     tab_ratio: Width of the sheet tab bar in percent of the space it shares with
+///                the horizontal scroll bar, 0 to 100 (default: None, which is Excel's 60).
 ///     properties: Dict of document properties of the workbook, shown in Excel under
 ///                 File > Info (default: None). Keys: title, subject, author, manager,
 ///                 company, category, keywords, comments, status, hyperlink_base (str,
@@ -1349,8 +1350,8 @@ fn version() -> &'static str {
 ///                      formula_columns, merged_ranges, hyperlinks, comments, validations,
 ///                      rich_text, images, checkboxes, textboxes, charts, sparklines, array_formulas, cells and table_options.
 ///                      Plain column_widths, header_format, header_formats, column_formats, pivot_tables,
-///                      page_setup, sheet_view, protection, properties, read_only_recommended, freeze_panes,
-///                      autofilter and tab_color remain supported.
+///                      page_setup, sheet_view, protection, freeze_panes, autofilter, tab_color and
+///                      every option of the whole workbook, such as properties, remain supported.
 ///     column_formats: Dict mapping column name patterns to format dicts (default: None)
 ///                     Supports wildcards: "prefix*", "*suffix", "*contains*", or exact match.
 ///                     Format options: bg_color, font_color, num_format, bold, italic, underline, border.
@@ -1480,10 +1481,11 @@ fn version() -> &'static str {
 ///     read_only_recommended: Ask Excel to suggest opening the workbook read-only
 ///                            (default: False). This does not prevent editing.
 ///     calculation_mode: When Excel recalculates formulas: 'automatic' (the default),
-///                       'manual' or 'automatic_except_tables'. In manual mode
-///                       formulas show 0 until the reader presses F9.
-///     tab_ratio: Width of the sheet tab bar in percent of the window, 0 to 100
-///                (default: None, which is Excel's 60). The scroll bar takes the rest.
+///                       'manual' or 'automatic_except_data_tables' (the data tables of a
+///                       What-If analysis). In manual mode formulas show 0 until
+///                       the reader presses F9.
+///     tab_ratio: Width of the sheet tab bar in percent of the space it shares with
+///                the horizontal scroll bar, 0 to 100 (default: None, which is Excel's 60).
 ///     properties: Dict of document properties of the workbook, shown in Excel under
 ///                 File > Info (default: None). Keys: title, subject, author, manager,
 ///                 company, category, keywords, comments, status, hyperlink_base (str,

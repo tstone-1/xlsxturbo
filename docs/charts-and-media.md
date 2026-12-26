@@ -396,42 +396,6 @@ xlsxturbo.df_to_xlsx(df, "catalog.xlsx",
 - `place_in_cell` (bool): Make the image the value of the cell (below)
 - `format` (dict): Cell format, with the keys of `column_formats`; needs `place_in_cell`
 
-### Images as cell values
-
-By default an image floats over the sheet. With `place_in_cell=True` it is the value of
-its cell, like Excel's *Place in Cell*: it scales with the cell and is sorted and filtered
-together with its row.
-
-```python
-import xlsxturbo
-import pandas as pd
-
-df = pd.DataFrame({'Product': ['Widget A', 'Widget B'], 'Photo': [None, None]})
-
-xlsxturbo.df_to_xlsx(df, "catalog.xlsx",
-    row_heights={1: 60, 2: 60},
-    images={
-        'B2': {'path': 'images/widget_a.png', 'place_in_cell': True, 'alt_text': 'Widget A'},
-        'B3': {
-            'path': 'images/widget_b.png',
-            'place_in_cell': True,
-            'alt_text': 'Widget B',
-            'format': {'align_horizontal': 'center'},
-        },
-    },
-)
-```
-
-- It needs Excel 365 or another version that knows images in cells. Older versions, and
-  programs that read the cell such as pandas, see the error `#VALUE!`.
-- The image replaces what the frame wrote into the cell, its format included. Give the
-  format again with `format`.
-- The size, offset, `fit_to_cell` and `object_movement` keys are refused, because the cell
-  decides the size.
-- It cannot go into the header or the total row of an Excel table, or into an array range.
-- A workbook stores the same image once, with one `alt_text` and one `decorative` setting.
-  Two entries with the same image and different settings are refused.
-
 ```python
 import xlsxturbo
 import pandas as pd
@@ -464,11 +428,49 @@ xlsxturbo.df_to_xlsx(df, "catalog_links.xlsx",
 **Supported formats:** PNG, JPEG, GIF, BMP
 
 **Notes:**
-- Images are positioned at the specified cell (overlays any existing content)
+- Images float over the specified cell and its content
 - Image file must exist; non-existent files will raise an error
 - `fit_to_cell` uses the cell's size at the time the image is placed, which includes `column_widths`, `row_heights` and `autofit`
 - Works with both `df_to_xlsx` and `dfs_to_xlsx` (global or per-sheet)
 - Not available in constant memory mode
+
+### Images as cell values
+
+By default an image floats over the sheet. With `place_in_cell=True` it is the value of
+its cell, like Excel's *Place in Cell*: it scales with the cell and is sorted and filtered
+together with its row.
+
+```python
+import xlsxturbo
+import pandas as pd
+
+df = pd.DataFrame({'Product': ['Widget A', 'Widget B'], 'Photo': [None, None]})
+
+xlsxturbo.df_to_xlsx(df, "catalog.xlsx",
+    row_heights={1: 60, 2: 60},
+    images={
+        'B2': {'path': 'images/widget_a.png', 'place_in_cell': True, 'alt_text': 'Widget A'},
+        'B3': {
+            'path': 'images/widget_b.png',
+            'place_in_cell': True,
+            'alt_text': 'Widget B',
+            'format': {'align_horizontal': 'center'},
+        },
+    },
+)
+```
+
+- It needs Excel 365 or another version that knows images in cells. Older versions show the
+  error `#VALUE!`. openpyxl reads that text, and `pandas.read_excel` reads a missing value.
+- The image replaces what the frame or a merged range wrote into the cell, its format
+  included. Give the format again with `format`.
+- The size, offset, `fit_to_cell` and `object_movement` keys are refused, because the cell
+  decides the size.
+- It cannot go into the header or the total row of an Excel table, or into an array range.
+- A workbook stores the same image once, with one `alt_text` and one `decorative` setting.
+  Two entries with the same image and different settings are refused.
+- Give every image in a cell an `alt_text` or none of them. Once one has a text, the file
+  must hold one for each, and an image without is stored with a blank.
 
 ## Textboxes
 

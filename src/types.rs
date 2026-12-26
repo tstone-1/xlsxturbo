@@ -144,8 +144,9 @@ pub(crate) type SparklineConfig = HashMap<String, Py<PyAny>>;
 /// Type alias for pivot table config: location -> pivot table options dict
 pub(crate) type PivotTableConfig = HashMap<String, Py<PyAny>>;
 
+/// An image given as a path or as the bytes of the file.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum PrintImage {
+pub(crate) enum ImageSource {
     Path(String),
     Data(Vec<u8>),
 }
@@ -154,7 +155,7 @@ pub(crate) enum PrintImage {
 pub(crate) struct HeaderFooter {
     pub(crate) text: String,
     /// Left, centre, right, in Excel's section order.
-    pub(crate) images: [Option<PrintImage>; 3],
+    pub(crate) images: [Option<ImageSource>; 3],
 }
 
 pub(crate) const PRINT_SECTIONS: [&str; 3] = ["left", "center", "right"];
@@ -255,7 +256,7 @@ pub(crate) struct SheetView {
     pub(crate) default_row_height: Option<f64>,
     pub(crate) hide_unused_rows: Option<bool>,
     /// The picture tiled behind the cells on screen.
-    pub(crate) background_image: Option<PrintImage>,
+    pub(crate) background_image: Option<ImageSource>,
 }
 
 /// A declared array output rectangle; dynamic arrays may spill further in Excel.
