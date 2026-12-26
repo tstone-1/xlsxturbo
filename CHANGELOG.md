@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `filters` sets conditions on the autofilter: a list of values per column, one comparison, or
+  two joined by `and` or `or`. The rows they exclude are hidden in the file, the same rows
+  Excel hides when it applies the filter. Works with `constant_memory` too.
 - `place_in_cell` in an `images` entry makes the image the value of its cell, like Excel's
   "Place in Cell", with an optional cell `format`. It needs a current Excel; older versions
   show `#VALUE!`.

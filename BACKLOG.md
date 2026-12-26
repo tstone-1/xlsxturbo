@@ -60,14 +60,12 @@ comparison matches names only, so a missing argument or enum value can still be 
 order; option names are proposals. Every item follows `dev-docs/adding-a-feature.md`, and what it
 writes is opened in Excel with `scripts/excel_open_check.ps1` before it counts as done.
 
-**Phase 2: filters**
+**Found in phase 2**
 
-- [ ] `filters` (sheet, per column): `Worksheet::filter_column` with `FilterCondition`, either a
-  list of values (blanks included) or one or two comparisons joined by and/or. Needs the
-  autofilter range. The crate hides the rows that do not match by reading the cells it holds, so
-  constant memory needs its own check, and so do a table's own filter and `cells` that overwrite a
-  filtered value, or an image with `place_in_cell` that replaces it, later. The list filter
-  rescans per row (#227); measure it with many values.
+- [ ] A number below about 1e-240 or above about 1e253 makes a file that Excel does not open, because
+  the crate writes all its digits (`dev-docs/upstream-rust-xlsxwriter.md`, "Numbers with about 255
+  digits"). Filed upstream as #253; until it is fixed, decide between refusing such a number and
+  writing it as text.
 
 **Phase 3: charts**
 

@@ -370,6 +370,14 @@ def _check_ignore_errors(path: str, _factory: PathFactory) -> None:
         assert b'<ignoredError sqref="A2:A3" numberStoredAsText="1"/>' in zf.read("xl/worksheets/sheet1.xml")
 
 
+def _check_filters(path: str, _factory: PathFactory) -> None:
+    """The condition reaches the autofilter and the excluded rows are hidden."""
+    xlsxturbo.df_to_xlsx(_base_df(), path, autofilter=True, filters={"Name": ["Bob"]})
+    sheet = active_ws(load_workbook(path))
+    assert sheet.auto_filter.filterColumn[0].filters.filter == ["Bob"]
+    assert [row for row in range(1, 5) if sheet.row_dimensions[row].hidden] == [2, 4]
+
+
 def _check_column_groups(path: str, _factory: PathFactory) -> None:
     """The column group must reach the columns' outline level."""
     xlsxturbo.df_to_xlsx(_base_df(), path, column_groups=["B"])
@@ -440,6 +448,7 @@ COVERAGE: dict[str, Callable[[str, PathFactory], None]] = {
     "row_groups": _check_row_groups,
     "column_groups": _check_column_groups,
     "ignore_errors": _check_ignore_errors,
+    "filters": _check_filters,
 }
 
 

@@ -9,6 +9,7 @@ mod chart_ranges;
 mod charts;
 mod conditional_formats;
 mod dimensions;
+mod filters;
 mod formulas;
 mod media;
 mod outline;
@@ -29,6 +30,7 @@ pub(crate) use cells::{
 pub(crate) use charts::apply_charts;
 pub(crate) use conditional_formats::apply_conditional_formats;
 pub(crate) use dimensions::{apply_column_widths, apply_column_widths_with_autofit_cap};
+pub(crate) use filters::FrameFilters;
 pub(crate) use formulas::{apply_array_formulas, apply_formula_columns};
 pub(crate) use media::{apply_checkboxes, apply_images, apply_textboxes, InCellImages};
 pub(crate) use outline::{apply_column_groups, apply_row_groups};

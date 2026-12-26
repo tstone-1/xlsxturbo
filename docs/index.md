@@ -103,7 +103,7 @@ tool.
 - **Named tables** - set custom table names
 - **Custom row heights** - set specific heights per row
 - **Freeze panes** - freeze the header row, or freeze at any row and column
-- **Filter buttons without a table** - an autofilter on a plain range
+- **Filter buttons without a table** - an autofilter on a plain range, with filter conditions if you want them
 - **Sheet tab colours** - colour the tabs of a workbook by group
 - **Multi-sheet workbooks** - write multiple DataFrames to one file
 - **Per-sheet options** - override settings per sheet in multi-sheet workbooks

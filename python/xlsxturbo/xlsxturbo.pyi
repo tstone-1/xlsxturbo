@@ -38,6 +38,8 @@ from xlsxturbo.types import (
     ConditionalIcon as ConditionalIcon,
     DateOrder as DateOrder,
     DocumentProperties as DocumentProperties,
+    FilterCondition as FilterCondition,
+    FilterConditionPair as FilterConditionPair,
     HeaderFormat as HeaderFormat,
     HyperlinkOptions as HyperlinkOptions,
     IgnoreError as IgnoreError,
@@ -107,6 +109,8 @@ __all__ = [
     "DocumentProperties",
     "FileError",
     "FilePermissionError",
+    "FilterCondition",
+    "FilterConditionPair",
     "FrameOverlapError",
     "HeaderFormat",
     "HyperlinkOptions",
@@ -292,6 +296,13 @@ def df_to_xlsx(
     ignore_errors: Mapping[str, IgnoreError] | None = None,
     array_formulas: Mapping[str, str | ArrayFormulaOptions] | None = None,
     header_formats: Mapping[str, HeaderFormat] | None = None,
+    filters: (
+        Mapping[
+            str,
+            Sequence[str | int | float | bool | date | datetime | None] | FilterCondition | FilterConditionPair,
+        ]
+        | None
+    ) = None,
     calculation_mode: CalculationMode | None = None,
     tab_ratio: int | None = None,
 ) -> tuple[int, int]:
@@ -340,7 +351,7 @@ def df_to_xlsx(
             images, checkboxes, textboxes, charts, sparklines, array_formulas, cells and table_options.
             Plain column_widths,
             header_format, header_formats, column_formats, pivot_tables, page_setup, sheet_view,
-            protection, freeze_panes, autofilter, tab_color and every option of the whole
+            protection, freeze_panes, autofilter, filters, tab_color and every option of the whole
             workbook, such as properties, remain supported.
         column_formats: Dict mapping column name patterns to format options.
             Patterns: 'prefix*', '*suffix', '*contains*', or exact match.
@@ -424,7 +435,7 @@ def df_to_xlsx(
         autofilter: Put filter buttons on the header row of the written range, without
             making it an Excel table (default: False). The range is the header row and
             the data rows, formula columns included, and it follows ``startrow``. Only
-            the buttons are added; no rows are hidden. Raises ConfigurationError
+            the buttons are added; ``filters`` adds conditions. Raises ConfigurationError
             together with ``table_style`` (a table has its own filter) and with
             header=False.
         tab_color: Colour of the sheet tab: '#RRGGBB' or a named colour such as 'red'
@@ -551,6 +562,11 @@ def df_to_xlsx(
         array_formulas: Map output cells or ranges to formulas beginning with '=' or
             ArrayFormulaOptions. Set dynamic=True for spill formulas. Skipped in
             constant_memory mode. Example: {'D2:D4': '=A2:A4*B2:B4'}.
+        filters: Conditions on the autofilter, by exact column name (default: None). Needs
+            autofilter=True. A list shows the rows with one of its values, None standing
+            for blanks; a dict is one condition, or two under 'and' or 'or'. The rows
+            the conditions exclude are hidden in the file. Works with constant_memory.
+            Example: {'Region': ['East', None], 'Sales': {'criteria': '>=', 'value': 1000}}
         ignore_errors: Map non-overlapping cell references or ranges to IgnoreError
             values, e.g. {"A2:A20": "number_stored_as_text"}. Applies once per sheet,
             including in constant_memory mode.
@@ -618,6 +634,13 @@ def dfs_to_xlsx(
     ignore_errors: Mapping[str, IgnoreError] | None = None,
     array_formulas: Mapping[str, str | ArrayFormulaOptions] | None = None,
     header_formats: Mapping[str, HeaderFormat] | None = None,
+    filters: (
+        Mapping[
+            str,
+            Sequence[str | int | float | bool | date | datetime | None] | FilterCondition | FilterConditionPair,
+        ]
+        | None
+    ) = None,
     calculation_mode: CalculationMode | None = None,
     tab_ratio: int | None = None,
 ) -> list[tuple[int, int]]:
@@ -670,7 +693,7 @@ def dfs_to_xlsx(
             images, checkboxes, textboxes, charts, sparklines, array_formulas, cells and table_options.
             Plain column_widths,
             header_format, header_formats, column_formats, pivot_tables, page_setup, sheet_view,
-            protection, freeze_panes, autofilter, tab_color and every option of the whole
+            protection, freeze_panes, autofilter, filters, tab_color and every option of the whole
             workbook, such as properties, remain supported.
         column_formats: Dict mapping column name patterns to format options.
             Patterns: 'prefix*', '*suffix', '*contains*', or exact match.
@@ -734,7 +757,7 @@ def dfs_to_xlsx(
         autofilter: Put filter buttons on the header row of the written range, without
             making it an Excel table (default: False). The range is the header row and
             the data rows, formula columns included, and it follows ``startrow``. Only
-            the buttons are added; no rows are hidden. Raises ConfigurationError
+            the buttons are added; ``filters`` adds conditions. Raises ConfigurationError
             together with ``table_style`` (a table has its own filter) and with
             header=False.
         tab_color: Colour of the sheet tab: '#RRGGBB' or a named colour such as 'red'
@@ -859,6 +882,11 @@ def dfs_to_xlsx(
         array_formulas: Map output cells or ranges to formulas beginning with '=' or
             ArrayFormulaOptions. Set dynamic=True for spill formulas. Skipped in
             constant_memory mode. Example: {'D2:D4': '=A2:A4*B2:B4'}.
+        filters: Conditions on the autofilter, by exact column name (default: None). Needs
+            autofilter=True. A list shows the rows with one of its values, None standing
+            for blanks; a dict is one condition, or two under 'and' or 'or'. The rows
+            the conditions exclude are hidden in the file. Works with constant_memory.
+            Example: {'Region': ['East', None], 'Sales': {'criteria': '>=', 'value': 1000}}
         ignore_errors: Map non-overlapping cell references or ranges to IgnoreError
             values, e.g. {"A2:A20": "number_stored_as_text"}. Applies once per sheet,
             including in constant_memory mode.

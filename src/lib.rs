@@ -32,7 +32,7 @@ use convert::{
 use extract::{
     extract_array_formulas, extract_cells, extract_charts, extract_checkboxes,
     extract_column_formats, extract_column_groups, extract_column_widths, extract_comments,
-    extract_conditional_formats, extract_formula_columns, extract_header_format,
+    extract_conditional_formats, extract_filters, extract_formula_columns, extract_header_format,
     extract_header_formats, extract_hyperlinks, extract_ignore_errors, extract_images,
     extract_merged_ranges, extract_page_setup, extract_pivot_tables, extract_protection,
     extract_rich_text, extract_row_groups, extract_row_heights, extract_sheet_info,
@@ -352,6 +352,7 @@ struct RawOptions<'a, 'py> {
     ignore_errors: Option<&'a Bound<'py, PyAny>>,
     array_formulas: Option<&'a Bound<'py, PyAny>>,
     header_formats: Option<&'a Bound<'py, PyAny>>,
+    filters: Option<&'a Bound<'py, PyAny>>,
 }
 
 /// Extract and validate all optional write parameters from Python into typed Rust structs.
@@ -486,6 +487,10 @@ fn extract_options(raw: &RawOptions<'_, '_>, sheet: Option<&str>) -> PyResult<Ex
         ignore_errors: raw
             .ignore_errors
             .map(|v| require_dict(v, "ignore_errors").and_then(|d| extract_ignore_errors(&d)))
+            .transpose()?,
+        filters: raw
+            .filters
+            .map(|v| require_dict(v, "filters").and_then(|d| extract_filters(&d)))
             .transpose()?,
         column_groups: raw
             .column_groups
@@ -800,7 +805,7 @@ fn csv_to_xlsx(
 ///                      formula_columns, merged_ranges, hyperlinks, comments, validations,
 ///                      rich_text, images, checkboxes, textboxes, charts, sparklines, array_formulas, cells and table_options.
 ///                      Plain column_widths, header_format, header_formats, column_formats, pivot_tables,
-///                      page_setup, sheet_view, protection, freeze_panes, autofilter, tab_color and
+///                      page_setup, sheet_view, protection, freeze_panes, autofilter, filters, tab_color and
 ///                      every option of the whole workbook, such as properties, remain supported.
 ///     column_formats: Dict mapping column name patterns to format dicts (default: None)
 ///                     Supports wildcards: "prefix*", "*suffix", "*contains*", or exact match.
@@ -887,7 +892,7 @@ fn csv_to_xlsx(
 ///     autofilter: Put filter buttons on the header row of the written range, without
 ///                 making it an Excel table (default: False). The range is the header row
 ///                 and the data rows, formula columns included, and it follows startrow.
-///                 Only the buttons are added; no rows are hidden. Raises
+///                 Only the buttons are added; filters adds conditions. Raises
 ///                 ConfigurationError together with table_style (a table has its own
 ///                 filter) and with header=False.
 ///     tab_color: Colour of the sheet tab: "#RRGGBB" or a named colour such as "red"
@@ -1015,6 +1020,12 @@ fn csv_to_xlsx(
 ///     array_formulas: Output cells or ranges mapped to formulas starting with "="
 ///                     or ArrayFormulaOptions. Set dynamic=True for spill formulas.
 ///                     Example: {"D2:D4": "=A2:A4*B2:B4"}. Skipped in constant_memory.
+///     filters: Conditions on the autofilter, by exact column name (default: None).
+///              Needs autofilter=True. A list shows the rows with one of its values,
+///              None standing for blanks; a dict is one condition, or two under
+///              "and" or "or". The rows the conditions exclude are hidden in the
+///              file. Works with constant_memory.
+///              Example: {"Region": ["East", None], "Sales": {"criteria": ">=", "value": 1000}}
 ///     ignore_errors: Map non-overlapping cell references or ranges to Excel warnings
 ///                    to suppress, e.g. {"A2:A20": "number_stored_as_text"}. Applies
 ///                    once per sheet, including in constant_memory mode.
@@ -1095,6 +1106,7 @@ fn csv_to_xlsx(
     ignore_errors = None,
     array_formulas = None,
     header_formats = None,
+    filters = None,
     calculation_mode = None,
     tab_ratio = None,
 ))]
@@ -1144,6 +1156,7 @@ fn df_to_xlsx<'py>(
     ignore_errors: Option<&Bound<'py, PyAny>>,
     array_formulas: Option<&Bound<'py, PyAny>>,
     header_formats: Option<&Bound<'py, PyAny>>,
+    filters: Option<&Bound<'py, PyAny>>,
     calculation_mode: Option<&Bound<'py, PyAny>>,
     tab_ratio: Option<&Bound<'py, PyAny>>,
 ) -> PyResult<(u32, u16)> {
@@ -1186,6 +1199,7 @@ fn df_to_xlsx<'py>(
             ignore_errors,
             array_formulas,
             header_formats,
+            filters,
         },
         Some(sheet_name),
     )?;
@@ -1306,7 +1320,7 @@ fn version() -> &'static str {
 ///             comments, validations, rich_text, images, checkboxes, textboxes, charts,
 ///             sparklines, pivot_tables, cells, startrow, page_setup, sheet_view,
 ///             protection, table_options, row_groups, column_groups, ignore_errors, array_formulas,
-///             header_formats
+///             header_formats, filters
 ///     output_path: Path for the output XLSX file, or a binary file-like
 ///         object (io.BytesIO, a file opened 'wb') to write the workbook into
 ///     header: Include column names as header row (default: True)
@@ -1350,7 +1364,7 @@ fn version() -> &'static str {
 ///                      formula_columns, merged_ranges, hyperlinks, comments, validations,
 ///                      rich_text, images, checkboxes, textboxes, charts, sparklines, array_formulas, cells and table_options.
 ///                      Plain column_widths, header_format, header_formats, column_formats, pivot_tables,
-///                      page_setup, sheet_view, protection, freeze_panes, autofilter, tab_color and
+///                      page_setup, sheet_view, protection, freeze_panes, autofilter, filters, tab_color and
 ///                      every option of the whole workbook, such as properties, remain supported.
 ///     column_formats: Dict mapping column name patterns to format dicts (default: None)
 ///                     Supports wildcards: "prefix*", "*suffix", "*contains*", or exact match.
@@ -1417,7 +1431,7 @@ fn version() -> &'static str {
 ///     autofilter: Put filter buttons on the header row of the written range, without
 ///                 making it an Excel table (default: False). The range is the header row
 ///                 and the data rows, formula columns included, and it follows startrow.
-///                 Only the buttons are added; no rows are hidden. Raises
+///                 Only the buttons are added; filters adds conditions. Raises
 ///                 ConfigurationError together with table_style (a table has its own
 ///                 filter) and with header=False.
 ///     tab_color: Colour of the sheet tab: "#RRGGBB" or a named colour such as "red"
@@ -1544,6 +1558,12 @@ fn version() -> &'static str {
 ///     array_formulas: Output cells or ranges mapped to formulas starting with "="
 ///                     or ArrayFormulaOptions. Set dynamic=True for spill formulas.
 ///                     Example: {"D2:D4": "=A2:A4*B2:B4"}. Skipped in constant_memory.
+///     filters: Conditions on the autofilter, by exact column name (default: None).
+///              Needs autofilter=True. A list shows the rows with one of its values,
+///              None standing for blanks; a dict is one condition, or two under
+///              "and" or "or". The rows the conditions exclude are hidden in the
+///              file. Works with constant_memory.
+///              Example: {"Region": ["East", None], "Sales": {"criteria": ">=", "value": 1000}}
 ///     ignore_errors: Map non-overlapping cell references or ranges to Excel warnings
 ///                    to suppress, e.g. {"A2:A20": "number_stored_as_text"}. Applies
 ///                    once per sheet, including in constant_memory mode.
@@ -1626,6 +1646,7 @@ fn version() -> &'static str {
     ignore_errors = None,
     array_formulas = None,
     header_formats = None,
+    filters = None,
     calculation_mode = None,
     tab_ratio = None,
 ))]
@@ -1674,6 +1695,7 @@ fn dfs_to_xlsx<'py>(
     ignore_errors: Option<&Bound<'py, PyAny>>,
     array_formulas: Option<&Bound<'py, PyAny>>,
     header_formats: Option<&Bound<'py, PyAny>>,
+    filters: Option<&Bound<'py, PyAny>>,
     calculation_mode: Option<&Bound<'py, PyAny>>,
     tab_ratio: Option<&Bound<'py, PyAny>>,
 ) -> PyResult<Vec<(u32, u16)>> {
@@ -1724,6 +1746,7 @@ fn dfs_to_xlsx<'py>(
             ignore_errors,
             array_formulas,
             header_formats,
+            filters,
         },
         None,
     )?;
@@ -1906,6 +1929,7 @@ fn dfs_to_xlsx<'py>(
             o.table_options
                 .is_some_and(types::TableOptions::has_total_row)
                 || o.array_formulas.is_some_and(|m| !m.is_empty())
+                || o.has_filters()
         })
     {
         for (entry, options) in entries.iter().zip(&effective) {

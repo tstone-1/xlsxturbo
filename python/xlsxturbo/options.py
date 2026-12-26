@@ -74,6 +74,8 @@ from xlsxturbo.types import (
     CommentOptions,
     ConditionalFormat,
     DocumentProperties,
+    FilterCondition,
+    FilterConditionPair,
     HeaderFormat,
     HyperlinkOptions,
     IgnoreError,
@@ -245,6 +247,15 @@ class ExportOptions:
     read_only_recommended: bool = _UNSET
     calculation_mode: CalculationMode | None = _UNSET
     tab_ratio: int | None = _UNSET
+
+    # A new field goes at the end, so that a call with positional values keeps its meaning.
+    filters: (
+        Mapping[
+            str,
+            Sequence[str | int | float | bool | date | datetime | None] | FilterCondition | FilterConditionPair,
+        ]
+        | None
+    ) = _UNSET
 
     def __repr__(self) -> str:
         """The dataclass repr, with the passwords inside ``protection`` shown as ``'***'``.

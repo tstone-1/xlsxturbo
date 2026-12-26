@@ -111,6 +111,7 @@ class TestGeneratorParsers:
             "column_formats",
             "column_groups",
             "column_widths",
+            "filters",
             "header_format",
             "header_formats",
             "ignore_errors",

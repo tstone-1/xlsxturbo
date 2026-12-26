@@ -74,6 +74,8 @@ __all__ = [
     "ConditionalIcon",
     "DateOrder",
     "DocumentProperties",
+    "FilterCondition",
+    "FilterConditionPair",
     "HeaderFormat",
     "HyperlinkOptions",
     "IgnoreError",
@@ -1313,6 +1315,36 @@ class TableOptions(TypedDict, total=False):
     alt_text_title: str  # Title of the alternative text, 1 to 255 characters (an emoji counts as two)
 
 
+class _FilterConditionRequired(TypedDict):
+    """The key every filter condition needs."""
+
+    criteria: str  # 'equal_to' or '==', 'greater_than' or '>', 'containing', 'blanks', ...
+
+
+class FilterCondition(_FilterConditionRequired, total=False):
+    """One condition of a column in `filters`. 'criteria' is required.
+
+    The criteria have the names of the conditional formats: 'equal_to',
+    'not_equal_to', 'greater_than', 'less_than', 'greater_than_or_equal_to',
+    'less_than_or_equal_to' (or '==', '!=', '>', '<', '>=', '<='),
+    'containing', 'not_containing', 'begins_with', 'not_begins_with',
+    'ends_with', 'not_ends_with', 'blanks' and 'no_blanks'.
+    """
+
+    value: str | int | float | bool | date | datetime  # Every criteria but 'blanks' and 'no_blanks' needs it
+
+
+# Two conditions on one column, under exactly one of the two keys.
+FilterConditionPair = TypedDict(
+    "FilterConditionPair",
+    {
+        "and": Sequence[FilterCondition],  # Two conditions that both have to hold
+        "or": Sequence[FilterCondition],  # Two conditions of which one has to hold
+    },
+    total=False,
+)
+
+
 class SheetOptions(TypedDict, total=False):
     """Per-sheet options for dfs_to_xlsx. All fields are optional.
 
@@ -1320,11 +1352,10 @@ class SheetOptions(TypedDict, total=False):
     column_formats, conditional_formats, formula_columns, array_formulas, merged_ranges,
     hyperlinks, comments, validations, rich_text, images, checkboxes,
     textboxes, charts, sparklines, pivot_tables, cells, page_setup,
-    sheet_view, protection, table_options, row_groups, column_groups, ignore_errors): passing an explicitly
-    empty dict/list for a sheet
-    disables that global default for that sheet rather than falling back to
-    it; ``protection=False`` does the same. Omitting the key entirely (or passing None) still falls back to the
-    global default as before.
+    sheet_view, protection, table_options, row_groups, column_groups, ignore_errors, filters):
+    passing an explicitly empty dict/list for a sheet disables that global default for that sheet
+    rather than falling back to it; ``protection=False`` does the same. Omitting the key entirely
+    (or passing None) still falls back to the global default as before.
 
     A per-sheet `column_widths` dict combined with `autofit=True` (global or
     per-sheet) no longer suppresses autofit: explicit widths win for the
@@ -1340,6 +1371,14 @@ class SheetOptions(TypedDict, total=False):
     table_style: str | None
     freeze_panes: bool | tuple[int, int] | None  # True: below the header; (row, col): at that cell
     autofilter: bool | None  # Filter buttons on the header row, without a table
+    # Column name -> values to show, one condition, or two joined by 'and' or 'or'
+    filters: (
+        Mapping[
+            str,
+            Sequence[str | int | float | bool | date | datetime | None] | FilterCondition | FilterConditionPair,
+        ]
+        | None
+    )
     tab_color: str | None  # '#RRGGBB' or a named colour; None removes a workbook-wide colour
     startrow: int | None  # Zero-based sheet row of the header; rows above stay free
     # Keys: int index or '_all'. Three mappings, because a mapping is invariant in its key

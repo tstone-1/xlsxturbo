@@ -68,6 +68,7 @@ Available per-sheet options:
 - `table_style` (str|None): Excel table style or None to disable
 - `freeze_panes` (bool or (row, col)): Freeze the header row, or freeze at a chosen cell
 - `autofilter` (bool): Filter buttons on the header row, without a table
+- `filters` (dict): Conditions on the autofilter (column name -> values or condition); `{}` switches a workbook-wide value off (see [Filter conditions](dataframe-export.md#filter-conditions))
 - `tab_color` (str|None): Sheet tab colour, or None to remove the workbook-wide colour
 - `startrow` (int): Zero-based row of the header
 - `column_widths` (dict): Custom column widths
@@ -141,7 +142,7 @@ Which entry an option belongs to depends on what the option describes:
 
 | The option describes | Options | Rule |
 |---|---|---|
-| The frame | `header`, `table_style`, `table_name`, `table_options`, `autofilter`, `startrow`, `header_format`, `header_formats`, `column_formats`, `conditional_formats`, `formula_columns`, `validations` | Each entry has its own. A keyword argument is the default for every frame |
+| The frame | `header`, `table_style`, `table_name`, `table_options`, `autofilter`, `filters`, `startrow`, `header_format`, `header_formats`, `column_formats`, `conditional_formats`, `formula_columns`, `validations` | Each entry has its own. A keyword argument is the default for every frame |
 | The whole sheet | `autofit`, `freeze_panes`, `tab_color`, `column_widths`, `row_heights`, `page_setup`, `sheet_view`, `protection`, `row_groups`, `column_groups`, `ignore_errors` | The first entry for the sheet sets them. A later entry that sets one raises `ConfigurationError` |
 | A cell reference | `array_formulas`, `cells`, `merged_ranges`, `hyperlinks`, `comments`, `rich_text`, `images`, `checkboxes`, `textboxes`, `charts`, `sparklines`, `pivot_tables` | Each entry applies what its own options dict gives. A keyword argument is applied once per sheet |
 

@@ -85,7 +85,6 @@ impl NaiveDate {
     }
 
     /// Year, month and day of this date.
-    #[cfg(test)]
     pub(crate) fn ymd(self) -> (i32, u32, u32) {
         // The inverse of `unix_days_unchecked`.
         let days = self.unix_days + 719_468;
@@ -108,7 +107,6 @@ impl NaiveDate {
     }
 
     /// This date as `YYYY-MM-DD`.
-    #[cfg(test)]
     pub(crate) fn iso(self) -> String {
         let (year, month, day) = self.ymd();
         format!("{year:04}-{month:02}-{day:02}")

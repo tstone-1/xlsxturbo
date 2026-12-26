@@ -135,7 +135,7 @@ pub(crate) fn apply_cells(
                 .as_ref()
                 .map(|format| merge_format_dicts(py, None, format))
                 .unwrap_or_default();
-            base.written = written;
+            base.written = written.written_as();
         }
     }
     Ok(())
@@ -162,13 +162,21 @@ pub(crate) struct CellWriteSpan<'a> {
     pub(crate) first_row: u32,
     pub(crate) first_col: u16,
     pub(crate) last_row: u32,
-    pub(super) last_col: u16,
+    pub(crate) last_col: u16,
     value: HeaderValue<'a>,
 }
 
 impl CellWriteSpan<'_> {
     pub(crate) fn is_array(&self) -> bool {
         matches!(self.value, HeaderValue::Array)
+    }
+
+    /// Whether this can change what a filter condition sees in the cell: its
+    /// content, or the number format that decides the text it shows.
+    pub(crate) fn changes_shown_text(&self) -> bool {
+        self.changes_content()
+            || matches!(self.value, HeaderValue::Cell(cell)
+                if cell.format.as_ref().is_some_and(|f| f.contains_key("num_format")))
     }
 
     /// Whether this replaces what the cell holds. A `cells` entry without a

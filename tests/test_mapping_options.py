@@ -253,14 +253,18 @@ class TestMappingsAtRuntime:
         """
         values = _dict_valued_samples()
         assert "pivot_tables" in values
-        # The sample is an empty dict, which writes nothing to compare.
+        # These two samples are empty dicts, which write nothing to compare.
         png = tmp_path / "pixel.png"
         png.write_bytes(base64.b64decode(TINY_PNG_B64))
         values["images"] = {"P2": str(png)}
+        values["filters"] = {"Name": ["Bob"]}
 
         # An option that configures something another option creates is written
         # beside it, and compared with a baseline that has it too.
-        companions: dict[str, dict[str, Any]] = {"table_options": {"table_style": "Medium2"}}
+        companions: dict[str, dict[str, Any]] = {
+            "table_options": {"table_style": "Medium2"},
+            "filters": {"autofilter": True},
+        }
         for option, value in values.items():
             companion = companions.get(option, {})
             baseline = tmp_path / f"{option}-none.xlsx"

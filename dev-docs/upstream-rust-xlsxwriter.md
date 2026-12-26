@@ -660,6 +660,74 @@ the same day as [#249](https://github.com/jmcnamara/rust_xlsxwriter/issues/249),
   correct. Workaround: `place_in_cell` writes the link with `write_url_with_format` and embeds the
   image over it without a URL. Pinned by `test_a_link_is_stored_like_a_cell_link`.
 
+## Filter conditions: the crate hides other rows than Excel
+
+Measured on 2026-12-26 against `main` at 57d33da (0.107.0), Excel 16.0 build 20729. A file with a
+filter condition also has to mark the hidden rows, and Excel does not filter again when it opens
+the file. `Worksheet::filter_column` marks them by its own comparison. 31 conditions were each put
+on a column with 17 kinds of cell; Excel then applied the same filter again
+(`AutoFilter.ApplyFilter`). The shown rows agreed in 4 of the 31. Filed as
+[#252](https://github.com/jmcnamara/rust_xlsxwriter/issues/252).
+
+| Condition | The crate shows | Excel shows |
+|---|---|---|
+| `> 5` | text as well as larger numbers | larger numbers and dates |
+| `<> 5`, `<> East`, does not contain | no blank cell; for a text condition no number either | every cell that differs, blanks included |
+| not blank | text, dates, Booleans, formulas, but no number | every cell with a value |
+| a date comparison | text, but no date | dates |
+| list or `=` with `TRUE` | nothing | the TRUE cells |
+| any condition on a formula | no formula cell, except for not blank | the formula's result decides |
+
+So `src/apply/filters.rs` turns the crate's hiding off (`filter_automatic_off`) and decides each
+row while it is written, where the value and its type are known. That works for constant memory as
+long as the row is hidden before the next one flushes it, and needs no second pass (#227).
+
+**Excel's rules, as measured.**
+
+Excel 16.0 applied 1,523 filters again to a column with every kind of cell (six workbooks), and the
+rows it hid are the ones xlsxturbo hides. `tests/test_filters.py` keeps 48 of the cases and has Excel
+apply them again with `XLSXTURBO_EXCEL=1`.
+
+- **A list and `=` compare the text a cell shows.** Spaces around it do not count, only ASCII
+  ones; case does not count; composed and decomposed letters are equal, and so are a ligature and its
+  letters (`ß` and `ss`, `æ` and `ae`, `ﬁ` and `fi`). A soft hyphen and U+200D are ignored, but between
+  a letter and its accent they still keep the cell from matching the composed letter. An
+  unformatted number shows in the `General` form of at most 11 characters, whatever the column width.
+  A list value that has outer spaces itself matches nothing, so it is written trimmed. Wildcards are
+  plain characters in a list. In an `=` beside a second condition `~~` matches nothing, so a text with
+  `~` is refused there.
+- **`<>` compares the value**: numbers and dates at 15 significant digits, Booleans with Booleans,
+  text without case. Cells of another kind and blanks are shown; the text `5` is not hidden by
+  `<> 5`. Excel reads the text after `<>` as a typed value where it can (`5%`, `1/2/2026`, `-`,
+  `#N/A`), and then shows the cells that hold that text, so such a text is refused.
+- **`>`, `<`, `>=` and `<=` see numbers and dates only**, at 15 significant digits.
+- **Contains, begins and ends see text only.** `*`, `?` and `~` need a `~` in front. Outer spaces of
+  the cell do not count, those of the value do: `begins_with` ` East` finds nothing.
+- **Blank** is an empty cell, a text of ASCII spaces, or a value whose number format shows nothing.
+- A datetime shows whole seconds: Excel adds 0.5/86400 to the serial number and cuts. That gave the
+  right second for 2,000 of 2,000 datetimes; every other order of the steps got 195 or more wrong.
+- Case folding is upper case, then lower case, per character. The letters
+  `ı ſ µ ϐ ϑ ϕ ϖ ϰ ϱ ẛ` keep themselves.
+- Excel does not open a file with a filter text longer than 255 UTF-16 units, wildcards included.
+- A number format in a conditional format does not change what the filter compares.
+- Under a decimal comma a list with `7.5` no longer finds the number, because the cell shows `7,5`.
+  Comparisons are not affected.
+- Applying the filter again shows a row that was hidden in another way, if it passes.
+
+What depends on a number format of the caller's is refused instead of computed: rendering number
+formats here would be a second implementation of Excel's.
+
+## Numbers with about 255 digits: Excel does not open the file
+
+Measured 2026-12-26 with 0.107.0 and Excel 16.0. The crate writes a number with every digit
+(`Display`), so `1e300` becomes a `<v>` of 301 characters. Excel refuses the whole file when that
+text is about 255 characters long: 1e250 and 1.5e-250 (253 characters) open; 1e254, 1e-253 (255
+characters), 1.2345678901234567e-240 (258), 1e300, 1e-300 and the largest double do not. Filed as
+[#253](https://github.com/jmcnamara/rust_xlsxwriter/issues/253). The crate's `ryu` and `zmij` features write the short form, but
+also `5.0` for 5, so neither is switched on. A filter condition is not affected: one with the 301
+digits of 1e300 opens. `number_condition` writes the scientific form there all the same, as Excel
+does for a number of this size. What to do about cells is in `BACKLOG.md`.
+
 ## Outline groups: two crate defects
 
 Measured 2026-12-11; neither changes what Excel shows.

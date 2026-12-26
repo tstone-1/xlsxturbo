@@ -88,12 +88,75 @@ xlsxturbo.df_to_xlsx(df, "list.xlsx", autofilter=True)
 
 - The filter covers the header row and the data rows, `formula_columns` included, and it
   follows `startrow`. A frame without rows gets the buttons on the header row alone.
-- Only the buttons are added. No filter condition is set and no row is hidden.
+- Only the buttons are added. To set conditions as well, use [`filters`](#filter-conditions).
 - `autofilter=True` with a `table_style` raises `ConfigurationError`, because a table
   has its own filter. So does `autofilter=True` with `header=False`: the first data row
   would carry the buttons and drop out of the filter.
 
 For filter buttons with banded rows and a named range, use an [Excel table](tables.md).
+
+## Filter conditions
+
+`filters` sets conditions on the filter buttons, and the rows they exclude are hidden when
+the file opens. It needs `autofilter=True`. The keys are exact column names:
+
+```python
+import pandas as pd
+import xlsxturbo
+
+orders = pd.DataFrame({
+    "Region": ["East", "West", None, "East"],
+    "Item": ["Desk", "Lamp", "Desk pad", "Chair"],
+    "Sales": [1200, 3000, 50, 10],
+})
+
+xlsxturbo.df_to_xlsx(
+    orders,
+    "orders.xlsx",
+    autofilter=True,
+    filters={
+        "Region": ["East", None],                         # one of these values; None: blanks
+        "Item": {"criteria": "begins_with", "value": "desk"},
+        "Sales": {"and": [
+            {"criteria": ">=", "value": 50},
+            {"criteria": "<", "value": 2000},
+        ]},
+    },
+)
+```
+
+A row has to pass the condition of every column named. A column takes one of these:
+
+- a list of values to show, as ticked in Excel's filter menu. `None` and `NaN` stand for
+  blanks;
+- one condition, `{"criteria": ..., "value": ...}`;
+- two conditions under `"and"` or `"or"`. Excel joins no more than two.
+
+| `criteria` | Compares |
+|---|---|
+| `equal_to` or `==` | The text the cell shows, as a list does |
+| `not_equal_to` or `!=` | The value. Cells of another kind and blanks are shown |
+| `greater_than`, `less_than`, `greater_than_or_equal_to`, `less_than_or_equal_to`, or `>`, `<`, `>=`, `<=` | Numbers and dates. Text never matches, not even `"5"` |
+| `containing`, `begins_with`, `ends_with`, and each with `not_` in front | Text. A number contains nothing, so the `not_` forms show it |
+| `blanks`, `no_blanks` | Without a `value`. A text of spaces counts as blank |
+
+Upper and lower case are the same, and spaces around the text of a cell do not count. `*`, `?`
+and `~` in a value stand for themselves.
+
+- A list and `==` go by the text a cell shows, so `5` also finds the text `"5"`. In a column
+  with a `num_format` that text is not known here, and a number or date there raises
+  `ConfigurationError`. Compare with `>=` and `<=` under `"and"` instead.
+- Do the same for a number with decimals if the file goes to readers whose Excel shows a
+  decimal comma. The file opens correctly for them, but a list with `7.5` finds no `7,5` when
+  they apply the filter again.
+- The filter is decided from the frame. A column from `formula_columns` cannot be filtered,
+  and an option that writes into a filtered cell, such as `cells`, raises
+  `ConfigurationError`.
+- A row you hide in another way, such as a collapsed row group, is shown again when Excel
+  applies the filter and the row passes.
+- An Excel chart leaves out hidden rows. Set `show_hidden_data` on the chart to keep them.
+- `filters` also works with `constant_memory=True`. In `dfs_to_xlsx` it belongs to the frame,
+  and `{}` switches a workbook-wide one off for one sheet.
 
 ## Sheet tab colour
 
@@ -108,7 +171,7 @@ To colour tabs by group, set it per sheet: see
 [Multi-sheet workbooks](multi-sheet-workbooks.md#sheet-tab-colours).
 
 `freeze_panes`, `autofilter` and `tab_color` are properties of the sheet and not cell
-writes, so all three also work with `constant_memory=True`.
+writes, so these three also work with `constant_memory=True`.
 
 ## Writing to memory instead of a file
 

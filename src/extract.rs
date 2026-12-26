@@ -7,12 +7,14 @@ use crate::parse::{
 use crate::types::{
     mapping_as_dict, pydict_to_hashmap, pytype_name,
     reject_unknown_keys as types_reject_unknown_keys, sequence_as_list, CellWrite, ChartConfig,
-    CheckboxConfig, Comment, ConditionalFormatConfigs, CustomPropertyValue, DocumentProperties,
-    FreezePanes, HeaderFooter, Hyperlink, ImageConfig, ImageSource, MergedRange, OutlineGroup,
-    PageSetup, PageView, PivotTableConfig, RichTextSegment, SheetConfig, SheetProtection,
-    SheetView, SheetVisibility, SparklineConfig, TableColumnTotal, TableOptions, TextboxConfig,
-    TotalFunction, UnprotectedRange, UtcSecond, ValidationConfig, PRINT_SECTIONS,
+    CheckboxConfig, ColumnFilter, Comment, ConditionalFormatConfigs, CustomPropertyValue,
+    DocumentProperties, FilterTest, FreezePanes, HeaderFooter, Hyperlink, ImageConfig, ImageSource,
+    MergedRange, Order, OutlineGroup, PageSetup, PageView, PivotTableConfig, RichTextSegment,
+    SheetConfig, SheetProtection, SheetView, SheetVisibility, SparklineConfig, TableColumnTotal,
+    TableOptions, TextPlace, TextboxConfig, TotalFunction, UnprotectedRange, UtcSecond,
+    ValidationConfig, PRINT_SECTIONS,
 };
+use crate::write::{read_py_value, CellContent};
 use indexmap::IndexMap;
 use pyo3::prelude::*;
 use std::collections::{BTreeMap, HashMap};
@@ -53,6 +55,7 @@ const SHEET_OPTION_NAMES: &[&str] = &[
     "ignore_errors",
     "array_formulas",
     "header_formats",
+    "filters",
 ];
 
 /// Helper: extract a nested option value, classifying a conversion failure as a
@@ -382,6 +385,7 @@ pub(crate) fn extract_sheet_info<'py>(
             ignore_errors,
             extract_ignore_errors
         );
+        extract_dict_field!(opts, config, "filters", filters, extract_filters);
 
         // Extract complex list fields
         extract_list_field!(
@@ -1009,6 +1013,208 @@ pub(crate) fn extract_ignore_errors(
     )
     .map_err(crate::errors::configuration)?;
     Ok(rules)
+}
+
+/// Extract `filters`: column name -> a list of values, one condition, or two
+/// conditions under `and` or `or`.
+pub(crate) fn extract_filters(
+    dict: &Bound<'_, pyo3::types::PyDict>,
+) -> PyResult<IndexMap<String, ColumnFilter>> {
+    let mut filters = IndexMap::with_capacity(dict.len());
+    // A copy: reading a value can run Python code, and PyO3 panics when a dict
+    // changes while it is iterated.
+    for (key, value) in dict.copy()?.iter() {
+        let column = option_text(&key, "filters", "column name")?;
+        let context = format!("filters['{column}']");
+        let filter = if let Some(options) = mapping_as_dict(&value)? {
+            extract_filter_conditions(&options, &context)?
+        } else if let Some(values) = sequence_as_list(&value)? {
+            if values.is_empty() {
+                return Err(crate::errors::configuration(format!(
+                    "{context}: needs at least one value; leave the column out to show every row"
+                )));
+            }
+            ColumnFilter::List(
+                values
+                    .iter()
+                    .map(|v| filter_value(&v, &context))
+                    .collect::<PyResult<_>>()?,
+            )
+        } else {
+            return Err(crate::errors::configuration_type(format!(
+                "{context}: must be a list of values or a dict with 'criteria', 'and' or 'or', \
+                 got {}",
+                pytype_name(&value)
+            )));
+        };
+        filters.insert(column, filter);
+    }
+    Ok(filters)
+}
+
+fn extract_filter_conditions(
+    options: &Bound<'_, pyo3::types::PyDict>,
+    context: &str,
+) -> PyResult<ColumnFilter> {
+    if options.is_empty() {
+        return Err(crate::errors::configuration(format!(
+            "{context}: needs 'criteria', 'and' or 'or'"
+        )));
+    }
+    for (joiner, join) in [
+        ("and", ColumnFilter::Both as fn(_, _) -> _),
+        ("or", ColumnFilter::Either),
+    ] {
+        let Some(value) = options.get_item(joiner)? else {
+            continue;
+        };
+        reject_unknown_dict_keys(options, context, &[joiner])?;
+        let context = format!("{context}: '{joiner}'");
+        let conditions = sequence_as_list(&value)?.ok_or_else(|| {
+            crate::errors::configuration_type(format!(
+                "{context}: must be a list of two conditions, got {}",
+                pytype_name(&value)
+            ))
+        })?;
+        if conditions.len() != 2 {
+            return Err(crate::errors::configuration(format!(
+                "{context}: Excel joins exactly two conditions, got {}",
+                conditions.len()
+            )));
+        }
+        let test = |index: usize| {
+            let item = conditions.get_item(index)?;
+            let context = format!("{context}[{index}]");
+            let options = mapping_as_dict(&item)?.ok_or_else(|| {
+                crate::errors::configuration_type(format!(
+                    "{context}: must be a dict, got {}",
+                    pytype_name(&item)
+                ))
+            })?;
+            extract_filter_test(&options, &context)
+        };
+        return Ok(join(test(0)?, test(1)?));
+    }
+    extract_filter_test(options, context).map(ColumnFilter::One)
+}
+
+/// One `{"criteria": ..., "value": ...}`. The criteria have the names and
+/// aliases of `conditional_formats`.
+fn extract_filter_test(
+    options: &Bound<'_, pyo3::types::PyDict>,
+    context: &str,
+) -> PyResult<FilterTest> {
+    reject_unknown_dict_keys(options, context, &["criteria", "value"])?;
+    let criteria = options.get_item("criteria")?.ok_or_else(|| {
+        crate::errors::configuration_type(format!("{context}: missing 'criteria' key"))
+    })?;
+    let criteria = option_text(&criteria, context, "'criteria'")?;
+    let given = options.get_item("value")?;
+
+    let blank_test = match criteria.to_lowercase().as_str() {
+        "blanks" | "blank" => Some(FilterTest::Blank),
+        "no_blanks" | "no blanks" | "not_blank" | "not blank" => Some(FilterTest::NotBlank),
+        _ => None,
+    };
+    if let Some(test) = blank_test {
+        return match given {
+            None => Ok(test),
+            Some(_) => Err(crate::errors::configuration(format!(
+                "{context}: '{criteria}' takes no 'value'"
+            ))),
+        };
+    }
+
+    let value = || {
+        let value = given.as_ref().ok_or_else(|| {
+            crate::errors::configuration_type(format!("{context}: missing 'value' key"))
+        })?;
+        let content = filter_value(value, context)?;
+        if matches!(&content, CellContent::Text(text) if text.trim_matches(' ').is_empty()) {
+            return Err(crate::errors::configuration(format!(
+                "{context}: 'value' is empty; use the criteria 'blanks' or 'no_blanks' for \
+                 empty cells"
+            )));
+        }
+        Ok(content)
+    };
+    let order = |order| match value()? {
+        CellContent::Number(v) | CellContent::Date(v) | CellContent::DateTime(v) => {
+            Ok(FilterTest::Compare(order, v))
+        }
+        CellContent::Bool(_) | CellContent::Text(_) => Err(crate::errors::configuration_type(
+            format!("{context}: '{criteria}' needs a number or a date as 'value'"),
+        )),
+    };
+    let text = |place, negated| match value()? {
+        CellContent::Text(text) => Ok(FilterTest::Text {
+            place,
+            negated,
+            text,
+        }),
+        _ => Err(crate::errors::configuration_type(format!(
+            "{context}: '{criteria}' needs a string as 'value'"
+        ))),
+    };
+    match criteria.to_lowercase().as_str() {
+        "equal_to" | "equal to" | "==" | "eq" => Ok(FilterTest::Shows(value()?)),
+        "not_equal_to" | "not equal to" | "!=" | "ne" => Ok(FilterTest::Differs(value()?)),
+        "greater_than" | "greater than" | ">" | "gt" => order(Order::Greater),
+        "less_than" | "less than" | "<" | "lt" => order(Order::Less),
+        "greater_than_or_equal_to" | "greater than or equal to" | ">=" | "gte" => {
+            order(Order::GreaterOrEqual)
+        }
+        "less_than_or_equal_to" | "less than or equal to" | "<=" | "lte" => {
+            order(Order::LessOrEqual)
+        }
+        "containing" | "contains" | "text_contains" => text(TextPlace::Anywhere, false),
+        "not_containing" | "not containing" | "does_not_contain" | "does not contain" => {
+            text(TextPlace::Anywhere, true)
+        }
+        "begins_with" | "begins with" | "starts_with" | "starts with" => {
+            text(TextPlace::Start, false)
+        }
+        "not_begins_with" | "not begins with" | "does_not_begin_with" | "does not begin with" => {
+            text(TextPlace::Start, true)
+        }
+        "ends_with" | "ends with" => text(TextPlace::End, false),
+        "not_ends_with" | "not ends with" | "does_not_end_with" | "does not end with" => {
+            text(TextPlace::End, true)
+        }
+        _ => Err(crate::errors::configuration(format!(
+            "{context}: 'criteria': Unknown criteria '{criteria}'. Valid: equal_to, \
+             not_equal_to, greater_than, less_than, greater_than_or_equal_to, \
+             less_than_or_equal_to, containing, not_containing, begins_with, not_begins_with, \
+             ends_with, not_ends_with, blanks, no_blanks"
+        ))),
+    }
+}
+
+/// A value to filter for, read as the cell writer reads one, so that the value
+/// of a column's cell matches that cell. A missing value stands for blanks.
+fn filter_value(value: &Bound<'_, PyAny>, context: &str) -> PyResult<CellContent> {
+    if value.is_instance_of::<pyo3::types::PyString>() {
+        return option_text(value, context, "value").map(CellContent::Text);
+    }
+    let content = read_py_value(value)
+        .map_err(|e| crate::errors::configuration(format!("{context}: {e}")))?;
+    match &content {
+        // An object the writer knows only by its `str()`. An integer beyond 2^53
+        // and a date before 1900-03-01 are text in the sheet, too.
+        CellContent::Text(text)
+            if !value.is_instance_of::<pyo3::types::PyInt>()
+                && !value.is_instance_of::<pyo3::types::PyDate>()
+                && value
+                    .str()
+                    .is_ok_and(|s| s.to_string_lossy() == text.as_str()) =>
+        {
+            Err(crate::errors::configuration_type(format!(
+                "{context}: a value must be a string, number, bool, date, datetime or None, got {}",
+                pytype_name(value)
+            )))
+        }
+        _ => Ok(content),
+    }
 }
 
 /// Which grid axis an outline option groups: rows of `row_groups` or columns

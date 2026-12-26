@@ -40,6 +40,8 @@ SAMPLE_VALUES: dict[str, Any] = {
     "freeze_panes": True,
     # False: the bundle below also sets `table_style`, and a table has its own filter.
     "autofilter": False,
+    # Conditions need the autofilter that the table above rules out.
+    "filters": {},
     "tab_color": "#4472C4",
     "compression_level": 1,
     "read_only_recommended": True,

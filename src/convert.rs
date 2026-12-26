@@ -7,7 +7,7 @@ use crate::apply::{
     apply_images, apply_merged_ranges, apply_page_setup, apply_protection, apply_rich_text,
     apply_row_groups, apply_sheet_view, apply_sparklines, apply_table_options, apply_textboxes,
     apply_validations, cell_writes, format_only_cells, plan_pivot_tables, reject_total_row_writes,
-    table_headers, CellWriteSpan, FormatBases, FrameArea, InCellImages, PivotRequest,
+    table_headers, CellWriteSpan, FormatBases, FrameArea, FrameFilters, InCellImages, PivotRequest,
 };
 use crate::errors::FileFailure;
 use crate::parse::{
@@ -22,7 +22,7 @@ use crate::types::{
 };
 use crate::workbook::{apply_defined_names, apply_properties, save_to, Destination};
 use crate::write::{
-    write_cell, write_error, write_py_value_with_format, CellFormat, WrittenAs,
+    write_cell, write_error, write_py_value_with_format, CellContent, CellFormat, WrittenAs,
     DATETIME_NUM_FORMAT, DATE_NUM_FORMAT,
 };
 use csv::ReaderBuilder;
@@ -402,7 +402,7 @@ fn write_row_cell(
     col_formats: &[Option<CellFormat>],
     track_widths: bool,
     max_lens: &mut [usize],
-) -> Result<WrittenAs, ConvertError> {
+) -> Result<CellContent, ConvertError> {
     if track_widths {
         // Char count, not byte count: width is a visual estimate.
         let len = value
@@ -750,7 +750,7 @@ pub(crate) fn write_frame(
     sheet_writes: &[CellWriteSpan<'_>],
     format_bases: &mut FormatBases,
 ) -> Result<FrameOutcome, ConvertError> {
-    reject_autofilter_conflicts(config).map_err(ConvertError::Config)?;
+    reject_autofilter_conflicts(config, opts).map_err(ConvertError::Config)?;
     let table_options = requested_table_options(config, opts).map_err(ConvertError::Config)?;
 
     // Create formats
@@ -839,6 +839,26 @@ pub(crate) fn write_frame(
     if total_row {
         reject_total_row_writes(sheet_writes, sheet_name, total_row_idx, col_count)
             .map_err(ConvertError::Config)?;
+    }
+    let filters = FrameFilters::plan(py, &columns, opts).map_err(ConvertError::Config)?;
+    if let Some(filters) = &filters {
+        // Every cell of a filtered column has to be known when its row is
+        // written. The options addressed by cell write after every frame.
+        let first_row = config.startrow + u32::from(config.include_header);
+        for (col, context) in filters.columns() {
+            if let Some(write) = sheet_writes.iter().find(|w| {
+                w.first_row < total_row_idx
+                    && w.last_row >= first_row
+                    && (w.first_col..=w.last_col).contains(&col)
+                    && w.changes_shown_text()
+            }) {
+                return Err(ConvertError::Config(format!(
+                    "{context}: {} changes a cell of this column, and the filter is decided \
+                     from the frame. Put the value in the frame, or leave the filter out",
+                    write.option
+                )));
+            }
+        }
     }
     // What each column's values were written as, for the columns whose total
     // takes their format; empty when no total does.
@@ -971,6 +991,7 @@ pub(crate) fn write_frame(
             .map_err(|e| format!("Failed to iterate DataFrame row values: {}", e))
             .map_err(ConvertError::Config)?;
         let mut width = 0;
+        let mut row_shown = true;
         for (col_idx, value) in row_iter.enumerate() {
             if col_idx >= columns.len() {
                 return Err(ConvertError::Config(format!(
@@ -993,14 +1014,23 @@ pub(crate) fn write_frame(
                 track_widths,
                 &mut max_lens,
             )?;
+            if let Some(filters) = &filters {
+                row_shown &= filters.shows(col_idx, &written)?;
+            }
             if let Some(unit) = units.get_mut(col_idx) {
-                *unit = unit.add(written);
+                *unit = unit.add(written.written_as());
             }
             if !format_bases.is_empty() {
                 if let Some(base) = format_bases.get_mut(&(row_idx, col_idx as u16)) {
-                    base.written = written;
+                    base.written = written.written_as();
                 }
             }
+        }
+        if !row_shown {
+            // Before the next row, which flushes this one under constant memory.
+            worksheet
+                .set_row_hidden(row_idx)
+                .map_err(|e| write_error("Failed to hide a filtered row".into(), e))?;
         }
         if width != columns.len() {
             return Err(ConvertError::Config(format!(
@@ -1056,6 +1086,7 @@ pub(crate) fn write_frame(
         &header_fmts,
         opts,
         table_options.map(|options| (options, column_totals.as_slice())),
+        filters.as_ref(),
     )
     .map_err(ConvertError::Config)?;
 
@@ -1190,8 +1221,22 @@ fn header_has_filter_buttons(
 /// once the table is on the sheet, in words that name neither option. Without
 /// a header row the first data row would carry the buttons and drop out of the
 /// filtered range, which is never what was asked for.
-fn reject_autofilter_conflicts(config: &WriteConfig<'_>) -> Result<(), String> {
+///
+/// `filters` puts conditions on that autofilter, so it needs one.
+fn reject_autofilter_conflicts(
+    config: &WriteConfig<'_>,
+    opts: &EffectiveOpts<'_>,
+) -> Result<(), String> {
     if !config.autofilter {
+        if opts.has_filters() {
+            return Err(if config.table_style.is_some() {
+                "filters cannot be combined with table_style: the conditions go on the \
+                 autofilter of a plain range. Drop table_style and set autofilter=True."
+                    .to_string()
+            } else {
+                "filters needs autofilter=True: the conditions go on that autofilter.".to_string()
+            });
+        }
         return Ok(());
     }
     if config.table_style.is_some() {
@@ -1229,12 +1274,16 @@ fn apply_autofilter(
     config: &WriteConfig<'_>,
     last_row_idx: u32,
     filter_col_count: u16,
+    filters: Option<&FrameFilters>,
 ) -> Result<(), String> {
     if config.autofilter && filter_col_count > 0 {
         let last_row = last_row_idx.saturating_sub(1).max(config.startrow);
         worksheet
             .autofilter(config.startrow, 0, last_row, filter_col_count - 1)
             .map_err(|e| format!("Failed to add autofilter: {}", e))?;
+        if let Some(filters) = filters {
+            filters.apply(worksheet)?;
+        }
     }
     Ok(())
 }
@@ -1370,7 +1419,8 @@ pub(crate) fn write_configured_sheet(
     };
     let sheet_writes = if !config.constant_memory
         && (opts.table_options.is_some_and(TableOptions::has_total_row)
-            || opts.array_formulas.is_some_and(|m| !m.is_empty()))
+            || opts.array_formulas.is_some_and(|m| !m.is_empty())
+            || opts.has_filters())
     {
         let writes = cell_writes(sheet_name, &opts);
         crate::apply::check_array_writes(&writes).map_err(ConvertError::Config)?;
@@ -1434,6 +1484,7 @@ const CONSTANT_MEMORY_SAFE_OPTIONS: &[&str] = &[
     "row_groups",
     "column_groups",
     "ignore_errors",
+    "filters",
 ];
 
 /// Emit a `RuntimeWarning` listing the features that `constant_memory` mode
@@ -1498,11 +1549,12 @@ fn apply_frame_features(
     header_fmts: &[Option<Format>],
     opts: &EffectiveOpts<'_>,
     table_setup: Option<(&TableOptions, &[Option<&TableColumnTotal>])>,
+    filters: Option<&FrameFilters>,
 ) -> Result<u16, String> {
     // Warn about every skipped feature right here, next to the skip.
     if config.constant_memory {
         warn_constant_memory_skips(py, sheet_name, config, opts)?;
-        apply_autofilter(worksheet, config, last_row_idx, col_count)?;
+        apply_autofilter(worksheet, config, last_row_idx, col_count, filters)?;
         return Ok(col_count);
     }
 
@@ -1590,7 +1642,7 @@ fn apply_frame_features(
     }
 
     // The plain-range autofilter, after the formula columns so that it spans them.
-    apply_autofilter(worksheet, config, last_row_idx, total_col_count)?;
+    apply_autofilter(worksheet, config, last_row_idx, total_col_count, filters)?;
 
     Ok(total_col_count)
 }

@@ -1,5 +1,6 @@
 //! Type definitions for xlsxturbo
 
+use crate::write::CellContent;
 use indexmap::IndexMap;
 use pyo3::prelude::*;
 use std::collections::HashMap;
@@ -1030,6 +1031,52 @@ pub(crate) fn extract_columns(
     }
 }
 
+/// The condition of one column of an autofilter.
+#[derive(Debug)]
+pub(crate) enum ColumnFilter {
+    /// Show the rows whose cell shows one of these values.
+    List(Vec<CellContent>),
+    One(FilterTest),
+    /// Both tests have to pass.
+    Both(FilterTest, FilterTest),
+    /// One of the two tests has to pass.
+    Either(FilterTest, FilterTest),
+}
+
+/// One comparison of an autofilter condition.
+#[derive(Debug)]
+pub(crate) enum FilterTest {
+    Blank,
+    NotBlank,
+    /// `==`, which compares the text Excel shows.
+    Shows(CellContent),
+    /// `!=`, which compares the value.
+    Differs(CellContent),
+    Compare(Order, f64),
+    Text {
+        place: TextPlace,
+        /// Show the rows where the text is not there.
+        negated: bool,
+        text: String,
+    },
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Order {
+    Greater,
+    GreaterOrEqual,
+    Less,
+    LessOrEqual,
+}
+
+/// Where a text condition looks for its text.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum TextPlace {
+    Anywhere,
+    Start,
+    End,
+}
+
 /// Per-sheet configuration options (all optional, defaults to global settings)
 #[derive(Debug, Default)]
 pub(crate) struct SheetConfig {
@@ -1073,6 +1120,7 @@ pub(crate) struct SheetConfig {
     pub(crate) array_formulas: Option<IndexMap<String, ArrayFormula>>,
     pub(crate) ignore_errors: Option<IndexMap<String, IgnoredError>>,
     pub(crate) header_formats: Option<IndexMap<String, HashMap<String, Py<PyAny>>>>, // Pattern -> header format dict (ordered)
+    pub(crate) filters: Option<IndexMap<String, ColumnFilter>>, // Column name -> autofilter condition
 }
 
 /// Where a sheet's panes are frozen.
@@ -1288,6 +1336,7 @@ define_options! {
     array_formulas: IndexMap<String, ArrayFormula>,
     ignore_errors: IndexMap<String, IgnoredError>,
     header_formats: IndexMap<String, HashMap<String, Py<PyAny>>>,
+    filters: IndexMap<String, ColumnFilter>,
 }
 
 /// The complex options addressed by an absolute cell reference. On a sheet that
@@ -1321,6 +1370,7 @@ pub(crate) const FRAME_BOUND_OPTIONS: &[&str] = &[
     "formula_columns",
     "validations",
     "table_options",
+    "filters",
 ];
 
 /// The complex options that describe a whole sheet. The first entry for a sheet
@@ -1337,6 +1387,11 @@ pub(crate) const WHOLE_SHEET_OPTIONS: &[&str] = &[
 ];
 
 impl<'a> EffectiveOpts<'a> {
+    /// Whether a column has a filter condition.
+    pub(crate) fn has_filters(&self) -> bool {
+        self.filters.is_some_and(|filters| !filters.is_empty())
+    }
+
     /// Whether a `cells` entry gives a format without a value.
     pub(crate) fn formats_without_value(&self) -> bool {
         self.cells
