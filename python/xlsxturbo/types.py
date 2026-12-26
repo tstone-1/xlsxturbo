@@ -80,6 +80,7 @@ __all__ = [
     "DocumentProperties",
     "FilterCondition",
     "FilterConditionPair",
+    "FormulaColumnOptions",
     "HeaderFormat",
     "HyperlinkOptions",
     "IgnoreError",
@@ -1128,6 +1129,19 @@ class ArrayFormulaOptions(_ArrayFormulaRequired, total=False):
     dynamic: bool  # Force dynamic array metadata even for ordinary expressions.
 
 
+class _FormulaColumnRequired(TypedDict):
+    """The formula template, with {row} for the row number."""
+
+    formula: str
+
+
+class FormulaColumnOptions(_FormulaColumnRequired, total=False):
+    """A formula column with stored results, or as a column of the Excel table."""
+
+    results: Sequence[str | int | float | bool | None]  # One per data row; None is an empty text
+    in_table: bool  # Make the column part of the table_style table; default False
+
+
 class CellValueOptions(TypedDict, total=False):
     """Options for a cell write with custom formatting.
 
@@ -1462,7 +1476,7 @@ class SheetOptions(TypedDict, total=False):
     column_formats: Mapping[str, ColumnFormat] | None  # Pattern -> format ('prefix*', '*suffix', '*contains*', exact)
     conditional_formats: Mapping[str, ConditionalFormat | Sequence[ConditionalFormat]] | None  # Column -> config
     array_formulas: Mapping[str, str | ArrayFormulaOptions] | None
-    formula_columns: Mapping[str, str] | None  # Column name -> Excel formula template with {row} placeholder
+    formula_columns: Mapping[str, str | FormulaColumnOptions] | None  # Column name -> formula with {row}, or a dict
     merged_ranges: Sequence[tuple[str, str] | tuple[str, str, HeaderFormat]] | None  # (range, text[, format])
     hyperlinks: Sequence[tuple[str, str] | tuple[str, str, str] | HyperlinkOptions] | None  # Tuples or dicts
     comments: Mapping[str, str | CommentOptions] | None  # Cell ref -> comment text or options

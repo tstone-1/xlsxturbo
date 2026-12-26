@@ -259,6 +259,7 @@ REQUIRED_FIELDS: dict[str, tuple[str, dict[str, object]]] = {
     "ChartOptions": ("type", {"charts": {"D2": {}}}),
     "ChartsheetOptions": ("chart", {"chartsheets": {"Overview": {}}}),
     "SparklineOptions": ("range", {"sparklines": {"D2": {}}}),
+    "FormulaColumnOptions": ("formula", {"formula_columns": {"D1": {"in_table": False}}}),
     "ArrayFormulaOptions": ("formula", {"array_formulas": {"D1": {"dynamic": True}}}),
     "PivotValueField": ("field", {"pivot_tables": {"Pivot!A3": {"values": [{}]}}}),
     "UnprotectedRange": ("range", {"protection": {"unprotected_ranges": [{"name": "Inputs"}]}}),

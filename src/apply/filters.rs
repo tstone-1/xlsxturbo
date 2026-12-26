@@ -91,8 +91,8 @@ impl FrameFilters {
                 let formula = opts.formula_columns.is_some_and(|f| f.contains_key(name));
                 return Err(if formula {
                     format!(
-                        "{context}: a formula column cannot be filtered, because its results \
-                         are not known before Excel calculates them"
+                        "{context}: a formula column cannot be filtered: the filter is decided \
+                         from the values of the frame"
                     )
                 } else {
                     format!("{context}: the frame has no column with this name")

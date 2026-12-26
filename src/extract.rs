@@ -8,8 +8,8 @@ use crate::types::{
     mapping_as_dict, pydict_to_hashmap, pytype_name,
     reject_unknown_keys as types_reject_unknown_keys, sequence_as_list, CellWrite, ChartConfig,
     ChartsheetConfig, CheckboxConfig, ColumnFilter, Comment, ConditionalFormatConfigs,
-    CustomPropertyValue, DocumentProperties, FilterTest, FreezePanes, HeaderFooter, Hyperlink,
-    ImageConfig, ImageSource, MergedRange, Order, OutlineGroup, PageSetup, PageView,
+    CustomPropertyValue, DocumentProperties, FilterTest, FormulaColumn, FreezePanes, HeaderFooter,
+    Hyperlink, ImageConfig, ImageSource, MergedRange, Order, OutlineGroup, PageSetup, PageView,
     PivotTableConfig, RichTextSegment, SheetConfig, SheetProtection, SheetView, SheetVisibility,
     SparklineConfig, TableColumnTotal, TableOptions, TextPlace, TextboxConfig, TotalFunction,
     UnprotectedRange, UtcSecond, ValidationConfig, PRINT_SECTIONS,
@@ -902,24 +902,159 @@ pub(crate) fn extract_conditional_formats(
     Ok(cond_fmts)
 }
 
-/// Extract formula_columns from Python dict (column name -> formula template)
-/// Uses IndexMap to preserve column order
+/// Extract formula_columns from a Python dict: column name -> formula template,
+/// or a dict with the template and its options. The order of the columns is the
+/// order of the dict.
 pub(crate) fn extract_formula_columns(
     py_dict: &Bound<'_, pyo3::types::PyDict>,
-) -> PyResult<IndexMap<String, String>> {
-    let mut formulas: IndexMap<String, String> = IndexMap::new();
-    for (col_name, formula) in py_dict.iter() {
-        let col_str: String =
-            extract_typed!(col_name, "a string column name", "formula_columns key");
-        let formula_str: String = extract_typed!(
-            formula,
-            "a string formula template",
-            "formula_columns['{}']",
-            col_str
-        );
-        formulas.insert(col_str, formula_str);
+) -> PyResult<IndexMap<String, FormulaColumn>> {
+    let mut formulas: IndexMap<String, FormulaColumn> = IndexMap::new();
+    let mut beside_table: Option<String> = None;
+    for (col_name, value) in py_dict.iter() {
+        let name: String = extract_typed!(col_name, "a string column name", "formula_columns key");
+        let context = format!("formula_columns['{name}']");
+        let column = match mapping_as_dict(&value)? {
+            Some(options) => formula_column_options(&options, &context)?,
+            None => FormulaColumn {
+                formula: extract_typed!(
+                    value,
+                    "a string formula template or a dict",
+                    "formula_columns['{}']",
+                    name
+                ),
+                ..FormulaColumn::default()
+            },
+        };
+        if column.in_table {
+            // The table is one block, and it starts with the frame's columns.
+            if let Some(beside) = &beside_table {
+                return Err(crate::errors::configuration(format!(
+                    "{context}: a column with 'in_table' has to come before the columns \
+                     beside the table, and '{beside}' is listed first"
+                )));
+            }
+        } else if beside_table.is_none() {
+            beside_table = Some(name.clone());
+        }
+        formulas.insert(name, column);
     }
     Ok(formulas)
+}
+
+/// The dict form of one `formula_columns` entry.
+fn formula_column_options(
+    options: &Bound<'_, pyo3::types::PyDict>,
+    context: &str,
+) -> PyResult<FormulaColumn> {
+    reject_unknown_dict_keys(options, context, &["formula", "results", "in_table"])?;
+    let formula = options.get_item("formula")?.ok_or_else(|| {
+        crate::errors::configuration_type(format!("{context}: missing 'formula' key"))
+    })?;
+    let formula = option_text(&formula, context, "'formula'")?;
+    let in_table = page_setup_bool(options, context, "in_table")?.unwrap_or(false);
+    if in_table {
+        let signs = at_signs(&formula);
+        if let Some((index, _)) = signs.iter().find(|(_, sign)| *sign != AtSign::ThisRow) {
+            return Err(crate::errors::configuration(format!(
+                "{context}: the '@' at character {} cannot be stored in the formula of a table \
+                 column. '[@Name]' for a value of the same row can, and so can an '@' in a string",
+                formula[..*index].chars().count() + 1
+            )));
+        }
+        if !signs
+            .iter()
+            .map(|(index, _)| *index)
+            .eq(writer_at_signs(&formula))
+        {
+            return Err(crate::errors::configuration(format!(
+                "{context}: a formula of a table column cannot hold an '@' after a column or \
+                 sheet name with a quotation mark. Rename that column or sheet, or use cell \
+                 references such as A{{row}}"
+            )));
+        }
+    }
+    let results = match page_setup_value(options, "results")? {
+        None => None,
+        Some(value) => {
+            let list = sequence_as_list(&value)?.ok_or_else(|| {
+                crate::errors::configuration_type(format!(
+                    "{context}: 'results' must be a list with one value per data row, got {}. \
+                     Call .tolist() on a Series or an array",
+                    pytype_name(&value)
+                ))
+            })?;
+            let mut results = Vec::with_capacity(list.len());
+            for (index, item) in list.iter().enumerate() {
+                results.push(formula_result(
+                    &item,
+                    &format!("{context}: 'results'[{index}]"),
+                )?);
+            }
+            Some(results)
+        }
+    };
+    Ok(FormulaColumn {
+        formula,
+        results,
+        in_table,
+    })
+}
+
+/// The most characters a cell holds, in UTF-16 units.
+const MAX_CELL_TEXT_UTF16: usize = 32_767;
+
+/// One stored formula result, spelled as the writer takes it.
+///
+/// The writer takes every result as text and decides its type from that text:
+/// whatever parses as a number is one, `TRUE` and `FALSE` are Booleans, and
+/// eight error codes are errors. A text of that form would reach the file as
+/// another type, and `nan` or `inf` as a number Excel refuses to open, so both
+/// are refused here. An error code is wanted as an error.
+fn formula_result(value: &Bound<'_, PyAny>, context: &str) -> PyResult<String> {
+    if value.is_none() {
+        return Ok(String::new());
+    }
+    if value.is_instance_of::<pyo3::types::PyString>() {
+        let text = option_text(value, context, "the text")?;
+        if text.parse::<f64>().is_ok() || text == "TRUE" || text == "FALSE" {
+            return Err(crate::errors::configuration(format!(
+                "{context}: the text '{text}' would be stored as a number or a Boolean. Give the \
+                 number, True or False if the formula returns one; a text result of this form \
+                 cannot be stored"
+            )));
+        }
+        let units = text.encode_utf16().count();
+        if units > MAX_CELL_TEXT_UTF16 {
+            return Err(crate::errors::configuration(format!(
+                "{context}: the text is {units} characters long and Excel allows \
+                 {MAX_CELL_TEXT_UTF16} in a cell"
+            )));
+        }
+        return Ok(text);
+    }
+    match read_py_value(value).map_err(crate::errors::configuration)? {
+        CellContent::Bool(true) => Ok("TRUE".to_string()),
+        CellContent::Bool(false) => Ok("FALSE".to_string()),
+        CellContent::Number(number) => Ok(number_text(number)),
+        _ => Err(crate::errors::configuration(format!(
+            "{context}: expected a finite number, a text, True, False or None, got {} ({})",
+            value
+                .str()
+                .map_or_else(|_| "a value".to_string(), |s| s.to_string()),
+            pytype_name(value)
+        ))),
+    }
+}
+
+/// A finite number in few digits: plain decimals write 1e300 as 301 of them,
+/// and Excel does not open a file with a number of about 255 digits.
+fn number_text(number: f64) -> String {
+    let size = number.abs();
+    if number == 0.0 || (1e-5..1e16).contains(&size) {
+        number.to_string()
+    } else {
+        format!("{number:E}")
+    }
 }
 
 /// An array formula has a literal output address, independent of startrow.
@@ -4044,30 +4179,115 @@ fn table_text(value: &Bound<'_, PyAny>, context: &str, label: &str) -> PyResult<
 /// outside brackets `'...'` is a sheet name, with `''` for a quote; inside
 /// brackets `'` escapes the one character after it.
 fn unescaped_at_sign(formula: &str) -> Option<usize> {
+    at_signs(formula)
+        .into_iter()
+        .find(|(_, sign)| *sign != AtSign::InName)
+        .map(|(index, _)| index)
+}
+
+/// The `@`s that the writer rewrites in the formula of a table column.
+///
+/// It takes every `"` for the start or the end of a string, also one in a
+/// column name (`[@[Size "]]`), and from there on it rewrites the `@`s in
+/// strings and leaves the operators. Excel does not open such a file.
+fn writer_at_signs(formula: &str) -> impl Iterator<Item = usize> + '_ {
+    let mut in_string = false;
+    formula.char_indices().filter_map(move |(index, c)| {
+        in_string ^= c == '"';
+        (c == '@' && !in_string).then_some(index)
+    })
+}
+
+/// The column names that `formula` reads from its own row and its own table:
+/// `[@Name]`, `[@[Name]]` and both ends of `[@[First]:[Last]]`. A reference
+/// that names its table (`Sales[@Name]`) is left out, as it may be another one.
+pub(crate) fn same_row_columns(formula: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    for (index, sign) in at_signs(formula) {
+        // The '[' before the '@' is one byte.
+        let before = formula[..index.saturating_sub(1)].chars().next_back();
+        let qualified = before.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '.');
+        if sign != AtSign::ThisRow || qualified {
+            continue;
+        }
+        let mut rest = &formula[index + 1..];
+        let bracketed = rest.starts_with('[');
+        loop {
+            let (name, after) = bracket_name(rest.strip_prefix('[').unwrap_or(rest));
+            names.push(name);
+            match after.strip_prefix(':') {
+                Some(next) if bracketed && next.starts_with('[') => rest = next,
+                _ => break,
+            }
+        }
+    }
+    names
+}
+
+/// A column name up to its closing `]`, without the `'` escapes, and the text
+/// after the bracket.
+fn bracket_name(text: &str) -> (String, &str) {
+    let mut name = String::new();
+    let mut chars = text.char_indices();
+    while let Some((index, c)) = chars.next() {
+        match c {
+            ']' => return (name, &text[index + 1..]),
+            '\'' => name.extend(chars.next().map(|(_, escaped)| escaped)),
+            _ => name.push(c),
+        }
+    }
+    (name, "")
+}
+
+/// What an `@` outside a string literal stands for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AtSign {
+    /// The `[@` of a structured reference: a value of the same row.
+    ThisRow,
+    /// Any other operator, such as the implicit intersection in `@A1:A3`.
+    Operator,
+    /// A character of a quoted sheet name, or one escaped with `'` in brackets.
+    InName,
+}
+
+/// Every `@` of `formula` outside its string literals, with its byte index.
+fn at_signs(formula: &str) -> Vec<(usize, AtSign)> {
+    let mut found = Vec::new();
     let mut in_string = false;
     let mut in_sheet_name = false;
     let mut bracket_depth = 0usize;
+    let mut previous = '=';
     let mut chars = formula.char_indices().peekable();
     while let Some((index, c)) = chars.next() {
         if in_string {
             // `""` toggles twice, which is the escaped quote.
             in_string = c != '"';
         } else if in_sheet_name {
-            if c == '\'' {
-                if chars.peek().is_some_and(|&(_, next)| next == '\'') {
-                    chars.next();
-                } else {
-                    in_sheet_name = false;
+            match c {
+                '\'' => {
+                    if chars.peek().is_some_and(|&(_, next)| next == '\'') {
+                        chars.next();
+                    } else {
+                        in_sheet_name = false;
+                    }
                 }
+                '@' => found.push((index, AtSign::InName)),
+                _ => {}
             }
         } else if bracket_depth > 0 {
             match c {
                 '\'' => {
-                    chars.next();
+                    if let Some((escaped, '@')) = chars.next() {
+                        found.push((escaped, AtSign::InName));
+                    }
                 }
                 '[' => bracket_depth += 1,
                 ']' => bracket_depth -= 1,
-                '@' => return Some(index),
+                // `[@]`, the whole row, has no form the writer could store.
+                '@' if previous == '[' && !matches!(chars.peek(), Some((_, ']'))) => {
+                    found.push((index, AtSign::ThisRow));
+                }
+                '@' => found.push((index, AtSign::Operator)),
                 _ => {}
             }
         } else {
@@ -4075,12 +4295,13 @@ fn unescaped_at_sign(formula: &str) -> Option<usize> {
                 '"' => in_string = true,
                 '\'' => in_sheet_name = true,
                 '[' => bracket_depth = 1,
-                '@' => return Some(index),
+                '@' => found.push((index, AtSign::Operator)),
                 _ => {}
             }
         }
+        previous = c;
     }
-    None
+    found
 }
 
 /// The `total_function` of one column: a function name, or a formula that

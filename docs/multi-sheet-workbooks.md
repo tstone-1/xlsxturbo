@@ -80,7 +80,7 @@ Available per-sheet options:
 - `column_formats` (dict): Column formatting with pattern matching
 - `conditional_formats` (dict): Conditional formatting (color scales, data bars, icons)
 - `array_formulas` (dict) maps output ranges or spill anchors to [array formulas](formulas.md#array-formulas).
-- `formula_columns` (dict): Calculated columns with Excel formulas (column name -> formula template)
+- `formula_columns` (dict): Calculated columns with Excel formulas (column name -> formula template, or a dict with `formula`, `results` and `in_table`)
 - `merged_ranges` (list): List of (range, text) or (range, text, format) tuples to merge cells
 - `hyperlinks` (list): List of (cell, url) or (cell, url, display_text) tuples to add clickable links
 - `comments` (dict): Cell comments/notes (cell_ref -> text or {text, author})

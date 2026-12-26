@@ -32,18 +32,75 @@ Formula columns appear after data columns (A=price, B=quantity, C=tax_rate, D=Su
 
 **Notes:**
 - `{row}` is replaced with the Excel row number (1-based, starting at 2 for data rows when header=True)
-- Each formula carries 0 as its cached result, and the workbook asks Excel to recalculate
-  everything when it opens, so Excel shows the real values. With
-  [`calculation_mode='manual'`](#calculation-mode) it does so when the reader presses F9. A program that reads cached
-  values instead of calculating, such as pandas or openpyxl with `data_only=True`, reads 0
-  for every formula cell, including formulas that give text, `TRUE`/`FALSE` or an error.
+- Each formula carries 0 as its cached result, unless you give its [results](#stored-results),
+  and the workbook asks Excel to recalculate everything when it opens, so Excel shows the
+  real values. With [`calculation_mode='manual'`](#calculation-mode) it does so when the
+  reader presses F9.
 - Formula columns inherit header formatting if specified
 - Column order is preserved (first formula = first new column)
 - Works with both `df_to_xlsx` and `dfs_to_xlsx` (global or per-sheet)
-- Combined with `table_style`, formula columns sit **outside** the Excel table: the table
-  covers the DataFrame columns only, so formula columns get no banded fill and no autofilter
-  dropdown. `column_widths` and `autofit` still size them like any other column. Add the
-  calculated column to the DataFrame instead if you need it inside the table.
+- Combined with `table_style`, formula columns sit beside the Excel table unless they set
+  [`in_table`](#formula-columns-in-the-table)
+
+A formula can also be a dict with `formula` and two options, `results` and `in_table`.
+
+### Stored results
+
+A program that reads the stored values instead of calculating, such as pandas or openpyxl
+with `data_only=True`, reads 0 for a formula that Excel has not calculated yet. If you know
+the results, give them in `results`, one per data row, and such a program reads those:
+
+```python
+df = pd.DataFrame({'price': [10, 20, 30], 'quantity': [3, 4, 5]})
+xlsxturbo.df_to_xlsx(df, "sales.xlsx",
+    formula_columns={
+        'Total': {
+            'formula': '=A{row}*B{row}',
+            'results': (df['price'] * df['quantity']).tolist(),
+        },
+    },
+)
+assert pd.read_excel("sales.xlsx")['Total'].tolist() == [30, 80, 150]
+```
+
+- A result is a number, a text, `True`, `False`, or `None` for an empty text. The texts
+  `'#N/A'`, `'#DIV/0!'`, `'#NAME?'`, `'#NULL!'`, `'#NUM!'`, `'#REF!'`, `'#VALUE!'` and
+  `'#GETTING_DATA'` are stored as the error.
+- xlsxturbo does not check the results against the formula. Excel replaces them with its own
+  when it calculates.
+- The list needs one value per data row. `NaN`, infinity, a date and a text that reads as a
+  number or a Boolean (`'007'`, `'1e5'`, `'TRUE'`) raise `ConfigurationError`. For a date,
+  give its Excel serial number.
+- With `column_widths={'_all': ...}` and `autofit=True` the results count for the width of
+  the column.
+
+### Formula columns in the table
+
+With `in_table` the column becomes part of the frame's Excel table. It gets the table's style
+and filter button, it can have a [total](tables.md#total-row-banding-and-filter-buttons), and Excel fills in the
+formula when somebody adds a row to the table:
+
+```python
+xlsxturbo.df_to_xlsx(df, "sales.xlsx",
+    table_style='Medium9',
+    table_options={'total_row': True, 'columns': {'Total': {'total_function': 'sum'}}},
+    formula_columns={
+        'Total': {'formula': '=A{row}*B{row}', 'in_table': True},
+    },
+)
+```
+
+- A formula can also name the columns of its row: `=[@price]*[@quantity]`. The name has to be
+  the header as it is in the file, or `ConfigurationError` is raised. LibreOffice shows an
+  error for this form, so use `{row}` if your readers may open the file there.
+- An `@` anywhere else raises `ConfigurationError`, except in a string: the file format has no
+  place for it in the formula of a table column.
+- Write a reference to a fixed cell with `$`, as in `=A{row}*F$1`. In a new row Excel would
+  move `F1` down with the row.
+- `in_table` needs `table_style` and the header row.
+- List the columns in the table before those beside it.
+- The name has to differ from the other column names of the table by more than upper and
+  lower case.
 
 ## Array formulas
 
@@ -145,6 +202,7 @@ xlsxturbo.df_to_xlsx(df, "report.xlsx",
 )
 ```
 
-In manual mode the formulas show 0 until the reader presses F9, because xlsxturbo stores 0
-as the result of each formula. That includes the totals of an Excel table. Excel also takes
+In manual mode a formula shows 0 until the reader presses F9, or its
+[stored result](#stored-results) if you give one. The totals of an Excel table and
+`array_formulas` always show 0 until then. Excel also takes
 the mode of the first workbook opened in a session for all others opened after it.

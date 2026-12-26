@@ -7,10 +7,11 @@ use crate::apply::{
     apply_formula_columns, apply_hyperlinks, apply_ignore_errors, apply_images,
     apply_merged_ranges, apply_page_setup, apply_protection, apply_rich_text, apply_row_groups,
     apply_sheet_view, apply_sparklines, apply_table_options, apply_textboxes, apply_validations,
-    cell_writes, format_only_cells, plan_pivot_tables, reject_total_row_writes, table_headers,
-    CellWriteSpan, FormatBases, FrameArea, FrameFilters, InCellImages, PivotRequest,
+    cell_writes, format_only_cells, plan_pivot_tables, reject_total_row_writes, row_formula,
+    table_headers, CellWriteSpan, FormatBases, FrameArea, FrameFilters, InCellImages, PivotRequest,
 };
 use crate::errors::FileFailure;
+use crate::extract::same_row_columns;
 use crate::parse::{
     build_column_formats, build_header_formats, first_matching_format, matches_pattern,
     merge_format_dicts, parse_table_style, parse_value, sanitize_table_name, MAX_COLUMN_1BASED,
@@ -18,8 +19,8 @@ use crate::parse::{
 };
 use crate::types::{
     extract_columns, is_polars_dataframe, CellValue, ChartsheetConfig, ComplexOptionValue,
-    DateOrder, DocumentProperties, EffectiveOpts, ExtractedOptions, PivotTableConfig,
-    TableColumnTotal, TableOptions, TotalFunction, WriteConfig,
+    DateOrder, DocumentProperties, EffectiveOpts, ExtractedOptions, FormulaColumn,
+    PivotTableConfig, TableColumnTotal, TableOptions, TotalFunction, WriteConfig,
 };
 use crate::workbook::{apply_defined_names, apply_properties, save_to, Destination};
 use crate::write::{
@@ -551,11 +552,82 @@ fn requested_table_options<'a>(
     Ok(Some(options))
 }
 
-/// The total of each frame column, in column order, from the keys of
+/// Refuse what the dict form of `formula_columns` cannot mean for this frame:
+/// `results` of another length than the frame, and `in_table` where the options
+/// write no table.
+///
+/// As for `table_options`, a frame without data rows and `constant_memory`
+/// write no table either and are not refused.
+fn reject_formula_column_conflicts(
+    config: &WriteConfig<'_>,
+    formulas: &IndexMap<String, FormulaColumn>,
+    row_count: usize,
+) -> Result<(), String> {
+    let one_sheet = if config.formula_columns_from_keyword {
+        ", or give this sheet its own 'formula_columns' in its options"
+    } else {
+        ""
+    };
+    for (name, column) in formulas {
+        if let Some(results) = &column.results {
+            if results.len() != row_count {
+                return Err(format!(
+                    "formula_columns['{name}']: 'results' has {} values and the frame has \
+                     {row_count} data rows; give one per row{one_sheet}",
+                    results.len()
+                ));
+            }
+        }
+        if column.in_table && config.table_style.is_none() {
+            return Err(format!(
+                "formula_columns['{name}']: 'in_table' puts the column in the Excel table of \
+                 the frame, and table_style is not set, so no table is written. Set \
+                 table_style, or leave out 'in_table'{one_sheet}"
+            ));
+        }
+        if column.in_table && !config.include_header {
+            return Err(format!(
+                "formula_columns['{name}']: 'in_table' puts the column in the Excel table of \
+                 the frame, and header=False writes no table. Set header=True, or leave out \
+                 'in_table'{one_sheet}"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Refuse a `[@Name]` that names no column of the table, because Excel does not
+/// open a file with such a formula. `headers` are the final ones, after `cells`
+/// and the other options that can rewrite a header.
+fn reject_unknown_row_references(
+    formulas: &IndexMap<String, FormulaColumn>,
+    table_formulas: usize,
+    headers: &[String],
+) -> Result<(), String> {
+    if table_formulas == 0 {
+        return Ok(());
+    }
+    let known: Vec<String> = headers.iter().map(|h| h.trim().to_lowercase()).collect();
+    for (name, column) in formulas.iter().take(table_formulas) {
+        let references = same_row_columns(&column.formula);
+        let unknown = references
+            .iter()
+            .find(|reference| !known.contains(&reference.trim().to_lowercase()));
+        if let Some(unknown) = unknown {
+            return Err(format!(
+                "formula_columns['{name}']: the formula reads '[@{unknown}]', and the table has \
+                 no column with this header"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The total of each table column, in column order, from the keys of
 /// `table_options['columns']`: a column name or a pattern, matched as
 /// `column_formats` matches them, the first matching key deciding. A key that
-/// matches no column of the frame is refused; the formula columns are not
-/// columns of the table.
+/// matches no column of the table is refused; the formula columns beside the
+/// table are none.
 fn match_column_totals<'a>(
     columns: &[String],
     options: &'a TableOptions,
@@ -791,15 +863,32 @@ pub(crate) fn write_frame(
 
     // Track max content lengths for autofit+cap (only when both are active)
     let track_widths = config.autofit && opts.column_widths.is_some_and(|w| w.contains_key("_all"));
-    let mut max_lens = vec![0usize; columns.len()];
-    // Header lengths on their own, for the filter-button allowance below.
-    let mut header_lens = vec![0usize; columns.len()];
-
     // Refuse a frame that would run off the bottom of the grid below `startrow`
     // before writing any of it, with a message that names the offset.
     let row_count: usize = dataframe_row_count(df).map_err(ConvertError::Config)?;
+    let has_table = creates_table(
+        config.constant_memory,
+        config.include_header,
+        config.table_style.is_some(),
+        row_count,
+        col_count > 0,
+    );
+    // The columns whose header the frame writes: its own, and the formula
+    // columns that belong to its table. Those are the first formula columns.
+    let mut headed_columns = Cow::Borrowed(columns.as_slice());
+    if let Some(formulas) = opts.formula_columns {
+        reject_formula_column_conflicts(config, formulas, row_count)
+            .map_err(ConvertError::Config)?;
+        let in_table = formulas.iter().filter(|(_, column)| column.in_table);
+        let names: Vec<String> = in_table.map(|(name, _)| name.clone()).collect();
+        if !names.is_empty() {
+            headed_columns.to_mut().extend(names);
+        }
+    }
     // The table options of a frame that asks for a table; constant_memory
     // skips the table and them with it.
+    // A frame that writes no table for want of data is checked like the others:
+    // a total of a formula column is right or wrong whatever the data.
     let table_options = table_options.filter(|_| {
         table_requested(
             config.constant_memory,
@@ -808,17 +897,21 @@ pub(crate) fn write_frame(
         )
     });
     let column_totals = match table_options {
-        Some(options) => match_column_totals(&columns, options).map_err(ConvertError::Config)?,
+        Some(options) => {
+            match_column_totals(&headed_columns, options).map_err(ConvertError::Config)?
+        }
         None => Vec::new(),
     };
-    let total_row = table_options.is_some_and(TableOptions::has_total_row)
-        && creates_table(
-            config.constant_memory,
-            config.include_header,
-            config.table_style.is_some(),
-            row_count,
-            col_count > 0,
-        );
+    if !has_table {
+        headed_columns = Cow::Borrowed(columns.as_slice());
+    }
+    let table_formulas = headed_columns.len() - columns.len();
+    let table_col_count = excel_column_count(headed_columns.len()).map_err(ConvertError::Config)?;
+    let mut max_lens = vec![0usize; headed_columns.len()];
+    // Header lengths on their own, for the filter-button allowance below.
+    let mut header_lens = vec![0usize; headed_columns.len()];
+
+    let total_row = table_options.is_some_and(TableOptions::has_total_row) && has_table;
     let rows_needed = row_count as u64 + u64::from(config.include_header) + u64::from(total_row);
     if u64::from(config.startrow) + rows_needed > u64::from(MAX_ROW_1BASED) {
         return Err(ConvertError::Config(format!(
@@ -838,7 +931,7 @@ pub(crate) fn write_frame(
     // Cannot overflow: bounded by the check above.
     let total_row_idx = config.startrow + u32::from(config.include_header) + row_count as u32;
     if total_row {
-        reject_total_row_writes(sheet_writes, sheet_name, total_row_idx, col_count)
+        reject_total_row_writes(sheet_writes, sheet_name, total_row_idx, table_col_count)
             .map_err(ConvertError::Config)?;
     }
     let filters = FrameFilters::plan(py, &columns, opts).map_err(ConvertError::Config)?;
@@ -877,18 +970,16 @@ pub(crate) fn write_frame(
     if config.include_header {
         // A table snapshots the worksheet headers. Write the final labels here so
         // width measurement, the schema, and later cell edits see the same text.
-        let headers = if creates_table(
-            config.constant_memory,
-            config.include_header,
-            config.table_style.is_some(),
-            row_count,
-            col_count > 0,
-        ) {
-            table_headers(py, sheet_name, &columns, table_header_edits)
+        let headers = if has_table {
+            table_headers(py, sheet_name, &headed_columns, table_header_edits)
                 .map_err(ConvertError::Config)?
         } else {
             Cow::Borrowed(columns.as_slice())
         };
+        if let Some(formulas) = opts.formula_columns {
+            reject_unknown_row_references(formulas, table_formulas, &headers)
+                .map_err(ConvertError::Config)?;
+        }
         for (col_idx, col_name) in headers.iter().enumerate() {
             let col = col_idx as u16; // the frame width was checked against Excel's grid
             if track_widths {
@@ -913,7 +1004,7 @@ pub(crate) fn write_frame(
         row_idx = config.startrow + 1; // cannot overflow: bounded by the check above
     }
     if track_widths && total_row {
-        // A total label is text in the frame's columns, so the capped fit has
+        // A total label is text in the table's columns, so the capped fit has
         // to make room for it as for a data cell.
         for (col_idx, total) in column_totals.iter().enumerate() {
             if let Some(label) = total.and_then(|t| t.label.as_ref()) {
@@ -1060,6 +1151,11 @@ pub(crate) fn write_frame(
         } else {
             0.0
         };
+    if let Some(formulas) = opts.formula_columns {
+        for (len, column) in max_lens[columns.len()..].iter_mut().zip(formulas.values()) {
+            *len = (*len).max(longest_result(column));
+        }
+    }
     let mut content_widths: Vec<f64> = if track_widths {
         max_lens
             .iter()
@@ -1081,6 +1177,7 @@ pub(crate) fn write_frame(
         sheet_name,
         &columns,
         col_count,
+        table_formulas,
         row_idx,
         row_count,
         config,
@@ -1128,25 +1225,29 @@ pub(crate) fn write_frame(
     }
 
     // Formula columns follow the frame's own, in the order they were given.
+    drop(headed_columns);
     let mut header_names = columns;
     if let Some(formulas) = opts.formula_columns {
         let added = usize::from(total_cols - col_count);
         header_names.extend(formulas.keys().take(added).cloned());
         if track_widths {
-            // Only the header has a known length: no formula is calculated
-            // here. A plain-range autofilter spans these columns; a table and
-            // its buttons stop before them.
+            // Only the header and the results the caller gave have a known
+            // length: no formula is calculated here. A plain-range autofilter
+            // spans these columns; the columns of a table are measured above.
             let button = if config.autofilter {
                 FILTER_BUTTON_WIDTH
             } else {
                 0.0
             };
-            content_widths.extend(formulas.keys().take(added).map(|name| {
-                if config.include_header {
-                    (name.chars().count() as f64 + 1.0 + button).max(8.43)
+            let beside_table = formulas.iter().take(added).skip(table_formulas);
+            content_widths.extend(beside_table.map(|(name, column)| {
+                let content = longest_result(column) as f64 + 1.0;
+                let header = if config.include_header {
+                    name.chars().count() as f64 + 1.0 + button
                 } else {
-                    8.43
-                }
+                    0.0
+                };
+                content.max(header).max(8.43)
             }));
         }
     }
@@ -1179,6 +1280,12 @@ pub(crate) fn write_frame(
         content_widths,
         header_names,
     })
+}
+
+/// The length of a formula column's longest stored result, 0 without results.
+fn longest_result(column: &FormulaColumn) -> usize {
+    let results = column.results.iter().flatten();
+    results.map(|r| r.chars().count()).max().unwrap_or(0)
 }
 
 /// Width of a filter button, in the character units column widths are given in.
@@ -1544,6 +1651,7 @@ fn apply_frame_features(
     sheet_name: &str,
     columns: &[String],
     col_count: u16,
+    table_formulas: usize,
     last_row_idx: u32,
     row_count: usize,
     config: &WriteConfig<'_>,
@@ -1581,13 +1689,25 @@ fn apply_frame_features(
             table = apply_table_options(table, options);
 
             let has_totals = options.has_total_row() && totals.iter().any(Option::is_some);
-            let own_header_fmts = &header_fmts[..columns.len()];
-            if own_header_fmts.iter().any(Option::is_some) || has_totals {
-                let table_columns: Vec<TableColumn> = (0..columns.len())
+            let table_width = columns.len() + table_formulas;
+            let table_header_fmts = &header_fmts[..table_width];
+            if table_header_fmts.iter().any(Option::is_some) || has_totals || table_formulas > 0 {
+                let first_data_row = config.startrow + 1;
+                let formula_of = |index: usize| {
+                    let formulas = opts.formula_columns.filter(|_| index < table_width)?;
+                    let (_, column) = formulas.get_index(index.checked_sub(columns.len())?)?;
+                    // Excel stores the formula of the first data row as the
+                    // column's, and moves it to the others itself.
+                    Some(row_formula(&column.formula, first_data_row))
+                };
+                let table_columns: Vec<TableColumn> = (0..table_width)
                     .map(|index| {
                         let mut column = TableColumn::new();
-                        if let Some(fmt) = &own_header_fmts[index] {
+                        if let Some(fmt) = &table_header_fmts[index] {
                             column = column.set_header_format(fmt);
+                        }
+                        if let Some(formula) = formula_of(index) {
+                            column = column.set_formula(formula.as_str());
                         }
                         match totals.get(index) {
                             Some(Some(total)) if has_totals => apply_column_total(column, total),
@@ -1600,7 +1720,7 @@ fn apply_frame_features(
 
             // The total row is one more row of the table, below the data.
             let last_row = last_row_idx.saturating_sub(1) + u32::from(options.has_total_row());
-            let last_col = col_count.saturating_sub(1);
+            let last_col = excel_column_count(table_width)?.saturating_sub(1);
 
             worksheet
                 .add_table(config.startrow, 0, last_row, last_col, &table)
@@ -1619,6 +1739,7 @@ fn apply_frame_features(
             let formula_cols_added = apply_formula_columns(
                 worksheet,
                 formulas,
+                table_formulas,
                 col_count,
                 config.include_header.then_some(config.startrow),
                 data_row_start,

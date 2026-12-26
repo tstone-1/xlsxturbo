@@ -67,16 +67,6 @@ writes is opened in Excel with `scripts/excel_open_check.ps1` before it counts a
   digits"). Filed upstream as #253. Decided 2026-12-26: wait for the fix and check before the next
   release; if it is not fixed by then, refuse such a number with a clear error.
 
-**Phase 4: formulas and tables**
-
-- [ ] Results for formulas: `Formula::set_result`. `formula_columns` cache `<v>0</v>` for every
-  formula, so pandas and openpyxl with `data_only=True` read 0, even for text, Boolean and error
-  results. The caller has to supply the results. The sentence that formulas show 0 in manual
-  mode then changes in `docs/formulas.md`, `docs/tables.md` and both `calculation_mode` docstrings
-  in `src/lib.rs` and `xlsxturbo.pyi`.
-- [ ] Calculated table columns: `TableColumn::set_formula`. `formula_columns` writes its formulas
-  beside the table today. The crate rewrites `@` through `escape_table_functions()`.
-
 **Phase 5: workbook look**
 
 - [ ] Default font, row height and column width: `Workbook::set_default_format`. It must run before
@@ -89,6 +79,7 @@ writes is opened in Excel with `scripts/excel_open_check.ps1` before it counts a
 
 **Decided otherwise**
 
+- Stored results for `array_formulas` and table totals wait until somebody asks: both keep 0.
 - Streaming to a file-like output has its own entry above, with three open questions.
 - Macros, form buttons and custom ribbon UI stay out: xlsxturbo writes no macros.
 - `TableColumn::set_format`, `TableColumn::set_header` and `Table::set_header_row(false)` stay out,

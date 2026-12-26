@@ -334,8 +334,8 @@ With `autofit=True` and `'_all'`, a short column is not made narrower than Excel
 width of 8.43, unless the cap itself is lower. `autofit=True` alone has no such minimum.
 
 `'_all'` also covers the columns added by `formula_columns`. With `autofit=True` they are
-fitted to their header, because the results of the formulas are not known until Excel
-calculates them.
+fitted to their header and to their [stored results](formulas.md#stored-results), if you
+give any: the other results are not known until Excel calculates them.
 
 ## Merged Cells
 

@@ -559,6 +559,7 @@ impl SheetEntry<'_> {
             row_heights,
             constant_memory,
             table_options_from_keyword: self.config.table_options.is_none(),
+            formula_columns_from_keyword: self.config.formula_columns.is_none(),
         }
     }
 }
@@ -833,6 +834,9 @@ fn csv_to_xlsx(
 ///     formula_columns: Dict mapping column names to Excel formula templates (default: None).
 ///                      Use {row} as placeholder for the current row number.
 ///                      Example: {"Total": "=SUM(A{row}:C{row})"}
+///                      A dict {"formula": ..., "results": [...], "in_table": True} stores the
+///                      results (one per data row) for programs that do not calculate, and
+///                      makes the column part of the table_style table.
 ///     merged_ranges: List of merge specs: (range, text) or (range, text, format_dict) (default: None).
 ///                    Example: [("A1:D1", "Title", {"bold": True, "bg_color": "#4F81BD"})]
 ///     hyperlinks: List of link specs: (cell_ref, url), (cell_ref, url, display_text), or a dict
@@ -971,8 +975,8 @@ fn csv_to_xlsx(
 ///                            (default: False). This does not prevent editing.
 ///     calculation_mode: When Excel recalculates formulas: 'automatic' (the default),
 ///                       'manual' or 'automatic_except_data_tables' (the data tables of a
-///                       What-If analysis). In manual mode formulas show 0 until
-///                       the reader presses F9.
+///                       What-If analysis). In manual mode formulas show 0, or
+///                       their stored result, until the reader presses F9.
 ///     tab_ratio: Width of the sheet tab bar in percent of the space it shares with
 ///                the horizontal scroll bar, 0 to 100 (default: None, which is Excel's 60).
 ///     chartsheets: Dict of sheet name -> options: sheets that hold one chart and no
@@ -1298,6 +1302,7 @@ fn df_to_xlsx<'py>(
         row_heights: row_heights.as_ref(),
         constant_memory,
         table_options_from_keyword: false,
+        formula_columns_from_keyword: false,
     };
 
     let mut buffer = Vec::new();
@@ -1408,6 +1413,9 @@ fn version() -> &'static str {
 ///                          Example: {"score": {"type": "2_color_scale", "min_color": "#FF0000", "max_color": "#00FF00"}}
 ///     formula_columns: Dict mapping column names to Excel formula templates (default: None).
 ///                      Use {row} as placeholder for the current row number.
+///                      A dict {"formula": ..., "results": [...], "in_table": True} stores the
+///                      results (one per data row) for programs that do not calculate, and
+///                      makes the column part of the table_style table.
 ///     merged_ranges: List of merge specs: (range, text) or (range, text, format_dict) (default: None).
 ///     hyperlinks: List of link specs: (cell_ref, url), (cell_ref, url, display_text), or a dict
 ///                 with cell, url and optional text, tip and format (default: None).
@@ -1526,8 +1534,8 @@ fn version() -> &'static str {
 ///                            (default: False). This does not prevent editing.
 ///     calculation_mode: When Excel recalculates formulas: 'automatic' (the default),
 ///                       'manual' or 'automatic_except_data_tables' (the data tables of a
-///                       What-If analysis). In manual mode formulas show 0 until
-///                       the reader presses F9.
+///                       What-If analysis). In manual mode formulas show 0, or
+///                       their stored result, until the reader presses F9.
 ///     tab_ratio: Width of the sheet tab bar in percent of the space it shares with
 ///                the horizontal scroll bar, 0 to 100 (default: None, which is Excel's 60).
 ///     chartsheets: Dict of sheet name -> options: sheets that hold one chart and no

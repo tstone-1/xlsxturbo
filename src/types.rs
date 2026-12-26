@@ -273,6 +273,18 @@ pub(crate) struct SheetView {
     pub(crate) background_image: Option<ImageSource>,
 }
 
+/// One entry of `formula_columns`: the template of its formulas, and what the
+/// dict form adds to it.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct FormulaColumn {
+    pub(crate) formula: String,
+    /// The stored result per data row, spelled as the writer takes it (see
+    /// `extract::formula_result`). `None` leaves the writer's 0.
+    pub(crate) results: Option<Vec<String>>,
+    /// Whether the column belongs to the frame's Excel table.
+    pub(crate) in_table: bool,
+}
+
 /// A declared array output rectangle; dynamic arrays may spill further in Excel.
 #[derive(Debug, Clone)]
 pub(crate) struct ArrayFormula {
@@ -1106,8 +1118,8 @@ pub(crate) struct SheetConfig {
     pub(crate) row_heights: Option<HashMap<u32, f64>>,
     pub(crate) column_formats: Option<IndexMap<String, HashMap<String, Py<PyAny>>>>, // Pattern -> format dict (ordered)
     pub(crate) conditional_formats: Option<ConditionalFormatConfigs>, // Column/pattern -> list of conditional format configs
-    pub(crate) formula_columns: Option<IndexMap<String, String>>, // Column name -> formula template (ordered)
-    pub(crate) merged_ranges: Option<Vec<MergedRange>>,           // (range, text, format)
+    pub(crate) formula_columns: Option<IndexMap<String, FormulaColumn>>, // Column name -> formula (ordered)
+    pub(crate) merged_ranges: Option<Vec<MergedRange>>,                  // (range, text, format)
     pub(crate) hyperlinks: Option<Vec<Hyperlink>>, // (cell, url, optional display_text)
     // The following feature maps use `IndexMap` (not `HashMap`) so their
     // iteration order follows Python dict insertion order — a `HashMap`'s
@@ -1184,6 +1196,8 @@ pub(crate) struct WriteConfig<'a> {
     /// The frame's `table_options` is `dfs_to_xlsx`'s workbook-wide keyword,
     /// not its sheet's own: a refusal then names the switch for one sheet.
     pub(crate) table_options_from_keyword: bool,
+    /// The same for the frame's `formula_columns`.
+    pub(crate) formula_columns_from_keyword: bool,
 }
 
 /// Minimal "is this collection empty" trait so `present_complex_options` can
@@ -1327,7 +1341,7 @@ define_options! {
     header_format: HashMap<String, Py<PyAny>>,
     column_formats: IndexMap<String, HashMap<String, Py<PyAny>>>,
     conditional_formats: ConditionalFormatConfigs,
-    formula_columns: IndexMap<String, String>,
+    formula_columns: IndexMap<String, FormulaColumn>,
     merged_ranges: Vec<MergedRange>,
     hyperlinks: Vec<Hyperlink>,
     comments: IndexMap<String, Comment>,

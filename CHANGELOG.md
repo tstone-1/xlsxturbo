@@ -25,6 +25,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `label_format` in a chart `trendline` sets the fill and border of the equation label.
 - `chartsheets` adds sheets that hold one chart and no cells, in front of or behind the other
   sheets, with a tab color and `zoom_to_fit`. Works with `constant_memory` too.
+- A `formula_columns` entry can be a dict. Its `results` are stored as the results of the
+  formulas, so pandas and openpyxl with `data_only=True` read them instead of 0. With
+  `in_table` the column becomes part of the Excel table, and Excel fills in the formula in new
+  rows.
 - `tab_ratio` sets the width of the sheet tab bar in percent of the space it shares with the
   horizontal scroll bar.
 

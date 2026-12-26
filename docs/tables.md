@@ -208,8 +208,8 @@ counts it. An empty string writes nothing and is refused: leave the key out inst
 The keys of `columns` are matched against the frame's column names as `column_formats`
 matches them: an exact name, or `'prefix*'`, `'*suffix'` and `'*contains*'`. The first
 key that matches a column decides it, and a key that matches no column is refused.
-Formula columns from `formula_columns` sit beside the table, not in it, so they take no
-total.
+A column from `formula_columns` can have a total if it sets
+[`in_table`](formulas.md#formula-columns-in-the-table); the others sit beside the table.
 
 `total_function` is one of `'average'`, `'count'`, `'count_nums'`, `'max'`, `'min'`,
 `'std_dev'`, `'sum'` and `'var'`, which Excel writes as `SUBTOTAL` formulas that skip

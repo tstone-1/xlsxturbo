@@ -44,6 +44,7 @@ from xlsxturbo.types import (
     DocumentProperties as DocumentProperties,
     FilterCondition as FilterCondition,
     FilterConditionPair as FilterConditionPair,
+    FormulaColumnOptions as FormulaColumnOptions,
     HeaderFormat as HeaderFormat,
     HyperlinkOptions as HyperlinkOptions,
     IgnoreError as IgnoreError,
@@ -119,6 +120,7 @@ __all__ = [
     "FilePermissionError",
     "FilterCondition",
     "FilterConditionPair",
+    "FormulaColumnOptions",
     "FrameOverlapError",
     "HeaderFormat",
     "HyperlinkOptions",
@@ -275,7 +277,7 @@ def df_to_xlsx(
     constant_memory: bool = False,
     column_formats: Mapping[str, ColumnFormat] | None = None,
     conditional_formats: Mapping[str, ConditionalFormat | Sequence[ConditionalFormat]] | None = None,
-    formula_columns: Mapping[str, str] | None = None,
+    formula_columns: Mapping[str, str | FormulaColumnOptions] | None = None,
     merged_ranges: Sequence[tuple[str, str] | tuple[str, str, HeaderFormat]] | None = None,
     hyperlinks: Sequence[tuple[str, str] | tuple[str, str, str] | HyperlinkOptions] | None = None,
     comments: Mapping[str, str | CommentOptions] | None = None,
@@ -376,6 +378,9 @@ def df_to_xlsx(
         formula_columns: Dict mapping new column names to Excel formula templates.
             Use {row} placeholder for the current row number (1-based Excel row).
             Example: {'Total': '=A{row}+B{row}', 'Percentage': '=C{row}/D{row}*100'}
+            A dict {'formula': ..., 'results': [...], 'in_table': True} stores the results
+            (one per data row) for programs that do not calculate, and makes the column
+            part of the table_style table.
         merged_ranges: List of (range, text) or (range, text, format) tuples to merge cells.
             Range uses Excel notation (e.g., 'A1:D1'). Format uses HeaderFormat options.
             Example: [('A1:B1', 'Title'), ('C1:D1', 'Subtitle', {'bold': True})]
@@ -511,7 +516,8 @@ def df_to_xlsx(
             (default: False). This does not prevent editing.
         calculation_mode: When Excel recalculates formulas: 'automatic' (the default),
             'manual' or 'automatic_except_data_tables' (the data tables of a What-If
-            analysis). In manual mode formulas show 0 until the reader presses F9.
+            analysis). In manual mode formulas show 0, or their stored
+            result, until the reader presses F9.
         tab_ratio: Width of the sheet tab bar in percent of the space it shares with
             the horizontal scroll bar, 0 to 100 (default: None, which is Excel's 60).
         chartsheets: Dict of sheet name -> options: sheets that hold one chart and no
@@ -621,7 +627,7 @@ def dfs_to_xlsx(
     constant_memory: bool = False,
     column_formats: Mapping[str, ColumnFormat] | None = None,
     conditional_formats: Mapping[str, ConditionalFormat | Sequence[ConditionalFormat]] | None = None,
-    formula_columns: Mapping[str, str] | None = None,
+    formula_columns: Mapping[str, str | FormulaColumnOptions] | None = None,
     merged_ranges: Sequence[tuple[str, str] | tuple[str, str, HeaderFormat]] | None = None,
     hyperlinks: Sequence[tuple[str, str] | tuple[str, str, str] | HyperlinkOptions] | None = None,
     comments: Mapping[str, str | CommentOptions] | None = None,
@@ -723,6 +729,9 @@ def dfs_to_xlsx(
             Every name or pattern must match at least one column.
         formula_columns: Dict mapping new column names to Excel formula templates.
             Use {row} placeholder for the current row number (1-based Excel row).
+            A dict {'formula': ..., 'results': [...], 'in_table': True} stores the results
+            (one per data row) for programs that do not calculate, and makes the column
+            part of the table_style table.
         merged_ranges: List of (range, text) or (range, text, format) tuples to merge cells.
             Range uses Excel notation (e.g., 'A1:D1'). Format uses HeaderFormat options.
         hyperlinks: List of (cell, url) or (cell, url, display_text) tuples, or HyperlinkOptions dicts.
@@ -839,7 +848,8 @@ def dfs_to_xlsx(
             (default: False). This does not prevent editing.
         calculation_mode: When Excel recalculates formulas: 'automatic' (the default),
             'manual' or 'automatic_except_data_tables' (the data tables of a What-If
-            analysis). In manual mode formulas show 0 until the reader presses F9.
+            analysis). In manual mode formulas show 0, or their stored
+            result, until the reader presses F9.
         tab_ratio: Width of the sheet tab bar in percent of the space it shares with
             the horizontal scroll bar, 0 to 100 (default: None, which is Excel's 60).
         chartsheets: Dict of sheet name -> options: sheets that hold one chart and no

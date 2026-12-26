@@ -77,6 +77,7 @@ from xlsxturbo.types import (
     DocumentProperties,
     FilterCondition,
     FilterConditionPair,
+    FormulaColumnOptions,
     HeaderFormat,
     HyperlinkOptions,
     IgnoreError,
@@ -213,7 +214,7 @@ class ExportOptions:
 
     # Content
     cells: Mapping[str, str | int | float | bool | date | datetime | CellValueOptions | None] | None = _UNSET
-    formula_columns: Mapping[str, str] | None = _UNSET
+    formula_columns: Mapping[str, str | FormulaColumnOptions] | None = _UNSET
     array_formulas: Mapping[str, str | ArrayFormulaOptions] | None = _UNSET
     merged_ranges: Sequence[tuple[str, str] | tuple[str, str, HeaderFormat]] | None = _UNSET
     hyperlinks: Sequence[tuple[str, str] | tuple[str, str, str] | HyperlinkOptions] | None = _UNSET
