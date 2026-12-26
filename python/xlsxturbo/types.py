@@ -49,6 +49,7 @@ from typing import Literal, Protocol, TypedDict
 __all__ = [
     "ArrayFormulaOptions",
     "BinaryWriter",
+    "CalculationMode",
     "CellValueOptions",
     "ChartAxisOptions",
     "ChartCombineOptions",
@@ -127,6 +128,8 @@ class BinaryWriter(Protocol):
 
 OutputTarget = PathArg | BinaryWriter
 
+# When Excel recalculates the formulas; "tables" are its What-If data tables.
+CalculationMode = Literal["automatic", "manual", "automatic_except_tables"]
 DateOrder = Literal["auto", "mdy", "us", "dmy", "eu", "european"]
 ValidationType = Literal[
     "list",
@@ -482,6 +485,8 @@ class _ImageOptionalKeys(TypedDict, total=False):
     tip: str  # Screen tip of the image's hyperlink (needs url)
     decorative: bool  # Mark the image as decorative for screen readers
     object_movement: ObjectMovement  # How the image follows cells that move or resize
+    place_in_cell: bool  # The image becomes the cell's value; not with size, offset or movement keys
+    format: ColumnFormat  # Cell format, e.g. to centre the image; needs place_in_cell
 
 
 class ImageOptions(_ImageRequired, _ImageOptionalKeys, total=False):
@@ -1162,6 +1167,7 @@ class SheetViewOptions(TypedDict, total=False):
     hidden_columns: Sequence[str]  # Excel columns, e.g. ["B", "D:F"]
     default_row_height: float  # Points, 0.75 to 409.5
     hide_unused_rows: bool  # Hide unused rows without listing them individually
+    background_image: str | bytes  # Picture tiled behind the cells on screen (path or bytes); not printed
 
 
 class _RowGroupRequired(TypedDict):

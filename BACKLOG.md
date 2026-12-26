@@ -60,18 +60,6 @@ comparison matches names only, so a missing argument or enum value can still be 
 order; option names are proposals. Every item follows `dev-docs/adding-a-feature.md`, and what it
 writes is opened in Excel with `scripts/excel_open_check.ps1` before it counts as done.
 
-**Phase 1: small settings**
-
-- [ ] `calculation_mode` (workbook): `Workbook::set_calculation_mode`, automatic, manual or
-  automatic except data tables. Formula cells hold a cached 0 today, so manual mode would show 0
-  until F9. The docs have to say so, or it ships together with stored formula results.
-- [ ] `tab_ratio` (workbook): `Workbook::set_tab_ratio`, 0 to 100 percent.
-- [ ] `background_image` (sheet): `Worksheet::insert_background_image`, a path or bytes as in
-  `header_images`. Excel shows it on screen and does not print it.
-- [ ] Images placed in the cell: `Worksheet::embed_image` and `embed_image_with_format`, as a key
-  of `images`. The cell then holds the image, so it counts as a cell write (`cell_writes`, total
-  row, frame bounds). Position, size and `object_movement` keys have no meaning there.
-
 **Phase 2: filters**
 
 - [ ] `filters` (sheet, per column): `Worksheet::filter_column` with `FilterCondition`, either a
@@ -138,3 +126,6 @@ writes is opened in Excel with `scripts/excel_open_check.ps1` before it counts a
 - [ ] File the upstream findings that have no visible fault yet, once one is shown: the two
   silent sheet-state fixes, the unescaped alt texts of a table, a total label written beside a
   total function.
+- [ ] File the two in-cell image findings (`dev-docs/upstream-rust-xlsxwriter.md`, "In-cell
+  images"). The first has a visible fault: Excel refuses a workbook in which only some in-cell
+  images have alt text. Needs a plain Rust reproducer and the independent audit first.

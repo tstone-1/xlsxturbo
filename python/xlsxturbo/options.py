@@ -65,6 +65,7 @@ from typing import Any, cast
 
 from xlsxturbo.types import (
     ArrayFormulaOptions,
+    CalculationMode,
     CellValueOptions,
     ChartOptions,
     CheckboxOptions,
@@ -111,7 +112,15 @@ _UNSET: Any = _Unset.TOKEN
 # difference from the field list rather than as a second copy of it, so
 # `as_sheet_options` cannot drift from the dataclass.
 _WORKBOOK_ONLY = frozenset(
-    {"constant_memory", "defined_names", "compression_level", "properties", "read_only_recommended"}
+    {
+        "constant_memory",
+        "defined_names",
+        "compression_level",
+        "properties",
+        "read_only_recommended",
+        "calculation_mode",
+        "tab_ratio",
+    }
 )
 
 
@@ -234,6 +243,8 @@ class ExportOptions:
     compression_level: int | None = _UNSET
     properties: DocumentProperties | None = _UNSET
     read_only_recommended: bool = _UNSET
+    calculation_mode: CalculationMode | None = _UNSET
+    tab_ratio: int | None = _UNSET
 
     def __repr__(self) -> str:
         """The dataclass repr, with the passwords inside ``protection`` shown as ``'***'``.

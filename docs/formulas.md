@@ -120,3 +120,29 @@ xlsxturbo.dfs_to_xlsx([
 - Defined names are workbook-level (not per-sheet)
 - References must use Excel notation with sheet name: `=Sheet1!$A$1:$D$100`
 - Works with both `df_to_xlsx` and `dfs_to_xlsx`
+
+## Calculation mode
+
+Excel recalculates every formula when it opens the workbook and after each change.
+`calculation_mode` changes that for the whole workbook:
+
+| Value | Excel recalculates |
+|---|---|
+| `'automatic'` | On opening and after every change (the default) |
+| `'manual'` | Only when the reader presses F9 |
+| `'automatic_except_tables'` | As `'automatic'`, but not the data tables of a What-If analysis |
+
+```python
+import pandas as pd
+import xlsxturbo
+
+df = pd.DataFrame({'Price': [10, 20], 'Amount': [3, 4]})
+xlsxturbo.df_to_xlsx(df, "report.xlsx",
+    formula_columns={'Total': '=A{row}*B{row}'},
+    calculation_mode='manual',
+)
+```
+
+In manual mode the formulas show 0 until the reader presses F9, because xlsxturbo stores 0
+as the result of each formula. That includes the totals of an Excel table. Excel also takes
+the mode of the first workbook opened in a session for all others opened after it.

@@ -56,6 +56,8 @@ drift from the implementation -- see `scripts/gen_capability_matrix.py`.
 | `ignore_errors` | yes | yes | -- | yes | applies |
 | `array_formulas` | yes | yes | -- | yes | skipped |
 | `header_formats` | yes | yes | -- | yes | applies |
+| `calculation_mode` | yes | yes | -- | -- | applies |
+| `tab_ratio` | yes | yes | -- | -- | applies |
 | `parallel` | -- | -- | yes | -- | n/a |
 | `date_order` | -- | -- | yes | -- | n/a |
 
@@ -71,5 +73,5 @@ DataFrame and use `df_to_xlsx`.
 everything else does, which streaming output cannot do. A new option defaults to skipped,
 so this list only grows deliberately.
 
-Of the 40 options accepted by `dfs_to_xlsx`, 35 can be
-overridden per sheet. The other 5 apply workbook-wide.
+Of the 42 options accepted by `dfs_to_xlsx`, 35 can be
+overridden per sheet. The other 7 apply workbook-wide.

@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `place_in_cell` in an `images` entry makes the image the value of its cell, like Excel's
+  "Place in Cell", with an optional cell `format`. It needs a current Excel; older versions
+  show `#VALUE!`.
+- `background_image` in `sheet_view` shows a picture behind the cells on screen.
+- `calculation_mode` sets when Excel recalculates the formulas of the workbook:
+  `automatic`, `manual` or `automatic_except_tables`.
+- `tab_ratio` sets the width of the sheet tab bar in percent of the window.
+
+### Fixed
+
+- The printing page said that the first page number and header and footer pictures are not
+  supported. Both have been since 1.17.0.
+
 ## [1.19.0] - 2026-12-22
 
 ### Added

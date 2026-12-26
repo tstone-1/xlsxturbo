@@ -51,6 +51,7 @@ xlsxturbo.df_to_xlsx(df, "report.xlsx", sheet_name="Data",
 | `hidden_columns` | Column letters or ranges, such as `['B', 'D:F']` |
 | `default_row_height` | Height in points from 0.75 to 409.5, rounded to the nearest pixel (0.75 points) |
 | `hide_unused_rows` | `True` hides unused rows across the sheet |
+| `background_image` | A picture repeated behind the cells: an image path (string) or image bytes. It shows on screen only; for a picture on paper use `header_images` of [`page_setup`](printing.md) |
 
 Cells are plain Excel references such as `'B2'` or `'B2:D5'`, in upper or lower case.
 `selection`, `top_left_cell` and `freeze_panes_top_left_cell` are stricter than `cells` and

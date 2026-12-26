@@ -42,7 +42,10 @@ pub(crate) fn format_only_cells(writes: &[CellWriteSpan<'_>]) -> Result<FormatBa
         match write.value {
             HeaderValue::Cell(_) | HeaderValue::Array => {}
             HeaderValue::Merge => merged.push(write),
-            HeaderValue::Link(_) | HeaderValue::Rich(_) | HeaderValue::Checkbox => {
+            HeaderValue::Link(_)
+            | HeaderValue::Rich(_)
+            | HeaderValue::Image
+            | HeaderValue::Checkbox => {
                 single.insert((write.first_row, write.first_col), write);
             }
         }
@@ -145,6 +148,8 @@ enum HeaderValue<'a> {
     Cell(&'a CellWrite),
     Link(&'a Hyperlink),
     Rich(&'a [RichTextSegment]),
+    /// An image with `place_in_cell`; one that floats over the cells writes none.
+    Image,
     Checkbox,
     Array,
     Merge,
@@ -247,6 +252,11 @@ pub(crate) fn cell_writes<'a>(sheet: &'a str, opts: &EffectiveOpts<'a>) -> Vec<C
     for (cell, segments) in opts.rich_text.into_iter().flatten() {
         single(cell, "rich_text", HeaderValue::Rich(segments));
     }
+    for (cell, image) in opts.images.into_iter().flatten() {
+        if image.in_cell {
+            single(cell, "images", HeaderValue::Image);
+        }
+    }
     for cell in opts.checkboxes.into_iter().flat_map(|m| m.keys()) {
         single(cell, "checkboxes", HeaderValue::Checkbox);
     }
@@ -345,7 +355,10 @@ pub(crate) fn table_headers<'a>(
                                 ),
                             })
                         }
-                        HeaderValue::Checkbox | HeaderValue::Merge | HeaderValue::Array => None,
+                        HeaderValue::Image
+                        | HeaderValue::Checkbox
+                        | HeaderValue::Merge
+                        | HeaderValue::Array => None,
                     };
                     text.filter(|s| !s.is_empty()).ok_or_else(|| {
                         format!(

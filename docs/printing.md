@@ -160,10 +160,3 @@ the sheet sets it, and a later entry that sets one is refused.
 
 It also works with [`constant_memory=True`](constant-memory.md): the writer stores the
 settings and writes them after the rows.
-
-## Not covered
-
-`page_setup` does not set the first page number. The writer stores the number in the
-attribute that the file format defines as an on/off flag (`useFirstPageNumber="2"`, where
-the format has `firstPageNumber="2" useFirstPageNumber="1"`), so it is left out until that
-is fixed. Header and footer pictures are not supported either.

@@ -72,6 +72,21 @@ df = pd.DataFrame({'Region': ['East', 'West'], 'Volume': [14, 23]})
 xlsxturbo.df_to_xlsx(df, "report.xlsx", read_only_recommended=True)
 ```
 
+## Tab bar width
+
+`tab_ratio` sets how much of the window's width the sheet tabs take, in percent from 0 to
+100. The horizontal scroll bar takes the rest. Excel's default is 60; a higher value shows
+more tabs of a workbook with many sheets. Like `read_only_recommended` it is an argument of
+`df_to_xlsx` and `dfs_to_xlsx` and applies to the whole workbook.
+
+```python
+import pandas as pd
+import xlsxturbo
+
+df = pd.DataFrame({'Region': ['East', 'West'], 'Volume': [14, 23]})
+xlsxturbo.dfs_to_xlsx([(df, f"Week {n}") for n in range(1, 21)], "weeks.xlsx", tab_ratio=85)
+```
+
 ## Custom properties
 
 Each value of `custom` is stored with the type Excel's Custom tab shows for it:

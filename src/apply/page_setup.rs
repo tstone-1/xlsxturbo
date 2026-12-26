@@ -1,7 +1,15 @@
 //! The `page_setup` option: how a sheet prints.
 
 use crate::types::{PageSetup, PrintImage, PRINT_SECTIONS};
-use rust_xlsxwriter::{HeaderImagePosition, Image, Worksheet};
+use rust_xlsxwriter::{HeaderImagePosition, Image, Worksheet, XlsxError};
+
+/// Load an image given as a path or as bytes.
+pub(super) fn load_image(source: &PrintImage) -> Result<Image, XlsxError> {
+    match source {
+        PrintImage::Path(path) => Image::new(path),
+        PrintImage::Data(bytes) => Image::new_from_buffer(bytes),
+    }
+}
 
 /// Apply a validated `page_setup` to a worksheet.
 ///
@@ -103,11 +111,7 @@ pub(crate) fn apply_page_setup(worksheet: &mut Worksheet, setup: &PageSetup) -> 
                 continue;
             };
             let context = |e| format!("page_setup['{key}_images']['{}']: {e}", PRINT_SECTIONS[i]);
-            let image = match source {
-                PrintImage::Path(path) => Image::new(path),
-                PrintImage::Data(bytes) => Image::new_from_buffer(bytes),
-            }
-            .map_err(context)?;
+            let image = load_image(source).map_err(context)?;
             if header {
                 worksheet.set_header_image(&image, position)
             } else {

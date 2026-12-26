@@ -632,6 +632,25 @@ one a fix listed below. Excel 16.0.20625 on Windows gave the answers about behav
 - XlsxWriter #1244: no `_xlfn.` inside a quoted sheet name.
 - Not used here: streaming mode (#246) and the `log` feature.
 
+## In-cell images: two crate findings
+
+Measured on 2026-12-26 against 0.107.0, for `place_in_cell` (`Worksheet::embed_image`). Neither
+is filed yet.
+
+- **Excel refuses a workbook in which only some in-cell images have alt text.**
+  `write_s` (`rich_value_structure.rs`) declares the `Text` key for every image as soon as one image of the workbook
+  has a description, while `write_rv` writes a text only for an image that has one, so the others
+  hold too few values. Three workbooks (text on the first image, on the second, and on the second
+  beside a decorative first) were refused with the repair dialog. Controls that opened: no text at
+  all, a text on every image, a single image with a text. Workaround: `InCellImages` in
+  `src/apply/media.rs` gives the images without a text a space, only in a workbook that has a text;
+  all mixes then open. `TestSomeImagesWithoutAltText` counts the values. Remove both when the crate
+  writes complete records.
+- **The same picture is stored once, with the alt text and decorative flag of its first use.** The
+  registry is keyed by the hash of the file contents alone, across all sheets, so a second use
+  loses its own text without a message. `place_in_cell` refuses two different settings for one
+  picture.
+
 ## Outline groups: two crate defects
 
 Measured 2026-12-11; neither changes what Excel shows.

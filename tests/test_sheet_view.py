@@ -9,6 +9,7 @@ sheet's ``tabSelected``.
 
 from __future__ import annotations
 
+import base64
 import re
 import warnings
 import zipfile
@@ -23,8 +24,13 @@ import xlsxturbo
 from xlsxturbo import ExportOptions
 from xlsxturbo.types import SheetViewOptions
 
+from tests.helpers import TINY_PNG_B64
+
 SHEET = "xl/worksheets/sheet1.xml"
 WORKBOOK = "xl/workbook.xml"
+
+
+PNG = base64.b64decode(TINY_PNG_B64)
 
 
 def _frame() -> pd.DataFrame:
@@ -52,6 +58,7 @@ def _book_view(path: str | Path) -> str:
 
 # (key, value, fragment that the key must write into the sheet)
 ACCEPTED: list[tuple[str, Any, str]] = [
+    ("background_image", PNG, "<picture r:id="),
     ("hidden_rows", ["2"], 'hidden="1"'),
     ("hidden_columns", ["B"], 'hidden="1"'),
     ("default_row_height", 21, 'defaultRowHeight="21"'),

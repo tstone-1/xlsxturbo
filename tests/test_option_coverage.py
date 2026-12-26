@@ -332,6 +332,20 @@ def _check_read_only_recommended(path: str, _factory: PathFactory) -> None:
         assert b'readOnlyRecommended="1"' in zf.read("xl/workbook.xml")
 
 
+def _check_calculation_mode(path: str, _factory: PathFactory) -> None:
+    """The mode must reach the workbook's calcPr element."""
+    xlsxturbo.df_to_xlsx(_base_df(), path, calculation_mode="manual")
+    with zipfile.ZipFile(path) as zf:
+        assert b'calcMode="manual"' in zf.read("xl/workbook.xml")
+
+
+def _check_tab_ratio(path: str, _factory: PathFactory) -> None:
+    """The ratio must reach the workbook view, in tenths of a percent."""
+    xlsxturbo.df_to_xlsx(_base_df(), path, tab_ratio=80)
+    with zipfile.ZipFile(path) as zf:
+        assert b'tabRatio="800"' in zf.read("xl/workbook.xml")
+
+
 def _check_properties(path: str, _factory: PathFactory) -> None:
     """The document properties must reach docProps/core.xml."""
     xlsxturbo.df_to_xlsx(_base_df(), path, properties={"title": "Coverage title"})
@@ -419,6 +433,8 @@ COVERAGE: dict[str, Callable[[str, PathFactory], None]] = {
     "sheet_view": _check_sheet_view,
     "properties": _check_properties,
     "read_only_recommended": _check_read_only_recommended,
+    "calculation_mode": _check_calculation_mode,
+    "tab_ratio": _check_tab_ratio,
     "protection": _check_protection,
     "table_options": _check_table_options,
     "row_groups": _check_row_groups,

@@ -60,6 +60,11 @@ pub(crate) fn apply_sheet_view(worksheet: &mut Worksheet, view: &SheetView) -> R
             .set_freeze_panes_top_cell(row, col)
             .map_err(|e| format!("sheet_view: 'freeze_panes_top_left_cell': {}", e))?;
     }
+    if let Some(source) = &view.background_image {
+        let image = super::page_setup::load_image(source)
+            .map_err(|e| format!("sheet_view: 'background_image': {}", e))?;
+        worksheet.insert_background_image(&image);
+    }
     match view.hidden {
         Some(SheetVisibility::Hidden) => {
             worksheet.set_hidden(true);

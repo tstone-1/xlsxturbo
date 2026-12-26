@@ -7,7 +7,7 @@ use crate::apply::{
     apply_images, apply_merged_ranges, apply_page_setup, apply_protection, apply_rich_text,
     apply_row_groups, apply_sheet_view, apply_sparklines, apply_table_options, apply_textboxes,
     apply_validations, cell_writes, format_only_cells, plan_pivot_tables, reject_total_row_writes,
-    table_headers, CellWriteSpan, FormatBases, FrameArea, PivotRequest,
+    table_headers, CellWriteSpan, FormatBases, FrameArea, InCellImages, PivotRequest,
 };
 use crate::errors::FileFailure;
 use crate::parse::{
@@ -29,7 +29,7 @@ use csv::ReaderBuilder;
 use indexmap::IndexMap;
 use pyo3::prelude::*;
 use rayon::prelude::*;
-use rust_xlsxwriter::{Color, Format, Table, TableColumn, Workbook, Worksheet};
+use rust_xlsxwriter::{CalculationMode, Color, Format, Table, TableColumn, Workbook, Worksheet};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -1402,8 +1402,15 @@ pub(crate) fn write_configured_sheet(
         &frame.content_widths,
     )
     .map_err(ConvertError::Config)?;
-    apply_cell_options(py, worksheet, config, &opts, &mut format_bases)
-        .map_err(ConvertError::Config)?;
+    apply_cell_options(
+        py,
+        worksheet,
+        config,
+        &opts,
+        &mut format_bases,
+        &mut InCellImages::for_workbook(py, opts.images),
+    )
+    .map_err(ConvertError::Config)?;
     Ok(frame)
 }
 
@@ -1679,6 +1686,7 @@ pub(crate) fn apply_cell_options(
     config: &WriteConfig<'_>,
     opts: &EffectiveOpts<'_>,
     format_bases: &mut FormatBases,
+    in_cell_images: &mut InCellImages,
 ) -> Result<(), String> {
     if config.constant_memory {
         return Ok(());
@@ -1715,7 +1723,7 @@ pub(crate) fn apply_cell_options(
     // Apply images
     if let Some(imgs) = opts.images {
         if !imgs.is_empty() {
-            apply_images(py, worksheet, imgs)?;
+            apply_images(py, worksheet, imgs, in_cell_images)?;
         }
     }
 
@@ -1766,7 +1774,6 @@ pub(crate) fn apply_cell_options(
 /// Both DataFrame entry points pass them to [`finish_workbook`] together, so a
 /// new workbook-wide option is one field here rather than one more parameter
 /// on every function between the binding and the save.
-#[derive(Clone, Copy)]
 pub(crate) struct WorkbookOptions<'a> {
     pub(crate) defined_names: Option<&'a BTreeMap<String, String>>,
     /// Zip compression level, already validated to 1..=9; `None` is the
@@ -1775,6 +1782,10 @@ pub(crate) struct WorkbookOptions<'a> {
     /// The document properties, already validated.
     pub(crate) properties: Option<&'a DocumentProperties>,
     pub(crate) read_only_recommended: bool,
+    /// `None` is the writer's default, automatic.
+    pub(crate) calculation_mode: Option<CalculationMode>,
+    /// Percent, already validated to 0..=100; `None` is Excel's default, 60.
+    pub(crate) tab_ratio: Option<u8>,
 }
 
 /// Apply the workbook-level options and write the archive.
@@ -1801,6 +1812,12 @@ pub(crate) fn finish_workbook(
     set_compression_level(workbook, options.compression_level);
     if options.read_only_recommended {
         workbook.read_only_recommended();
+    }
+    if let Some(mode) = options.calculation_mode {
+        workbook.set_calculation_mode(mode);
+    }
+    if let Some(ratio) = options.tab_ratio {
+        workbook.set_tab_ratio(ratio);
     }
 
     // Serialising and compressing the archive touches no Python object, so the

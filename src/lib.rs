@@ -226,6 +226,24 @@ fn extract_compression_level_kwarg(value: Option<&Bound<'_, PyAny>>) -> PyResult
     }
 }
 
+/// Extract the `calculation_mode` keyword argument; `None` keeps automatic.
+fn extract_calculation_mode_kwarg(
+    value: Option<&Bound<'_, PyAny>>,
+) -> PyResult<Option<rust_xlsxwriter::CalculationMode>> {
+    match value {
+        Some(v) if !v.is_none() => extract::extract_calculation_mode(v).map(Some),
+        _ => Ok(None),
+    }
+}
+
+/// Extract the `tab_ratio` keyword argument; `None` keeps Excel's 60 percent.
+fn extract_tab_ratio_kwarg(value: Option<&Bound<'_, PyAny>>) -> PyResult<Option<u8>> {
+    match value {
+        Some(v) if !v.is_none() => extract::extract_tab_ratio(v).map(Some),
+        _ => Ok(None),
+    }
+}
+
 /// Extract the `properties` keyword argument; `None` keeps the writer's own
 /// document properties.
 fn extract_properties_kwarg(
@@ -817,6 +835,7 @@ fn csv_to_xlsx(
 ///     images: Dict mapping cell refs to image paths or config dicts; a config dict takes the
 ///             image from path or, as bytes, from data (default: None).
 ///             fit_to_cell accepts stretch, keep_aspect_ratio or centered.
+///             place_in_cell=True makes the image the value of the cell.
 ///             Example: {"A1": "logo.png"} or {"A1": {"path": "logo.png", "scale_width": 0.5}}
 ///     checkboxes: Dict mapping cell refs to checkbox state (default: None).
 ///                 Simple form: {"A1": True, "A2": False}
@@ -916,7 +935,8 @@ fn csv_to_xlsx(
 ///                 active, selected, first_tab, summary_rows_below and
 ///                 summary_columns_right (default True: where the button of an outline
 ///                 group sits), hidden_rows (["2:5"]), hidden_columns (["B", "D:F"]),
-///                 default_row_height (0.75-409.5 points), hide_unused_rows (bool).
+///                 default_row_height (0.75-409.5 points), hide_unused_rows (bool),
+///                 background_image (path or bytes; shown on screen, not printed).
 ///                 Cells are plain references: no "$",
 ///                 sheet name, whole column or row, leading zero or space. One sheet is
 ///                 active, the first unless another sets active=True, and it cannot be
@@ -931,6 +951,11 @@ fn csv_to_xlsx(
 ///                 df_to_xlsx writes one sheet, so "hidden" is refused there.
 ///     read_only_recommended: Ask Excel to suggest opening the workbook read-only
 ///                            (default: False). This does not prevent editing.
+///     calculation_mode: When Excel recalculates formulas: 'automatic' (the default),
+///                       'manual' or 'automatic_except_tables'. In manual mode
+///                       formulas show 0 until the reader presses F9.
+///     tab_ratio: Width of the sheet tab bar in percent of the window, 0 to 100
+///                (default: None, which is Excel's 60). The scroll bar takes the rest.
 ///     properties: Dict of document properties of the workbook, shown in Excel under
 ///                 File > Info (default: None). Keys: title, subject, author, manager,
 ///                 company, category, keywords, comments, status, hyperlink_base (str,
@@ -1069,6 +1094,8 @@ fn csv_to_xlsx(
     ignore_errors = None,
     array_formulas = None,
     header_formats = None,
+    calculation_mode = None,
+    tab_ratio = None,
 ))]
 #[allow(clippy::too_many_arguments)]
 fn df_to_xlsx<'py>(
@@ -1116,10 +1143,14 @@ fn df_to_xlsx<'py>(
     ignore_errors: Option<&Bound<'py, PyAny>>,
     array_formulas: Option<&Bound<'py, PyAny>>,
     header_formats: Option<&Bound<'py, PyAny>>,
+    calculation_mode: Option<&Bound<'py, PyAny>>,
+    tab_ratio: Option<&Bound<'py, PyAny>>,
 ) -> PyResult<(u32, u16)> {
     let output = OutputArg::from_py(output_path)?;
     require_supported_dataframe(df, None)?;
     let compression_level = extract_compression_level_kwarg(compression_level)?;
+    let calculation_mode = extract_calculation_mode_kwarg(calculation_mode)?;
+    let tab_ratio = extract_tab_ratio_kwarg(tab_ratio)?;
     let properties = extract_properties_kwarg(properties)?;
     let startrow = extract_startrow_kwarg(startrow)?;
     let freeze_panes = extract_freeze_panes_kwarg(freeze_panes)?;
@@ -1238,6 +1269,8 @@ fn df_to_xlsx<'py>(
             compression_level,
             properties: properties.as_ref(),
             read_only_recommended,
+            calculation_mode,
+            tab_ratio,
         },
     )?;
     output.deliver(&buffer)?;
@@ -1345,6 +1378,7 @@ fn version() -> &'static str {
 ///     images: Dict mapping cell refs to image paths or config dicts; a config dict takes the
 ///             image from path or, as bytes, from data (default: None).
 ///             fit_to_cell accepts stretch, keep_aspect_ratio or centered.
+///             place_in_cell=True makes the image the value of the cell.
 ///     checkboxes: Dict mapping cell refs to checkbox state (bool) or config dict (default: None).
 ///                 Example: {"A1": True} or {"A1": {"checked": True, "format": {"bg_color": "#C6EFCE"}}}
 ///     textboxes: Dict mapping cell refs to floating text shapes (default: None).
@@ -1430,7 +1464,8 @@ fn version() -> &'static str {
 ///                 active, selected, first_tab, summary_rows_below and
 ///                 summary_columns_right (default True: where the button of an outline
 ///                 group sits), hidden_rows (["2:5"]), hidden_columns (["B", "D:F"]),
-///                 default_row_height (0.75-409.5 points), hide_unused_rows (bool).
+///                 default_row_height (0.75-409.5 points), hide_unused_rows (bool),
+///                 background_image (path or bytes; shown on screen, not printed).
 ///                 Cells are plain references: no "$",
 ///                 sheet name, whole column or row, leading zero or space. One sheet is
 ///                 active, the first unless another sets active=True, and it cannot be
@@ -1444,6 +1479,11 @@ fn version() -> &'static str {
 ///                 "page_layout" cannot be combined with freeze_panes.
 ///     read_only_recommended: Ask Excel to suggest opening the workbook read-only
 ///                            (default: False). This does not prevent editing.
+///     calculation_mode: When Excel recalculates formulas: 'automatic' (the default),
+///                       'manual' or 'automatic_except_tables'. In manual mode
+///                       formulas show 0 until the reader presses F9.
+///     tab_ratio: Width of the sheet tab bar in percent of the window, 0 to 100
+///                (default: None, which is Excel's 60). The scroll bar takes the rest.
 ///     properties: Dict of document properties of the workbook, shown in Excel under
 ///                 File > Info (default: None). Keys: title, subject, author, manager,
 ///                 company, category, keywords, comments, status, hyperlink_base (str,
@@ -1584,6 +1624,8 @@ fn version() -> &'static str {
     ignore_errors = None,
     array_formulas = None,
     header_formats = None,
+    calculation_mode = None,
+    tab_ratio = None,
 ))]
 #[allow(clippy::too_many_arguments)]
 fn dfs_to_xlsx<'py>(
@@ -1630,6 +1672,8 @@ fn dfs_to_xlsx<'py>(
     ignore_errors: Option<&Bound<'py, PyAny>>,
     array_formulas: Option<&Bound<'py, PyAny>>,
     header_formats: Option<&Bound<'py, PyAny>>,
+    calculation_mode: Option<&Bound<'py, PyAny>>,
+    tab_ratio: Option<&Bound<'py, PyAny>>,
 ) -> PyResult<Vec<(u32, u16)>> {
     let output = OutputArg::from_py(output_path)?;
     if sheets.is_empty() {
@@ -1643,6 +1687,8 @@ fn dfs_to_xlsx<'py>(
     let tab_color = extract_tab_color_kwarg(tab_color)?;
     let defined_names = extract_defined_names_kwarg(defined_names)?;
     let compression_level = extract_compression_level_kwarg(compression_level)?;
+    let calculation_mode = extract_calculation_mode_kwarg(calculation_mode)?;
+    let tab_ratio = extract_tab_ratio_kwarg(tab_ratio)?;
     let properties = extract_properties_kwarg(properties)?;
     let mut workbook = Workbook::new();
     let mut stats = Vec::new();
@@ -1903,6 +1949,8 @@ fn dfs_to_xlsx<'py>(
 
     // Second pass: write the frames in list order, and finish a sheet as soon
     // as its last frame is on it.
+    let mut in_cell_images =
+        apply::InCellImages::for_workbook(py, effective.iter().filter_map(|o| o.images));
     let mut frames: Vec<FrameOutcome> = Vec::with_capacity(entries.len());
     for (index, entry) in entries.iter().enumerate() {
         let in_sheet = |e: String| errors::configuration(format!("sheet '{}': {}", entry.name, e));
@@ -1964,6 +2012,7 @@ fn dfs_to_xlsx<'py>(
                     &write_config(member),
                     &effective[member],
                     sheet_bases,
+                    &mut in_cell_images,
                 )
                 .map_err(|e| {
                     errors::configuration(format!("sheet '{}': {}", entries[member].name, e))
@@ -2005,6 +2054,8 @@ fn dfs_to_xlsx<'py>(
             compression_level,
             properties: properties.as_ref(),
             read_only_recommended,
+            calculation_mode,
+            tab_ratio,
         },
         output.destination(&mut buffer),
     )?;

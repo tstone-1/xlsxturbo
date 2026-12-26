@@ -546,6 +546,8 @@ NESTED_TYPE_PROBES: dict[str, dict[str, Any]] = {
     "freeze_panes": {"freeze_panes": "yes"},
     "tab_color": {"tab_color": 5},
     "compression_level": {"compression_level": "6"},
+    "calculation_mode": {"calculation_mode": 1},
+    "tab_ratio": {"tab_ratio": "80"},
     "defined_names": {"defined_names": {"Total": 5}},
 }
 

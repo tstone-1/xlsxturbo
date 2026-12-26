@@ -116,6 +116,9 @@ pub(crate) struct ImageConfig {
     /// `None` when the image comes from the `data` key (bytes) instead.
     pub(crate) path: Option<String>,
     pub(crate) options: Option<HashMap<String, Py<PyAny>>>,
+    /// The `place_in_cell` key. Typed here because such an image is the cell's
+    /// value, so the checks on cell writes have to know it before apply time.
+    pub(crate) in_cell: bool,
 }
 
 /// Checkbox insertion config extracted from the Python API.
@@ -251,6 +254,8 @@ pub(crate) struct SheetView {
     pub(crate) hidden_columns: Vec<(u32, u32)>,
     pub(crate) default_row_height: Option<f64>,
     pub(crate) hide_unused_rows: Option<bool>,
+    /// The picture tiled behind the cells on screen.
+    pub(crate) background_image: Option<PrintImage>,
 }
 
 /// A declared array output rectangle; dynamic arrays may spill further in Excel.

@@ -261,11 +261,125 @@ const FIT_TO_CELL_CONFLICTS: &[&str] = &[
     "keep_aspect_ratio",
 ];
 
+/// Keys that place, size or move a floating image, or that the file has no
+/// place for once the image is the value of a cell.
+const IN_CELL_CONFLICTS: &[&str] = &[
+    "fit_to_cell",
+    "x_offset",
+    "y_offset",
+    "scale_width",
+    "scale_height",
+    "width",
+    "height",
+    "keep_aspect_ratio",
+    "object_movement",
+];
+
+/// What the in-cell images of one workbook share.
+pub(crate) struct InCellImages {
+    /// The images placed so far, by their file contents: the option that placed
+    /// each, its alt text and its decorative flag.
+    ///
+    /// The writer stores each distinct picture once per workbook, together with
+    /// the alt text and the flag of its first use, and drops those of every
+    /// later use without a message.
+    placed: HashMap<Vec<u8>, (String, Option<String>, bool)>,
+    /// Whether any in-cell image of the workbook has an alt text.
+    ///
+    /// The writer then declares a text for every image but writes none for an
+    /// image without one, and Excel refuses the workbook (rust_xlsxwriter
+    /// 0.107.0). Such an image gets [`NO_ALT_TEXT`].
+    any_alt_text: bool,
+}
+
+/// The alt text of an in-cell image that has none beside one that has.
+const NO_ALT_TEXT: &str = " ";
+
+impl InCellImages {
+    /// `images` are the `images` options of every entry of the workbook.
+    pub(crate) fn for_workbook<'a>(
+        py: Python<'_>,
+        images: impl IntoIterator<Item = &'a IndexMap<String, ImageConfig>>,
+    ) -> Self {
+        let has_alt_text = |image: &ImageConfig| {
+            let text = image.options.as_ref().and_then(|o| o.get("alt_text"));
+            image.in_cell && text.is_some_and(|t| t.bind(py).is_truthy().unwrap_or(false))
+        };
+        Self {
+            placed: HashMap::new(),
+            any_alt_text: images
+                .into_iter()
+                .flat_map(IndexMap::values)
+                .any(has_alt_text),
+        }
+    }
+}
+
+/// Place an image in its cell, as the cell's value.
+fn place_in_cell(
+    worksheet: &mut Worksheet,
+    config: &ImageConfig,
+    view: &OptionMap<'_, '_>,
+    (row, col): (u32, u16),
+    shared: &mut InCellImages,
+) -> Result<(), String> {
+    let context = view.context();
+    for key in IN_CELL_CONFLICTS {
+        refuse_together(view, "place_in_cell", key)?;
+    }
+    let bytes = match &config.path {
+        Some(path) => std::fs::read(path)
+            .map_err(|e| format!("{context}: Failed to load image '{path}': {e}"))?,
+        None => image_data(view)?,
+    };
+    let mut image = Image::new_from_buffer(&bytes)
+        .map_err(|e| format!("{context}: Failed to load image: {e}"))?;
+    let alt = alt_text(view)?.filter(|text| !text.is_empty());
+    if let Some(text) = alt
+        .as_deref()
+        .or(shared.any_alt_text.then_some(NO_ALT_TEXT))
+    {
+        image = image.set_alt_text(text);
+    }
+    let decorative = view.bool("decorative")?.unwrap_or(false);
+    image = image.set_decorative(decorative);
+    if let Some(link) = object_url(view)? {
+        image = image
+            .set_url(link)
+            .map_err(|e| format!("{context}: 'url': {e}"))?;
+    }
+    match shared.placed.get(&bytes) {
+        Some((first, first_alt, first_decorative)) => {
+            if (first_alt, *first_decorative) != (&alt, decorative) {
+                return Err(format!(
+                    "{context}: {first} places the same image in a cell with a different 'alt_text' \
+                     or 'decorative', and a workbook stores one of each per image. Give both the same"
+                ));
+            }
+        }
+        None => {
+            let first = format!("{context} (sheet '{}')", worksheet.name());
+            shared.placed.insert(bytes, (first, alt, decorative));
+        }
+    }
+    let format = view
+        .dict("format")?
+        .map(|format| parse_column_format(view.py(), &format, context))
+        .transpose()?;
+    match &format {
+        Some(format) => worksheet.embed_image_with_format(row, col, &image, format),
+        None => worksheet.embed_image(row, col, &image),
+    }
+    .map_err(|e| format!("{context}: Failed to place image: {e}"))?;
+    Ok(())
+}
+
 /// Apply images to worksheet
 pub(crate) fn apply_images(
     py: Python<'_>,
     worksheet: &mut Worksheet,
     images: &IndexMap<String, ImageConfig>,
+    shared: &mut InCellImages,
 ) -> Result<(), String> {
     // The first three keep their place: the unknown-key message lists them first.
     const IMAGE_KEYS: &[&str] = &[
@@ -283,6 +397,8 @@ pub(crate) fn apply_images(
         "tip",
         "decorative",
         "object_movement",
+        "place_in_cell",
+        "format",
     ];
 
     for (cell_ref, config) in images {
@@ -292,6 +408,17 @@ pub(crate) fn apply_images(
             .options
             .as_ref()
             .map(|opts| OptionMap::new(py, opts, context.clone()));
+
+        if let Some(view) = &view {
+            view.reject_unknown(IMAGE_KEYS)?;
+            if config.in_cell {
+                place_in_cell(worksheet, config, view, (row, col), shared)?;
+                continue;
+            }
+            if view.dict("format")?.is_some() {
+                return Err(format!("{}: 'format' needs 'place_in_cell'", context));
+            }
+        }
 
         let mut image = match &config.path {
             Some(path) => Image::new(path).map_err(|e| {
@@ -306,7 +433,6 @@ pub(crate) fn apply_images(
                 let view = view
                     .as_ref()
                     .ok_or_else(|| format!("{}: missing 'path' key", context))?;
-                view.reject_unknown(IMAGE_KEYS)?;
                 Image::new_from_buffer(&image_data(view)?).map_err(|e| {
                     format!(
                         "images['{}']: Failed to load image from 'data': {}",
@@ -319,7 +445,6 @@ pub(crate) fn apply_images(
         let mut placement = Placement::Offset(0, 0);
         // Apply options if provided
         if let Some(view) = &view {
-            view.reject_unknown(IMAGE_KEYS)?;
             if let Some(scale) = view.finite_f64("scale_width")? {
                 image = image.set_scale_width(scale);
             }

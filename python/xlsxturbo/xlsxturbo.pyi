@@ -13,6 +13,7 @@ from datetime import date, datetime
 from xlsxturbo.types import (
     ArrayFormulaOptions as ArrayFormulaOptions,
     BinaryWriter as BinaryWriter,
+    CalculationMode as CalculationMode,
     CellValueOptions as CellValueOptions,
     ChartAxisOptions as ChartAxisOptions,
     ChartCombineOptions as ChartCombineOptions,
@@ -77,6 +78,7 @@ from xlsxturbo.types import (
 __all__ = [
     "ArrayFormulaOptions",
     "BinaryWriter",
+    "CalculationMode",
     "CellValueOptions",
     "ChartAxisOptions",
     "ChartCombineOptions",
@@ -290,6 +292,8 @@ def df_to_xlsx(
     ignore_errors: Mapping[str, IgnoreError] | None = None,
     array_formulas: Mapping[str, str | ArrayFormulaOptions] | None = None,
     header_formats: Mapping[str, HeaderFormat] | None = None,
+    calculation_mode: CalculationMode | None = None,
+    tab_ratio: int | None = None,
 ) -> tuple[int, int]:
     """Convert a pandas or polars DataFrame to XLSX format.
 
@@ -374,6 +378,7 @@ def df_to_xlsx(
             Example: {'A1': [('Bold', {'bold': True}), ' normal text']}
         images: Dict mapping cell refs to image path, ImageOptions or ImageDataOptions.
             fit_to_cell accepts stretch, keep_aspect_ratio or centered.
+            place_in_cell=True makes the image the value of the cell.
             Example: {'B5': 'logo.png'} or {'B5': {'path': 'logo.png', 'scale_width': 0.5}}
         checkboxes: Dict mapping cell refs to interactive checkboxes.
             Simple form: {'A1': True, 'A2': False}
@@ -467,7 +472,8 @@ def df_to_xlsx(
             selected, first_tab, summary_rows_below and summary_columns_right
             (default True: where the button of an outline group sits),
             hidden_rows (['2:5']), hidden_columns (['B', 'D:F']),
-            default_row_height (0.75-409.5 points), hide_unused_rows (bool). Cells are
+            default_row_height (0.75-409.5 points), hide_unused_rows (bool),
+            background_image (path or bytes; on screen, not printed). Cells are
             plain references: no '$', sheet name,
             whole column or row, leading zero or space. One sheet is active, the
             first unless another sets active=True, and it cannot be hidden,
@@ -483,6 +489,11 @@ def df_to_xlsx(
             Example: {'zoom': 150, 'show_gridlines': False, 'selection': 'B2'}
         read_only_recommended: Ask Excel to suggest opening the workbook read-only
             (default: False). This does not prevent editing.
+        calculation_mode: When Excel recalculates formulas: 'automatic' (the default),
+            'manual' or 'automatic_except_tables'. In manual mode formulas show 0
+            until the reader presses F9.
+        tab_ratio: Width of the sheet tab bar in percent of the window, 0 to 100
+            (default: None, which is Excel's 60). The scroll bar takes the rest.
         properties: Dict of document properties of the workbook, shown in Excel under
             File > Info; every key is optional. Keys: title, subject, author,
             manager, company, category, keywords, comments, status, hyperlink_base
@@ -607,6 +618,8 @@ def dfs_to_xlsx(
     ignore_errors: Mapping[str, IgnoreError] | None = None,
     array_formulas: Mapping[str, str | ArrayFormulaOptions] | None = None,
     header_formats: Mapping[str, HeaderFormat] | None = None,
+    calculation_mode: CalculationMode | None = None,
+    tab_ratio: int | None = None,
 ) -> list[tuple[int, int]]:
     """Write multiple DataFrames to separate sheets in a single workbook.
 
@@ -683,6 +696,7 @@ def dfs_to_xlsx(
         rich_text: Dict mapping cell refs to list of (text, format) tuples or plain strings.
         images: Dict mapping cell refs to image path, ImageOptions or ImageDataOptions.
             fit_to_cell accepts stretch, keep_aspect_ratio or centered.
+            place_in_cell=True makes the image the value of the cell.
         checkboxes: Dict mapping cell refs to interactive checkboxes.
             Simple form: {'A1': True}
             Dict form: {'A1': {'checked': True, 'format': {'bg_color': '#C6EFCE'}}}
@@ -767,7 +781,8 @@ def dfs_to_xlsx(
             selected, first_tab, summary_rows_below and summary_columns_right
             (default True: where the button of an outline group sits),
             hidden_rows (['2:5']), hidden_columns (['B', 'D:F']),
-            default_row_height (0.75-409.5 points), hide_unused_rows (bool). Cells are
+            default_row_height (0.75-409.5 points), hide_unused_rows (bool),
+            background_image (path or bytes; on screen, not printed). Cells are
             plain references: no '$', sheet name,
             whole column or row, leading zero or space. One sheet is active, the
             first unless another sets active=True, and it cannot be hidden,
@@ -782,6 +797,11 @@ def dfs_to_xlsx(
             Example: {'zoom': 150, 'show_gridlines': False, 'selection': 'B2'}
         read_only_recommended: Ask Excel to suggest opening the workbook read-only
             (default: False). This does not prevent editing.
+        calculation_mode: When Excel recalculates formulas: 'automatic' (the default),
+            'manual' or 'automatic_except_tables'. In manual mode formulas show 0
+            until the reader presses F9.
+        tab_ratio: Width of the sheet tab bar in percent of the window, 0 to 100
+            (default: None, which is Excel's 60). The scroll bar takes the rest.
         properties: Dict of document properties of the workbook, shown in Excel under
             File > Info; every key is optional. Keys: title, subject, author,
             manager, company, category, keywords, comments, status, hyperlink_base

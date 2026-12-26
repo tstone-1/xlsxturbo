@@ -393,6 +393,44 @@ xlsxturbo.df_to_xlsx(df, "catalog.xlsx",
 - `url` (str): A link opened by clicking the image (`https://...`, `mailto:...`, `internal:Sheet2!A1`, ...)
 - `tip` (str): Screen tip of that link, at most 255 characters (needs `url`)
 - `object_movement` (str): How the image behaves when the cells under it move or change size: `move_and_size`, `move_but_dont_size` (Excel's default for images), `dont_move_or_size`, or `move_and_size_after` (for an image in a row or column that is hidden later)
+- `place_in_cell` (bool): Make the image the value of the cell (below)
+- `format` (dict): Cell format, with the keys of `column_formats`; needs `place_in_cell`
+
+### Images as cell values
+
+By default an image floats over the sheet. With `place_in_cell=True` it is the value of
+its cell, like Excel's *Place in Cell*: it scales with the cell and is sorted and filtered
+together with its row.
+
+```python
+import xlsxturbo
+import pandas as pd
+
+df = pd.DataFrame({'Product': ['Widget A', 'Widget B'], 'Photo': [None, None]})
+
+xlsxturbo.df_to_xlsx(df, "catalog.xlsx",
+    row_heights={1: 60, 2: 60},
+    images={
+        'B2': {'path': 'images/widget_a.png', 'place_in_cell': True, 'alt_text': 'Widget A'},
+        'B3': {
+            'path': 'images/widget_b.png',
+            'place_in_cell': True,
+            'alt_text': 'Widget B',
+            'format': {'align_horizontal': 'center'},
+        },
+    },
+)
+```
+
+- It needs Excel 365 or another version that knows images in cells. Older versions, and
+  programs that read the cell such as pandas, see the error `#VALUE!`.
+- The image replaces what the frame wrote into the cell, its format included. Give the
+  format again with `format`.
+- The size, offset, `fit_to_cell` and `object_movement` keys are refused, because the cell
+  decides the size.
+- It cannot go into the header or the total row of an Excel table, or into an array range.
+- A workbook stores the same image once, with one `alt_text` and one `decorative` setting.
+  Two entries with the same image and different settings are refused.
 
 ```python
 import xlsxturbo

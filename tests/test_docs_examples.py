@@ -222,8 +222,9 @@ def test_the_examples_on_the_page_run(page: Path, example_directory: Path) -> No
             "name,when,amount\nA,01-02-2024,1.5\nB,03-04-2024,2.5\n", encoding="utf-8",
         )
     for name in IMAGE_INPUTS:
+        # Two different files, as a reader has them: a PNG reader ignores what follows the end chunk.
         (example_directory / name).parent.mkdir(exist_ok=True)
-        (example_directory / name).write_bytes(base64.b64decode(TINY_PNG_B64))
+        (example_directory / name).write_bytes(base64.b64decode(TINY_PNG_B64) + name.encode())
 
     namespace = seeded_namespace()
     for index, code in enumerate(python_blocks(page.read_text(encoding="utf-8"))):

@@ -489,6 +489,34 @@ pub(crate) fn extract_compression_level(value: &Bound<'_, PyAny>) -> PyResult<u8
     }
 }
 
+/// Extract `tab_ratio`: a percentage from 0 to 100, never a `bool`. The writer
+/// only warns on stderr for a larger one and keeps its default.
+pub(crate) fn extract_tab_ratio(value: &Bound<'_, PyAny>) -> PyResult<u8> {
+    // Safe: bounded by 0..=100.
+    page_setup_int(value, "tab_ratio", "the ratio", 0, 100).map(|ratio| ratio as u8)
+}
+
+/// Extract `calculation_mode`: when Excel recalculates the formulas.
+pub(crate) fn extract_calculation_mode(
+    value: &Bound<'_, PyAny>,
+) -> PyResult<rust_xlsxwriter::CalculationMode> {
+    use rust_xlsxwriter::CalculationMode;
+    if !value.is_instance_of::<pyo3::types::PyString>() {
+        return Err(crate::errors::configuration_type(format!(
+            "calculation_mode must be a string, got {}",
+            pytype_name(value)
+        )));
+    }
+    match option_text(value, "calculation_mode", "the mode")?.as_str() {
+        "automatic" => Ok(CalculationMode::Automatic),
+        "manual" => Ok(CalculationMode::Manual),
+        "automatic_except_tables" => Ok(CalculationMode::Partial),
+        other => Err(crate::errors::configuration(format!(
+            "calculation_mode must be 'automatic', 'manual' or 'automatic_except_tables', got '{other}'"
+        ))),
+    }
+}
+
 /// Extract `defined_names`: name -> Excel reference, both strings.
 ///
 /// The parameter was a `HashMap<String, String>` in the PyO3 signature until it
@@ -1643,13 +1671,16 @@ pub(crate) fn extract_images(
                     )));
                 }
             };
-            let mut options = pydict_to_hashmap(inner_dict, &format!("images['{}']", cell_str))?;
+            let context = format!("images['{}']", cell_str);
+            let in_cell = page_setup_bool(inner_dict, &context, "place_in_cell")?.unwrap_or(false);
+            let mut options = pydict_to_hashmap(inner_dict, &context)?;
             options.remove("path");
             images.insert(
                 cell_str,
                 ImageConfig {
                     path,
                     options: Some(options),
+                    in_cell,
                 },
             );
         } else {
@@ -1665,6 +1696,7 @@ pub(crate) fn extract_images(
                 ImageConfig {
                     path: Some(path),
                     options: None,
+                    in_cell: false,
                 },
             );
         }
@@ -2296,6 +2328,20 @@ fn page_setup_breaks(
     Ok(breaks)
 }
 
+/// An image given as a path or as the bytes of the file.
+fn image_source(source: &Bound<'_, PyAny>, context: &str, key: &str) -> PyResult<PrintImage> {
+    if let Ok(data) = source.cast::<pyo3::types::PyBytes>() {
+        Ok(PrintImage::Data(data.as_bytes().to_vec()))
+    } else if source.is_instance_of::<pyo3::types::PyString>() {
+        Ok(PrintImage::Path(option_text(source, context, key)?))
+    } else {
+        Err(crate::errors::configuration_type(format!(
+            "{context}: '{key}' must be an image path (str) or bytes, got {}",
+            pytype_name(source)
+        )))
+    }
+}
+
 fn page_setup_images(
     dict: &Bound<'_, pyo3::types::PyDict>,
     context: &str,
@@ -2315,16 +2361,7 @@ fn page_setup_images(
             let Some(source) = map.get_item(*section)? else {
                 continue;
             };
-            images[index] = Some(if let Ok(data) = source.cast::<pyo3::types::PyBytes>() {
-                PrintImage::Data(data.as_bytes().to_vec())
-            } else if source.is_instance_of::<pyo3::types::PyString>() {
-                PrintImage::Path(option_text(&source, &location, section)?)
-            } else {
-                return Err(crate::errors::configuration_type(format!(
-                    "{location}: '{section}' must be an image path (str) or bytes, got {}",
-                    pytype_name(&source)
-                )));
-            });
+            images[index] = Some(image_source(&source, &location, section)?);
         }
     }
     Ok(images)
@@ -2739,6 +2776,7 @@ const SHEET_VIEW_KEYS: &[&str] = &[
     "hidden_columns",
     "default_row_height",
     "hide_unused_rows",
+    "background_image",
 ];
 
 /// Excel's zoom range in percent; `Worksheet::set_zoom` prints a warning on
@@ -2954,6 +2992,9 @@ pub(crate) fn extract_sheet_view(
             )));
         }
         view.default_row_height = Some(height);
+    }
+    if let Some(value) = page_setup_value(dict, "background_image")? {
+        view.background_image = Some(image_source(&value, context, "background_image")?);
     }
 
     if view.is_hidden() {
