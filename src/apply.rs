@@ -27,7 +27,7 @@ pub(crate) use cells::{
     apply_cells, cell_writes, check_array_writes, format_only_cells, table_headers, CellWriteSpan,
     FormatBases,
 };
-pub(crate) use charts::apply_charts;
+pub(crate) use charts::{add_chartsheets, apply_charts};
 pub(crate) use conditional_formats::apply_conditional_formats;
 pub(crate) use dimensions::{apply_column_widths, apply_column_widths_with_autofit_cap};
 pub(crate) use filters::FrameFilters;

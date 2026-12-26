@@ -90,7 +90,7 @@ tool.
 - **Images** - embed PNG, JPEG, GIF, BMP in cells
 - **Checkboxes** - interactive cell checkboxes (Excel for Microsoft 365, Sept 2024+)
 - **Textboxes** - floating text shapes with configurable font, fill, and line colors
-- **Native Excel charts** - editable bar, column, line, pie, scatter, and other chart types
+- **Native Excel charts** - editable bar, column, line, pie, scatter, and other chart types, on a worksheet or a chartsheet of its own
 - **Sparklines** - mini in-cell line, column, and win/loss charts for inline trends
 - **Pivot tables** - native Excel pivot tables over the exported frame, on its sheet or another
 - **Defined names** - workbook-level named ranges for formulas and references

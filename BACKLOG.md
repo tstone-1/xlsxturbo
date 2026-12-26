@@ -64,17 +64,8 @@ writes is opened in Excel with `scripts/excel_open_check.ps1` before it counts a
 
 - [ ] A number below about 1e-240 or above about 1e253 makes a file that Excel does not open, because
   the crate writes all its digits (`dev-docs/upstream-rust-xlsxwriter.md`, "Numbers with about 255
-  digits"). Filed upstream as #253; until it is fixed, decide between refusing such a number and
-  writing it as text.
-
-**Phase 3: charts**
-
-- [ ] Own text, formula or format per data label: `ChartSeries::set_custom_data_labels`.
-- [ ] Trendline label format: `ChartTrendline::set_label_format`.
-- [ ] Manual position of an axis title: `ChartAxis::set_label_layout`.
-- [ ] Chartsheets: `Workbook::add_chartsheet`, with `set_zoom_to_fit`, which has no effect on a
-  normal worksheet. The largest item: a chartsheet has no frame, so it needs a workbook-level
-  option and rules for sheet names, sheet order and which sheet is active.
+  digits"). Filed upstream as #253. Decided 2026-12-26: wait for the fix and check before the next
+  release; if it is not fixed by then, refuse such a number with a clear error.
 
 **Phase 4: formulas and tables**
 

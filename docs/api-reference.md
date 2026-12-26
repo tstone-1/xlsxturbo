@@ -182,6 +182,7 @@ usually answers the question faster than the stub does:
 | Range-keyed mapping | [`array_formulas`](formulas.md#array-formulas) | Output range or spill anchor |
 | Range-keyed mapping | [`ignore_errors`](sheet-view.md#excel-warning-indicators) | A cell or range such as `"B2:B20"` |
 | List of cell/link tuples | `hyperlinks` | Each tuple starts with a cell reference |
+| Name-keyed mapping | [`chartsheets`](charts-and-media.md#chartsheets) | The name of the new sheet |
 | Row-keyed mapping | `row_heights` | Row index |
 | List of ranges | `row_groups`, `column_groups` | Excel rows such as `'5:20'` or columns such as `'C:E'`, or a dict with `collapsed` |
 | Format dictionary | `header_format`, and the nested `format` key in many options | Format property names |

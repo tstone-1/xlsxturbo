@@ -13,12 +13,12 @@ mod series;
 
 use super::chart_ranges::qualified_range;
 use crate::parse::{parse_cell_ref, WithOptionContext};
-use crate::types::{pydict_to_hashmap_str, ChartConfig, OptionMap};
+use crate::types::{pydict_to_hashmap_str, ChartConfig, ChartsheetConfig, OptionMap};
 use indexmap::IndexMap;
 use kind::{Family, Kind};
 use pyo3::prelude::*;
 use rust_xlsxwriter::{
-    Chart, ChartDataTable, ChartLegendPosition, ChartRange, ChartType, Worksheet,
+    Chart, ChartDataTable, ChartLegendPosition, ChartRange, ChartType, Color, Workbook, Worksheet,
 };
 use series::{apply_series_style, SeriesInfo, SERIES_STYLE_KEYS};
 use std::collections::HashMap;
@@ -364,113 +364,216 @@ fn build_combined(
     Ok(Some((chart, infos)))
 }
 
+const CHART_KEYS: &[&str] = &[
+    "type",
+    "data_range",
+    "values_range",
+    "values",
+    "categories_range",
+    "categories",
+    "series",
+    "series_name",
+    "name",
+    "title",
+    "x_axis_name",
+    "y_axis_name",
+    "width",
+    "height",
+    "x_offset",
+    "y_offset",
+    "style",
+    "show_data_table",
+    "show_legend",
+    "legend_position",
+];
+
+/// Build one chart from its options. `context` names the option in every
+/// message: `charts['D2']`, or `chartsheets['Overview']: 'chart'`. `on_cells`
+/// is false for the chart of a chartsheet, which takes no [`PLACEMENT_KEYS`].
+fn build_chart(
+    py: Python<'_>,
+    context: &str,
+    config: &ChartConfig,
+    on_cells: bool,
+) -> Result<Chart, String> {
+    let view = OptionMap::new(py, config, context.to_string());
+    let chart_keys: Vec<&str> = CHART_KEYS
+        .iter()
+        .chain(extras::EXTRA_CHART_KEYS)
+        .copied()
+        // One that is present without cells is None, or it was refused before.
+        .filter(|key| on_cells || !PLACEMENT_KEYS.contains(key) || config.contains_key(*key))
+        .collect();
+    view.reject_unknown(&chart_keys)?;
+
+    let chart_type = view
+        .string("type")?
+        .ok_or_else(|| format!("{}: missing 'type' key", context))?;
+    let chart_type = parse_chart_type(&chart_type).in_field(context, "type")?;
+    let kind = Kind::of(chart_type);
+    let mut chart = Chart::new(chart_type);
+
+    let infos = add_all_series(py, &mut chart, context, config, &view, kind)?;
+
+    if let Some(title) = view.string("title")? {
+        chart.title().set_name(chart_name(context, &title)?);
+    }
+    if let Some(name) = view.string("x_axis_name")? {
+        chart.x_axis().set_name(chart_name(context, &name)?);
+    }
+    if let Some(name) = view.string("y_axis_name")? {
+        chart.y_axis().set_name(chart_name(context, &name)?);
+    }
+    if let Some(width) = view.u32("width")? {
+        chart.set_width(width);
+    }
+    if let Some(height) = view.u32("height")? {
+        chart.set_height(height);
+    }
+    // Read as i64 and range-check rather than letting `u8` decide: a u8
+    // silently accepts 0 and 200, which Excel discards (rust_xlsxwriter
+    // only complains on stderr, where Python can't see it), and rejects
+    // 300 with a "range 0-255" message that has nothing to do with Excel's
+    // limit. Same guard sparklines have on their own `style`.
+    if let Some(style) = view.i64("style")? {
+        if !(1..=48).contains(&style) {
+            return Err(format!(
+                "{}: 'style' must be in the range 1-48, got {}",
+                context, style
+            ));
+        }
+        chart.set_style(style as u8);
+    }
+    if view.bool("show_data_table")?.unwrap_or(false) {
+        chart.set_data_table(&ChartDataTable::default());
+    }
+    if !view.bool("show_legend")?.unwrap_or(true) {
+        chart.legend().set_hidden();
+    }
+    if let Some(position) = view.string("legend_position")? {
+        let parsed = parse_legend_position(&position).map_err(|e| format!("{}: {}", context, e))?;
+        chart.legend().set_position(parsed);
+    }
+
+    // Everything below reads only keys that did not exist before them,
+    // so a chart without them is built exactly as it was.
+    let combined = build_combined(py, &view, kind)?;
+    let combined_infos: &[SeriesInfo] = combined.as_ref().map_or(&[], |(_, i)| i);
+    extras::apply_extras(&mut chart, &view, kind, &infos, combined_infos)?;
+    if let Some((combined_chart, _)) = &combined {
+        chart.combine(combined_chart);
+    }
+    Ok(chart)
+}
+
 /// Apply native Excel charts to worksheet.
 pub(crate) fn apply_charts(
     py: Python<'_>,
     worksheet: &mut Worksheet,
     charts: &IndexMap<String, ChartConfig>,
 ) -> Result<(), String> {
-    const CHART_KEYS: &[&str] = &[
-        "type",
-        "data_range",
-        "values_range",
-        "values",
-        "categories_range",
-        "categories",
-        "series",
-        "series_name",
-        "name",
-        "title",
-        "x_axis_name",
-        "y_axis_name",
-        "width",
-        "height",
-        "x_offset",
-        "y_offset",
-        "style",
-        "show_data_table",
-        "show_legend",
-        "legend_position",
-    ];
-
-    let chart_keys: Vec<&str> = CHART_KEYS
-        .iter()
-        .chain(extras::EXTRA_CHART_KEYS)
-        .copied()
-        .collect();
-
     for (cell_ref, config) in charts {
         let context = format!("charts['{}']", cell_ref);
         let (row, col) = parse_cell_ref(cell_ref).in_option(&context)?;
+        let chart = build_chart(py, &context, config, true)?;
+
         let view = OptionMap::new(py, config, context.clone());
-        view.reject_unknown(&chart_keys)?;
-
-        let chart_type = view
-            .string("type")?
-            .ok_or_else(|| format!("charts['{}']: missing 'type' key", cell_ref))?;
-        let chart_type = parse_chart_type(&chart_type).in_field(&context, "type")?;
-        let kind = Kind::of(chart_type);
-        let mut chart = Chart::new(chart_type);
-
-        let infos = add_all_series(py, &mut chart, &context, config, &view, kind)?;
-
-        if let Some(title) = view.string("title")? {
-            chart.title().set_name(chart_name(&context, &title)?);
-        }
-        if let Some(name) = view.string("x_axis_name")? {
-            chart.x_axis().set_name(chart_name(&context, &name)?);
-        }
-        if let Some(name) = view.string("y_axis_name")? {
-            chart.y_axis().set_name(chart_name(&context, &name)?);
-        }
-        if let Some(width) = view.u32("width")? {
-            chart.set_width(width);
-        }
-        if let Some(height) = view.u32("height")? {
-            chart.set_height(height);
-        }
-        // Read as i64 and range-check rather than letting `u8` decide: a u8
-        // silently accepts 0 and 200, which Excel discards (rust_xlsxwriter
-        // only complains on stderr, where Python can't see it), and rejects
-        // 300 with a "range 0-255" message that has nothing to do with Excel's
-        // limit. Same guard sparklines have on their own `style`.
-        if let Some(style) = view.i64("style")? {
-            if !(1..=48).contains(&style) {
-                return Err(format!(
-                    "charts['{}']: 'style' must be in the range 1-48, got {}",
-                    cell_ref, style
-                ));
-            }
-            chart.set_style(style as u8);
-        }
-        if view.bool("show_data_table")?.unwrap_or(false) {
-            chart.set_data_table(&ChartDataTable::default());
-        }
-        if !view.bool("show_legend")?.unwrap_or(true) {
-            chart.legend().set_hidden();
-        }
-        if let Some(position) = view.string("legend_position")? {
-            let parsed = parse_legend_position(&position)
-                .map_err(|e| format!("charts['{}']: {}", cell_ref, e))?;
-            chart.legend().set_position(parsed);
-        }
-
-        // Everything below reads only keys that did not exist before them,
-        // so a chart without them is built exactly as it was.
-        let combined = build_combined(py, &view, kind)?;
-        let combined_infos: &[SeriesInfo] = combined.as_ref().map_or(&[], |(_, i)| i);
-        extras::apply_extras(&mut chart, &view, kind, &infos, combined_infos)?;
-        if let Some((combined_chart, _)) = &combined {
-            chart.combine(combined_chart);
-        }
-
         let x_offset = view.u32("x_offset")?.unwrap_or(0);
         let y_offset = view.u32("y_offset")?.unwrap_or(0);
         worksheet
             .insert_chart_with_offset(row, col, &chart, x_offset, y_offset)
-            .map_err(|e| format!("charts['{}']: {}", cell_ref, e))?;
+            .map_err(|e| format!("{}: {}", context, e))?;
     }
 
+    Ok(())
+}
+
+/// The chart keys that place or size a chart over the cells. A chartsheet has
+/// no cells, and the writer gives its chart a fixed frame that Excel fits to
+/// the sheet, so it would drop them without a word.
+const PLACEMENT_KEYS: &[&str] = &[
+    "width",
+    "height",
+    "x_offset",
+    "y_offset",
+    "scale_width",
+    "scale_height",
+    "object_movement",
+];
+
+/// Add the `chartsheets` to the workbook, after every other sheet exists.
+///
+/// The ones in first position go in front of all sheets, the others behind
+/// them, each group in dict order. Which sheet Excel opens on needs nothing
+/// here but `active`: without one the writer activates the first sheet. The
+/// states of all sheets were checked together before anything was written.
+pub(crate) fn add_chartsheets(
+    py: Python<'_>,
+    workbook: &mut Workbook,
+    chartsheets: &IndexMap<String, ChartsheetConfig>,
+) -> Result<(), String> {
+    let mut in_front = 0;
+    for (name, config) in chartsheets {
+        let context = format!("chartsheets['{}']", name);
+        // The writer compares sheet names with `to_lowercase` and reports a
+        // repeated one from the save, as a failure to write the file.
+        let folded = name.to_lowercase();
+        if let Some(taken) = workbook
+            .worksheets()
+            .iter()
+            .map(Worksheet::name)
+            .find(|other| other.to_lowercase() == folded)
+        {
+            return Err(format!(
+                "{}: the workbook already has a sheet named '{}'",
+                context, taken
+            ));
+        }
+
+        let chart_context = format!("{}: 'chart'", context);
+        let placed: Vec<String> = PLACEMENT_KEYS
+            .iter()
+            .filter(|key| {
+                config
+                    .chart
+                    .get(**key)
+                    .is_some_and(|value| !value.bind(py).is_none())
+            })
+            .map(|key| format!("'{}'", key))
+            .collect();
+        if !placed.is_empty() {
+            return Err(format!(
+                "{}: {} cannot be used here; the chart of a chartsheet fills the sheet",
+                chart_context,
+                placed.join(", ")
+            ));
+        }
+        let chart = build_chart(py, &chart_context, &config.chart, false)?;
+
+        let sheet = workbook.add_chartsheet();
+        sheet
+            .set_name(name)
+            .map_err(|e| format!("{}: {}", context, e))?;
+        sheet
+            .insert_chart(0, 0, &chart)
+            .map_err(|e| format!("{}: {}", chart_context, e))?;
+        if config.active == Some(true) {
+            sheet.set_active(true);
+        }
+        if let Some(color) = config.tab_color {
+            sheet.set_tab_color(Color::RGB(color));
+        }
+        if config.zoom_to_fit {
+            sheet.set_zoom_to_fit(true);
+        }
+
+        if config.first {
+            let sheets = workbook.worksheets_mut();
+            // Rotating the tail by one moves the sheet just added to `in_front`.
+            sheets[in_front..].rotate_right(1);
+            in_front += 1;
+        }
+    }
     Ok(())
 }
 

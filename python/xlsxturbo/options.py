@@ -68,6 +68,7 @@ from xlsxturbo.types import (
     CalculationMode,
     CellValueOptions,
     ChartOptions,
+    ChartsheetOptions,
     CheckboxOptions,
     ColumnFormat,
     ColumnGroup,
@@ -122,6 +123,7 @@ _WORKBOOK_ONLY = frozenset(
         "read_only_recommended",
         "calculation_mode",
         "tab_ratio",
+        "chartsheets",
     }
 )
 
@@ -256,6 +258,7 @@ class ExportOptions:
         ]
         | None
     ) = _UNSET
+    chartsheets: Mapping[str, ChartsheetOptions] | None = _UNSET
 
     def __repr__(self) -> str:
         """The dataclass repr, with the passwords inside ``protection`` shown as ``'***'``.

@@ -74,6 +74,20 @@ def series_chart(chart_type: str, extra: dict[str, Any] | None = None, **series:
     return chart
 
 
+def custom_chart(*custom: Any, chart_type: str = "column", **data_labels: Any) -> dict[str, Any]:
+    """A chart whose data labels have a ``custom`` list.
+
+    Args:
+        *custom: The items of the list.
+        chart_type: The chart type.
+        **data_labels: Further keys of ``data_labels``.
+
+    Returns:
+        The chart option dict.
+    """
+    return series_chart(chart_type, data_labels={**data_labels, "custom": list(custom)})
+
+
 def two_series_chart(chart_type: str, **chart: Any) -> dict[str, Any]:
     """A chart of ``chart_type`` with Sales and Margin, plus chart-level keys.
 
@@ -125,6 +139,26 @@ def secondary_chart(chart_type: str, **chart: Any) -> dict[str, Any]:
         ],
         **chart,
     }
+
+
+def _manual(target: str, x: float, y: float, width: float | None = None, height: float | None = None) -> str:
+    """The layout element of a manual position.
+
+    Args:
+        target: The ``c:layoutTarget`` element, or ``""``.
+        x: The left edge.
+        y: The top edge.
+        width: The width, if given.
+        height: The height, if given.
+
+    Returns:
+        The element as the writer writes it.
+    """
+    size = "" if width is None else f'<c:w val="{width}"/><c:h val="{height}"/>'
+    return (
+        f'<c:layout><c:manualLayout>{target}<c:xMode val="edge"/><c:yMode val="edge"/>'
+        f'<c:x val="{x}"/><c:y val="{y}"/>{size}</c:manualLayout></c:layout>'
+    )
 
 
 # id -> (chart with the key, the same chart without it, part, fragments that must
@@ -698,6 +732,64 @@ ACCEPTED: dict[str, tuple[dict[str, Any], dict[str, Any], str, list[str]]] = {
         CHART,
         ["<c:lineChart>", "<c:f>Sheet1!$C$2:$C$5</c:f>", '<c:symbol val="circle"/>'],
     ),
+    "trendline_label_format": (
+        series_chart(
+            "line",
+            trendline={
+                "type": "linear",
+                "display_equation": True,
+                "label_format": {"fill": {"color": "#FFFF00"}, "border": {"color": "#0000FF"}},
+            },
+        ),
+        series_chart("line", trendline={"type": "linear", "display_equation": True}),
+        CHART,
+        [
+            '<c:numFmt formatCode="General" sourceLinked="0"/><c:spPr><a:solidFill><a:srgbClr val="FFFF00"/>'
+            '</a:solidFill><a:ln><a:solidFill><a:srgbClr val="0000FF"/></a:solidFill></a:ln></c:spPr></c:trendlineLbl>'
+        ],
+    ),
+    "title_layout": (
+        plain_chart("column", title="T", title_layout={"x": 0.05, "y": 0}),
+        plain_chart("column", title="T"),
+        CHART,
+        [_manual("", 0.05, 0) + "</c:title>"],
+    ),
+    "name_layout_x_axis": (
+        plain_chart("column", x_axis={"name": "X", "name_layout": {"x": 0.25, "y": 1}}),
+        plain_chart("column", x_axis={"name": "X"}),
+        CHART,
+        [_manual("", 0.25, 1) + "</c:title>"],
+    ),
+    "name_layout_legacy_name": (
+        plain_chart("column", y_axis_name="Y", y_axis={"name_layout": {"x": 0.5, "y": 0.75}}),
+        plain_chart("column", y_axis_name="Y"),
+        CHART,
+        [_manual("", 0.5, 0.75)],
+    ),
+    "name_layout_y2_axis": (
+        secondary_chart("line", y2_axis={"name": "Y2", "name_layout": {"x": 0.5, "y": 0.75}}),
+        secondary_chart("line", y2_axis={"name": "Y2"}),
+        CHART,
+        [_manual("", 0.5, 0.75)],
+    ),
+    "legend_layout": (
+        plain_chart("column", legend_layout={"x": 0.7, "y": 0.6, "width": 0.3, "height": 0.4}),
+        plain_chart("column"),
+        CHART,
+        ['<c:legendPos val="r"/>' + _manual("", 0.7, 0.6, 0.3, 0.4)],
+    ),
+    "legend_layout_position_only": (
+        plain_chart("column", legend_layout={"x": 0.7, "y": 0.6}),
+        plain_chart("column"),
+        CHART,
+        ['<c:legendPos val="r"/>' + _manual("", 0.7, 0.6)],
+    ),
+    "plot_area_layout": (
+        plain_chart("column", plot_area_layout={"x": 0.1, "y": 0.2, "width": 0.5, "height": 0.6}),
+        plain_chart("column"),
+        CHART,
+        ["<c:plotArea>" + _manual('<c:layoutTarget val="inner"/>', 0.1, 0.2, 0.5, 0.6)],
+    ),
     "combine_single_series_secondary": (
         plain_chart(
             "column",
@@ -966,6 +1058,139 @@ REFUSED: dict[str, tuple[dict[str, Any], str]] = {
     "trendline_equation_on_moving_average": (
         series_chart("line", trendline={"type": "moving_average", "period": 2, "display_equation": True}),
         r"'trendline': a 'moving_average' trendline has no equation or R-squared value to display",
+    ),
+    "trendline_label_format_without_label": (
+        series_chart("line", trendline={"type": "linear", "label_format": {}}),
+        r"'trendline': 'label_format' needs 'display_equation'",
+    ),
+    "trendline_label_format_with_r_squared_alone": (
+        series_chart("line", trendline={"type": "linear", "display_r_squared": True, "label_format": {}}),
+        r"'trendline': 'label_format' needs 'display_equation'",
+    ),
+    "trendline_label_font_is_read_before_the_label": (
+        series_chart("line", trendline={"type": "linear", "label_font": {"foo": 1}}),
+        r"'trendline': 'label_font': unknown option 'foo'",
+    ),
+    "trendline_label_format_unknown_key": (
+        series_chart("line", trendline={"type": "linear", "display_equation": True, "label_format": {"font": {}}}),
+        r"'trendline': 'label_format': unknown option 'font'\. Valid: fill, line, border",
+    ),
+    "custom_label_unknown_key": (
+        custom_chart({"value": "x"}),
+        r"series item 0: 'data_labels': 'custom' item 0: unknown option 'value'\. Valid: .*text, hidden",
+    ),
+    "custom_label_leader_lines": (
+        custom_chart({"show_leader_lines": True}),
+        r"'custom' item 0: unknown option 'show_leader_lines'",
+    ),
+    "custom_label_not_a_dict": (
+        custom_chart(None, "Best"),
+        r"'custom' item 1: must be a dict or None, got str",
+    ),
+    "custom_label_not_a_list": (
+        series_chart("column", data_labels={"custom": {"text": "x"}}),
+        r"'data_labels': 'custom'",
+    ),
+    "custom_label_too_many": (
+        custom_chart(None, None, None, None, None),
+        r"'data_labels': 'custom' has 5 items but the series has 4 points",
+    ),
+    "custom_label_unknown_point_count": (
+        {
+            "type": "column",
+            "series": [{"values_range": "=(Sheet1!$B$2:$B$3,Sheet1!$B$5)", "data_labels": {"custom": [{}]}}],
+        },
+        r"'data_labels': 'custom' needs a plain cell range in the values range",
+    ),
+    "custom_label_empty_text": (
+        custom_chart({"text": ""}),
+        r"'custom' item 0: 'text' must not be empty; use 'hidden': True to remove the label",
+    ),
+    "custom_label_hidden_with_text": (
+        custom_chart({"text": "x", "hidden": True}),
+        r"'custom' item 0: 'text' cannot be combined with 'hidden': True",
+    ),
+    "custom_label_hidden_with_font": (
+        custom_chart({"font": {"bold": True}, "hidden": True}),
+        r"'custom' item 0: 'font' cannot be combined with 'hidden': True",
+    ),
+    **{
+        f"custom_label_text_with_{key}": (
+            custom_chart({"text": "x", key: value}, chart_type="pie"),
+            rf"'custom' item 0: '{key}' has no effect beside 'text'",
+        )
+        for key, value in {
+            "show_value": True,
+            "show_category": False,
+            "show_series_name": True,
+            "show_percentage": True,
+            "num_format": "0.0",
+            "separator": ";",
+        }.items()
+    },
+    "custom_label_position": (
+        custom_chart({"position": "above"}),
+        r"'custom' item 0: 'position' 'above' is not available on a 'column' chart",
+    ),
+    "custom_label_bad_reference": (
+        custom_chart({"text": "=Sheet1!$ZZZZ$1"}),
+        r"'custom' item 0: 'text': ",
+    ),
+    "custom_label_line_and_border": (
+        custom_chart({"line": {"width": 1}, "border": {"width": 1}}),
+        r"'custom' item 0: 'line' and 'border' are aliases",
+    ),
+    "title_layout_without_title": (
+        plain_chart("column", title_layout={"x": 0, "y": 0}),
+        r"charts\['F2'\]: 'title_layout' needs 'title'",
+    ),
+    "title_layout_hidden_title": (
+        plain_chart("column", show_title=False, title_layout={"x": 0, "y": 0}),
+        r"'title_layout' cannot be combined with 'show_title': False",
+    ),
+    "title_layout_with_size": (
+        plain_chart("column", title="T", title_layout={"x": 0, "y": 0, "width": 1}),
+        r"'title_layout': unknown option 'width'\. Valid: x, y",
+    ),
+    "legend_layout_hidden_legend": (
+        plain_chart("column", show_legend=False, legend_layout={"x": 0, "y": 0}),
+        r"'legend_layout' cannot be combined with 'show_legend': False",
+    ),
+    "legend_layout_width_alone": (
+        plain_chart("column", legend_layout={"x": 0, "y": 0, "width": 0.5}),
+        r"'legend_layout': 'width' and 'height' must be given together",
+    ),
+    "legend_layout_too_wide": (
+        plain_chart("column", legend_layout={"x": 0.6, "y": 0, "width": 0.5, "height": 0.5}),
+        r"'legend_layout': 'x' \+ 'width' must be at most 1",
+    ),
+    "plot_area_layout_too_high": (
+        plain_chart("column", plot_area_layout={"x": 0, "y": 0.6, "width": 0.5, "height": 0.5}),
+        r"'plot_area_layout': 'y' \+ 'height' must be at most 1",
+    ),
+    "plot_area_layout_zero_height": (
+        plain_chart("column", plot_area_layout={"x": 0, "y": 0, "width": 0.5, "height": 0}),
+        r"'plot_area_layout': 'height' is a fraction of the chart and must be greater than 0 and at most 1, got 0",
+    ),
+    "layout_out_of_range": (
+        plain_chart("column", title="T", title_layout={"x": 0, "y": 1.5}),
+        r"'title_layout': 'y' is a fraction of the chart and must be at least 0 and at most 1, got 1\.5",
+    ),
+    "layout_negative": (
+        plain_chart("column", title="T", title_layout={"x": -0.1, "y": 0}),
+        r"'title_layout': 'x' is a fraction of the chart",
+    ),
+    "layout_without_y": (
+        plain_chart("column", legend_layout={"x": 0.5, "width": 0.5, "height": 0.5}),
+        r"'legend_layout': requires both 'x' and 'y'",
+    ),
+    "name_layout_without_name": (
+        plain_chart("column", x_axis={"name_layout": {"x": 0, "y": 0}}),
+        r"'x_axis': 'name_layout' needs 'name' \(or 'x_axis_name' on the chart\)",
+    ),
+    "name_layout_without_name_y2": (
+        secondary_chart("line", y2_axis={"name_layout": {"x": 0, "y": 0}}),
+        r"'y2_axis': 'name_layout' needs 'name'$",
     ),
     "trendline_label_font_without_label": (
         series_chart("line", trendline={"type": "linear", "label_font": {"bold": True}}),
@@ -1576,8 +1801,17 @@ class TestCombinations:
                     "categories_range": CATS,
                     "line": {"color": "#1F77B4", "width": 2.25, "dash_type": "solid"},
                     "marker": {"type": "circle", "size": 6, "fill": {"color": "white"}},
-                    "data_labels": {"show_value": True, "position": "above", "font": {"size": 8}},
-                    "trendline": {"type": "linear", "display_equation": True},
+                    "data_labels": {
+                        "show_value": True,
+                        "position": "above",
+                        "font": {"size": 8},
+                        "custom": [None, {"text": "Best", "fill": {"color": "yellow"}}],
+                    },
+                    "trendline": {
+                        "type": "linear",
+                        "display_equation": True,
+                        "label_format": {"fill": {"color": "white"}},
+                    },
                     "y_error_bars": {"type": "percentage", "value": 5, "end_cap": True},
                     "points": [None, {"fill": {"color": "red"}}],
                     "secondary_axis": False,
@@ -1589,6 +1823,9 @@ class TestCombinations:
             "title": "Sales",
             "title_font": {"name": "Arial", "size": 14, "bold": True},
             "legend_font": {"italic": True},
+            "title_layout": {"x": 0, "y": 0},
+            "legend_layout": {"x": 0.8, "y": 0.4, "width": 0.2, "height": 0.2},
+            "plot_area_layout": {"x": 0.1, "y": 0.2, "width": 0.6, "height": 0.6},
             "chart_area": {"border": {"none": True}},
             "plot_area": {"fill": {"color": "#FAFAFA", "transparency": 10}},
             "show_empty_cells_as": "gaps",
@@ -1653,6 +1890,189 @@ class TestChartSizeLimit:
             capture_output=True, text=True, timeout=20, check=True,
         )
         assert re.search(r"charts\['C2'\]: 'scale_width' 10000000000 makes the chart \S+ pixels wide", result.stdout)
+
+
+class TestCustomDataLabels:
+    """``custom`` in ``data_labels``: the label of one point.
+
+    The XML each case expects was opened in Excel, which showed the text, font,
+    position and number format it describes.
+    """
+
+    @staticmethod
+    def _labels(path: str) -> dict[int, str]:
+        """The content of every ``c:dLbl`` by point index."""
+        xml = _part(path, CHART)
+        return {int(i): body for i, body in re.findall(r'<c:dLbl><c:idx val="(\d+)"/>(.*?)</c:dLbl>', xml)}
+
+    @pytest.mark.parametrize(
+        ("item", "expected"),
+        [
+            pytest.param(
+                {"text": "Best"},
+                ['<a:rPr lang="en-US"/><a:t>Best</a:t>', '</c:tx><c:showVal val="1"/>'],
+                id="text",
+            ),
+            pytest.param({"text": "=1+1"}, ["<a:t>=1+1</a:t>"], id="literal_equals"),
+            pytest.param(
+                {"text": "=Sheet1!$A$3"},
+                ["<c:f>Sheet1!$A$3</c:f>", "<c:v>Feb</c:v>"],
+                id="cell",
+            ),
+            pytest.param({"hidden": True}, ['<c:delete val="1"/>'], id="hidden"),
+            pytest.param(
+                {"num_format": "0.00"}, ['<c:numFmt formatCode="0.00"', '<c:showVal val="1"/>'], id="num_format"
+            ),
+            pytest.param({"position": "center"}, ['<c:dLblPos val="ctr"/><c:showVal val="1"/>'], id="position"),
+            pytest.param(
+                {"show_category": True, "separator": ";"},
+                ['<c:showCatName val="1"/><c:separator>; </c:separator>'],
+                id="content",
+            ),
+            pytest.param(
+                {"text": "Best", "show_legend_key": True}, ['<c:showLegendKey val="1"/>', "Best"], id="legend_key"
+            ),
+        ],
+    )
+    def test_item(self, item: dict[str, Any], expected: list[str], tmp_xlsx: str) -> None:
+        """An item changes the label of its own point only.
+
+        Args:
+            item: The item for the second point.
+            expected: Fragments its label must contain.
+            tmp_xlsx: Temporary workbook path.
+        """
+        _write(tmp_xlsx, custom_chart(None, item))
+        labels = self._labels(tmp_xlsx)
+        assert list(labels) == [1]
+        for fragment in expected:
+            assert fragment in labels[1]
+
+    @pytest.mark.parametrize("fmt", [{"font": {"bold": True}}, {"fill": {"color": "red"}}, {"border": {"width": 1}}])
+    def test_formatted_text_has_paragraph_properties(self, fmt: dict[str, Any], tmp_xlsx: str) -> None:
+        """Without ``a:pPr`` Excel draws the text of a formatted label in large Arial.
+
+        Args:
+            fmt: The format keys beside ``text``.
+            tmp_xlsx: Temporary workbook path.
+        """
+        _write(tmp_xlsx, custom_chart({"text": "Best", **fmt}))
+        assert "<a:p><a:pPr><a:defRPr" in self._labels(tmp_xlsx)[0]
+
+    def test_item_takes_the_other_keys_from_the_series(self, tmp_xlsx: str) -> None:
+        """A key the item leaves out comes from ``data_labels``; one it gives replaces it."""
+        _write(
+            tmp_xlsx,
+            custom_chart(
+                {"fill": {"color": "#00FF00"}},
+                {"show_value": False, "font": {"bold": True}, "line": {"color": "#0000FF"}},
+                {"text": "Best"},
+                show_value=True,
+                show_category=True,
+                position="center",
+                num_format="0.0",
+                font={"size": 15},
+                border={"color": "#FF0000"},
+                show_leader_lines=True,
+            ),
+        )
+        labels = self._labels(tmp_xlsx)
+        for body in labels.values():
+            assert '<c:dLblPos val="ctr"/>' in body
+            assert '<c:showCatName val="1"/>' in body
+            assert "eaderLines" not in body
+        assert "00FF00" in labels[0]
+        assert "FF0000" in labels[0]
+        assert 'sz="1500"' in labels[0]
+        assert '<c:showVal val="1"/>' in labels[0]
+        assert 'formatCode="0.0"' in labels[0]
+        assert "0000FF" in labels[1]
+        assert "FF0000" not in labels[1]
+        assert "sz=" not in labels[1]
+        assert "showVal" not in labels[1]
+        assert '<a:rPr lang="en-US" sz="1500"/><a:t>Best</a:t>' in labels[2]
+        assert "eaderLines" in _part(tmp_xlsx, CHART)
+
+    def test_percentage_label_does_not_gain_the_value(self, tmp_xlsx: str) -> None:
+        """The label of a point shows a percentage alone when the series does."""
+        _write(tmp_xlsx, custom_chart({"font": {"bold": True}}, chart_type="pie", show_percentage=True))
+        label = self._labels(tmp_xlsx)[0]
+        assert '<c:showPercent val="1"/>' in label
+        assert "showVal" not in label
+
+    def test_none_and_empty_items_keep_the_default(self, tmp_xlsx_factory: Any) -> None:
+        """``None`` items and an empty list write the chart without ``custom``."""
+        plain, nones, empty = (tmp_xlsx_factory() for _ in range(3))
+        _write(plain, series_chart("column", data_labels={}))
+        _write(nones, custom_chart(None, None))
+        _write(empty, custom_chart())
+        assert _part(plain, CHART) == _part(nones, CHART) == _part(empty, CHART)
+
+    @pytest.mark.parametrize(
+        ("text", "formula"),
+        [("=Sheet1!a3", "Sheet1!$A$3"), ("='Sheet1'!A3", "Sheet1!$A$3"), ("=Sheet1!$A$3", "Sheet1!$A$3")],
+    )
+    def test_cell_spellings(self, text: str, formula: str, tmp_xlsx: str) -> None:
+        """Every spelling of one cell is that cell."""
+        _write(tmp_xlsx, custom_chart({"text": text}))
+        label = self._labels(tmp_xlsx)[0]
+        assert f"<c:f>{formula}</c:f>" in label
+        assert "<c:v>Feb</c:v>" in label
+
+    @pytest.mark.parametrize("text", ["Wow!", "Wow!2026", "see [1]", "a!b", "!A1", "=!A1", "Q1!a2", "50% (Q1)"])
+    def test_punctuation_stays_text(self, text: str, tmp_xlsx: str) -> None:
+        """Text that only resembles a reference is written as it is."""
+        _write(tmp_xlsx, custom_chart({"text": text}))
+        assert f"<a:t>{text}</a:t>" in self._labels(tmp_xlsx)[0]
+
+    @pytest.mark.parametrize("text", ["Wow!A1", "Sheet1!$A$2", "=see [1]", "=(1+1)", "Q!A1:B2", "'!A1"])
+    def test_text_that_reads_as_a_reference_is_refused(self, text: str, tmp_xlsx: str) -> None:
+        """The writer would lose it or look for a sheet."""
+        with pytest.raises(xlsxturbo.ConfigurationError, match=r"'custom' item 0: 'text' .* reads as a reference"):
+            _write(tmp_xlsx, custom_chart({"text": text}))
+
+    def test_text_from_a_range_is_refused(self, tmp_xlsx: str) -> None:
+        """A label takes one cell."""
+        with pytest.raises(xlsxturbo.ConfigurationError, match="'text' must name one cell"):
+            _write(tmp_xlsx, custom_chart({"text": "=Sheet1!$A$2:$A$4"}))
+
+    def test_an_item_can_turn_the_value_off(self, tmp_xlsx: str) -> None:
+        """The series name alone, on one point; without the item's False it has the value too."""
+        _write(tmp_xlsx, custom_chart({"show_value": False}, {"position": "center"}, show_series_name=True))
+        labels = self._labels(tmp_xlsx)
+        assert '<c:showSerName val="1"/>' in labels[0]
+        assert "showVal" not in labels[0]
+        assert '<c:showVal val="1"/>' in labels[1]
+
+    def test_an_inherited_false_shows_what_the_series_shows(self, tmp_xlsx: str) -> None:
+        """The writer shows the values of the series despite its False, so the point does too."""
+        _write(tmp_xlsx, custom_chart({"position": "center"}, show_value=False, show_series_name=True))
+        xml = _part(tmp_xlsx, CHART)
+        assert '<c:showVal val="1"/>' in self._labels(tmp_xlsx)[0]
+        assert '<c:showVal val="1"/>' in xml.rsplit("</c:dLbl>", 1)[1]
+
+    @pytest.mark.parametrize("extra", [{}, {"show_legend_key": True}, {"fill": {"color": "red"}}])
+    def test_an_item_that_shows_nothing_is_refused(self, extra: dict[str, Any], tmp_xlsx: str) -> None:
+        """`hidden` removes a label; an empty one is a mistake."""
+        with pytest.raises(xlsxturbo.ConfigurationError, match="leaves nothing to show; use 'hidden': True"):
+            _write(tmp_xlsx, custom_chart({"show_value": False, **extra}, show_value=True))
+
+    def test_an_inherited_line_warns_once(self, tmp_xlsx: str) -> None:
+        """The warning names `data_labels`, which holds the line, and an item's own line its item."""
+        items = [{"text": "a"}, {"position": "center"}, {"line": {"transparency": 20}}]
+        with pytest.warns(RuntimeWarning) as caught:
+            _write(tmp_xlsx, custom_chart(*items, line={"transparency": 50, "width": 2}))
+        messages = [str(w.message) for w in caught]
+        assert len(messages) == 2
+        assert "'data_labels': 'line': line transparency" in messages[0]
+        assert "'custom' item 2: 'line': line transparency" in messages[1]
+        assert self._labels(tmp_xlsx)[0].count('<a:ln w="25400"') == 1
+
+    def test_cell_text_in_a_combined_chart(self, tmp_xlsx: str) -> None:
+        """The text a label takes from a cell is stored for a ``combine`` series too."""
+        line = {"values_range": MARGIN, "data_labels": {"custom": [None, None, {"text": "=Sheet1!$A$4"}]}}
+        _write(tmp_xlsx, plain_chart("column", combine={"type": "line", "series": [line]}))
+        assert "<c:v>Mar</c:v>" in self._labels(tmp_xlsx)[2]
 
 
 class TestNameFontWithALegacyName:

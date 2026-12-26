@@ -1,6 +1,8 @@
 //! The `x_axis`, `y_axis`, `x2_axis` and `y2_axis` dicts of a chart.
 
-use super::format::{enum_field, font_field, format_field, int_in_range, is_set, plain_line_field};
+use super::format::{
+    enum_field, font_field, format_field, int_in_range, is_set, layout_field, plain_line_field,
+};
 use super::kind::{Family, Kind};
 use crate::types::OptionMap;
 use pyo3::prelude::*;
@@ -12,6 +14,7 @@ use rust_xlsxwriter::{
 pub(super) const AXIS_KEYS: &[&str] = &[
     "name",
     "name_font",
+    "name_layout",
     "font",
     "num_format",
     "min",
@@ -265,21 +268,30 @@ pub(super) fn apply_axis(
     if let Some(name) = view.string("name")? {
         axis_obj.set_name(super::chart_name(view.context(), &name)?);
     }
-    if let Some(font) = font_field(view, "name_font")? {
-        // Without a name the writer writes no axis title, so the font would
-        // be written nowhere. The chart's 'x_axis_name' or 'y_axis_name' is a
-        // name too.
-        if legacy_name.is_none() && !is_set(view, "name") {
-            return Err(match which {
-                Which::X | Which::Y => format!(
-                    "{}: 'name_font' needs 'name' (or '{}_axis_name' on the chart)",
-                    ctx,
-                    if which == Which::X { "x" } else { "y" }
-                ),
-                _ => format!("{}: 'name_font' needs 'name'", ctx),
-            });
+    // Without a name the writer writes no axis title, so its font and position
+    // would be written nowhere. The chart's 'x_axis_name' or 'y_axis_name' is a
+    // name too.
+    let needs_name = |key: &str| {
+        if legacy_name.is_some() || is_set(view, "name") {
+            return Ok(());
         }
+        Err(match which {
+            Which::X | Which::Y => format!(
+                "{}: '{}' needs 'name' (or '{}_axis_name' on the chart)",
+                ctx,
+                key,
+                if which == Which::X { "x" } else { "y" }
+            ),
+            _ => format!("{}: '{}' needs 'name'", ctx, key),
+        })
+    };
+    if let Some(font) = font_field(view, "name_font")? {
+        needs_name("name_font")?;
         axis_obj.set_name_font(&font);
+    }
+    if let Some(layout) = layout_field(view, "name_layout", false)? {
+        needs_name("name_layout")?;
+        axis_obj.set_label_layout(&layout);
     }
     if let Some(font) = font_field(view, "font")? {
         axis_obj.set_font(&font);

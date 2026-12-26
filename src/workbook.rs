@@ -3,8 +3,10 @@
 use crate::errors::FileFailure;
 use crate::parse::looks_like_cell_reference;
 use crate::types::{
-    CustomPropertyValue, DocumentProperties, PageSetup, PageView, SheetView, UtcSecond,
+    ChartsheetConfig, CustomPropertyValue, DocumentProperties, PageSetup, PageView, SheetView,
+    UtcSecond,
 };
+use indexmap::IndexMap;
 use rust_xlsxwriter::{DocProperties, ExcelDateTime, Workbook, XlsxError};
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
@@ -298,6 +300,48 @@ fn name_scope(name: &str) -> Option<String> {
     Some(sheet)
 }
 
+/// The sheet a defined name's reference starts with, unquoted.
+fn reference_sheet(reference: &str) -> Option<String> {
+    let reference = reference.strip_prefix('=').unwrap_or(reference);
+    match reference.strip_prefix('\'') {
+        Some(quoted) => quoted
+            .split_once("'!")
+            .map(|(sheet, _)| sheet.replace("''", "'")),
+        None => reference
+            .split_once('!')
+            .map(|(sheet, _)| sheet.to_string()),
+    }
+}
+
+/// Reject a `defined_names` entry that belongs to a chartsheet or points at
+/// one. A chartsheet has no cells; the writer takes both, and Excel then
+/// refuses to open the file.
+pub(crate) fn reject_names_on_chartsheets(
+    defined_names: Option<&BTreeMap<String, String>>,
+    chartsheets: Option<&IndexMap<String, ChartsheetConfig>>,
+) -> Result<(), String> {
+    for (name, reference) in defined_names.into_iter().flatten() {
+        for sheet in [name_scope(name), reference_sheet(reference)]
+            .into_iter()
+            .flatten()
+        {
+            let folded = sheet.to_lowercase();
+            if chartsheets
+                .into_iter()
+                .flatten()
+                .any(|(chartsheet, _)| chartsheet.to_lowercase() == folded)
+            {
+                return Err(format!(
+                    "defined_names['{}']: '{}' is a chartsheet, which has no cells a name can \
+                     refer to",
+                    name, sheet
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Reject a `defined_names` entry that would duplicate a print name
 /// `page_setup` defines on the same sheet.
 ///
@@ -451,16 +495,43 @@ pub(crate) fn reject_sheet_view_freeze_conflicts(
 ///   always selects.
 ///
 /// `keyword` is the workbook-wide `sheet_view` of `dfs_to_xlsx`, named in the
-/// message when it is what sets the key on every sheet.
+/// message when it is what sets the key on every sheet. `chartsheets` take
+/// part in tab order, with `active` as their only state.
 pub(crate) fn reject_sheet_state_conflicts(
     sheets: &[(&str, Option<&SheetView>)],
     keyword: Option<&SheetView>,
+    chartsheets: Option<&IndexMap<String, ChartsheetConfig>>,
 ) -> Result<(), String> {
+    let chart_views: Vec<(&str, bool, SheetView)> = chartsheets
+        .into_iter()
+        .flatten()
+        .map(|(name, config)| {
+            let view = SheetView {
+                active: config.active,
+                ..SheetView::default()
+            };
+            (name.as_str(), config.first, view)
+        })
+        .collect();
+    let charts_at = |first: bool| {
+        chart_views
+            .iter()
+            .filter(move |(_, at_first, _)| *at_first == first)
+            .map(|(name, _, view)| (*name, Some(view), "chartsheets"))
+    };
+    let sheets: Vec<(&str, Option<&SheetView>, &str)> = charts_at(true)
+        .chain(
+            sheets
+                .iter()
+                .map(|&(name, view)| (name, view, "sheet_view")),
+        )
+        .chain(charts_at(false))
+        .collect();
     let set_on = |pick: fn(&SheetView) -> Option<bool>| -> Vec<usize> {
         sheets
             .iter()
             .enumerate()
-            .filter(|(_, (_, view))| view.and_then(pick) == Some(true))
+            .filter(|(_, (_, view, _))| view.and_then(pick) == Some(true))
             .map(|(index, _)| index)
             .collect()
     };
@@ -477,8 +548,11 @@ pub(crate) fn reject_sheet_state_conflicts(
     let active = set_on(|v| v.active);
     if let [first, second, ..] = active[..] {
         return Err(format!(
-            "sheet_view: 'active' is True on sheets '{}' and '{}', and a workbook has one \
+            "{}: 'active' is True on sheets '{}' and '{}', and a workbook has one \
              active sheet{}",
+            // The option of the second sheet, so that the message names
+            // `chartsheets` when a chartsheet is behind the data sheets.
+            sheets[second].2,
             sheets[first].0,
             sheets[second].0,
             keyword_hint(|v| v.active)
@@ -496,7 +570,7 @@ pub(crate) fn reject_sheet_state_conflicts(
     }
 
     // The first sheet is active unless another sheet is set active.
-    if let (None, Some(&(name, view))) = (active.first(), sheets.first()) {
+    if let (None, Some(&(name, view, option))) = (active.first(), sheets.first()) {
         if view.is_some_and(SheetView::is_hidden) {
             return Err(format!(
                 "sheet_view: sheet '{}' is hidden, and with no sheet set active=True the first \
@@ -507,10 +581,10 @@ pub(crate) fn reject_sheet_state_conflicts(
         }
         if view.and_then(|v| v.active) == Some(false) {
             return Err(format!(
-                "sheet_view: sheet '{}' sets active=False, but with no sheet set active=True \
+                "{}: sheet '{}' sets active=False, but with no sheet set active=True \
                  the first sheet is the active one. Set active=True on another sheet, or leave \
                  'active' out",
-                name
+                option, name
             ));
         }
     }
@@ -522,7 +596,7 @@ pub(crate) fn reject_sheet_state_conflicts(
             sheets[active_index].0
         ));
     }
-    if let (None, Some(&(name, view))) = (first_tab.first(), sheets.first()) {
+    if let (None, Some(&(name, view, _))) = (first_tab.first(), sheets.first()) {
         if view.and_then(|v| v.first_tab) == Some(false) {
             return Err(format!(
                 "sheet_view: sheet '{}' sets first_tab=False, but with no sheet set \

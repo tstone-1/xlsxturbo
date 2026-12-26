@@ -7,12 +7,12 @@ use crate::parse::{
 use crate::types::{
     mapping_as_dict, pydict_to_hashmap, pytype_name,
     reject_unknown_keys as types_reject_unknown_keys, sequence_as_list, CellWrite, ChartConfig,
-    CheckboxConfig, ColumnFilter, Comment, ConditionalFormatConfigs, CustomPropertyValue,
-    DocumentProperties, FilterTest, FreezePanes, HeaderFooter, Hyperlink, ImageConfig, ImageSource,
-    MergedRange, Order, OutlineGroup, PageSetup, PageView, PivotTableConfig, RichTextSegment,
-    SheetConfig, SheetProtection, SheetView, SheetVisibility, SparklineConfig, TableColumnTotal,
-    TableOptions, TextPlace, TextboxConfig, TotalFunction, UnprotectedRange, UtcSecond,
-    ValidationConfig, PRINT_SECTIONS,
+    ChartsheetConfig, CheckboxConfig, ColumnFilter, Comment, ConditionalFormatConfigs,
+    CustomPropertyValue, DocumentProperties, FilterTest, FreezePanes, HeaderFooter, Hyperlink,
+    ImageConfig, ImageSource, MergedRange, Order, OutlineGroup, PageSetup, PageView,
+    PivotTableConfig, RichTextSegment, SheetConfig, SheetProtection, SheetView, SheetVisibility,
+    SparklineConfig, TableColumnTotal, TableOptions, TextPlace, TextboxConfig, TotalFunction,
+    UnprotectedRange, UtcSecond, ValidationConfig, PRINT_SECTIONS,
 };
 use crate::write::{read_py_value, CellContent};
 use indexmap::IndexMap;
@@ -2053,6 +2053,75 @@ pub(crate) fn extract_charts(
     }
 
     Ok(charts)
+}
+
+/// A dict-shaped value of `chartsheets`, from any mapping.
+fn chartsheet_dict<'py>(
+    value: &Bound<'py, PyAny>,
+    context: &str,
+) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
+    mapping_as_dict(value)?.ok_or_else(|| {
+        crate::errors::configuration_type(format!(
+            "{}: expected dict, got {}",
+            context,
+            pytype_name(value)
+        ))
+    })
+}
+
+/// Extract the `chartsheets` option: sheet name -> the options of one
+/// chartsheet, in dict order, which is the order of their tabs.
+pub(crate) fn extract_chartsheets(
+    py_dict: &Bound<'_, pyo3::types::PyDict>,
+) -> PyResult<IndexMap<String, ChartsheetConfig>> {
+    const KEYS: &[&str] = &["chart", "position", "active", "tab_color", "zoom_to_fit"];
+    let mut chartsheets = IndexMap::new();
+
+    for (key, value) in py_dict.iter() {
+        let name = option_text(&key, "chartsheets", "a key")?;
+        let context = format!("chartsheets['{}']", name);
+        let options = chartsheet_dict(&value, &context)?;
+        let blob = pydict_to_hashmap(&options, &context)?;
+        crate::types::OptionMap::new(py_dict.py(), &blob, context.clone())
+            .reject_unknown(KEYS)
+            .map_err(crate::errors::configuration)?;
+
+        let chart_context = format!("{}: 'chart'", context);
+        let chart = page_setup_value(&options, "chart")?.ok_or_else(|| {
+            crate::errors::configuration(format!("{}: missing 'chart' key", context))
+        })?;
+        let chart = pydict_to_hashmap(&chartsheet_dict(&chart, &chart_context)?, &chart_context)?;
+
+        let first = match page_setup_value(&options, "position")? {
+            None => false,
+            Some(value) => match option_text(&value, &context, "'position'")?.as_str() {
+                "first" => true,
+                "last" => false,
+                other => {
+                    return Err(crate::errors::configuration(format!(
+                        "{}: 'position' must be 'first' or 'last', got '{}'",
+                        context, other
+                    )))
+                }
+            },
+        };
+        let tab_color = page_setup_value(&options, "tab_color")?
+            .map(|value| extract_tab_color(&value, &format!("{}: 'tab_color'", context)))
+            .transpose()?;
+
+        chartsheets.insert(
+            name,
+            ChartsheetConfig {
+                chart,
+                first,
+                active: page_setup_bool(&options, &context, "active")?,
+                tab_color,
+                zoom_to_fit: page_setup_bool(&options, &context, "zoom_to_fit")?.unwrap_or(false),
+            },
+        );
+    }
+
+    Ok(chartsheets)
 }
 
 /// Extract sparklines from Python dict (location ref -> sparkline options dict)

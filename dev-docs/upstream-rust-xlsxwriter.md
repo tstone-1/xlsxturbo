@@ -784,6 +784,37 @@ profiles through the writer, including the saved title text and X formulas.
   Excel for Mac 16.115.2 opened both the incorrect combined chart and the wrapped title without
   a repair prompt. Check the formulas in `xl/charts/chart1.xml` as well as opening the workbook.
 
+**Labels of single points.**
+
+Measured in Excel on 2026-12-26 with 0.107.0, 16 variants on ten chart types:
+
+- A label with its own text and a `c:spPr` needs `a:pPr` in the paragraph of the text. Without it
+  Excel shows the text in large Arial and reports a senseless font size. The crate leaves `a:pPr`
+  out after `set_value()` and writes it again after `set_format()`, and it adds an empty `c:spPr`
+  for a font with the default colour. `parse_custom_label` therefore always calls `set_format()`
+  last, with an empty format if need be. Filed as #254; drop the workaround when it is fixed.
+- Excel gives a label with settings of its own the font, fill and number format of the series'
+  labels, but not their content and position. We read every key the item leaves out from
+  `data_labels`.
+- A legend or plot area whose `x` + `width` or `y` + `height` exceeds 1 is placed by Excel itself,
+  so `layout_field` refuses it.
+- The crate writes `c:trendlineLbl` with the equation only, so the font and format of a label that
+  shows R-squared alone are dropped. `label_format` therefore needs `display_equation`;
+  `label_font` keeps accepting it, as released. Not filed yet.
+
+**Chartsheets.** Measured in Excel on 2026-12-26 with 0.107.0:
+
+- The crate has no way to place a chartsheet. `add_chartsheets` moves it inside
+  `worksheets_mut()`; sheet-local names, the active sheet and the first tab are numbered at the
+  save, so they follow, also with constant-memory sheets.
+- The chart of a chartsheet gets a fixed frame, so its size, offsets, scaling and
+  `object_movement` are dropped without a word. We refuse them.
+- A repeated sheet name is found at the save only and would surface as `FileError`, hence the
+  check in `add_chartsheets`.
+- Excel opens a workbook whose only worksheet is hidden when a chartsheet is active.
+- Excel does not open a file with a defined name on a chartsheet, or with a name or formula that
+  refers to a cell of one. `reject_names_on_chartsheets` refuses the names.
+
 ## Pivot table preflight
 
 - *Pivot tables are `pivot_tables`, on rust_xlsxwriter 0.103.0's `PivotTable`: read the branch findings before changing `src/apply/pivot.rs`* -- the field names are always passed with `set_field_names()` (wrong ones give an empty table), and the crate checks placement in the first column only. The crate compares names and captions with the header cells only at the save, which would surface as `FileError`: `plan_pivot_tables` therefore refuses a cell-addressed write into a pivot source's header row and a caption equal to a column name; a new save-time pivot rule upstream needs the same pre-check.

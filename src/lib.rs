@@ -44,11 +44,12 @@ use types::ExtractedOptions;
 use types::WriteConfig;
 use types::{EffectiveOpts, FreezePanes, SheetConfig};
 use workbook::{
-    reject_frames_out_of_order, reject_overlapping_frames, reject_print_name_collisions,
-    reject_sheet_state_conflicts, reject_sheet_view_freeze_conflicts, reject_table_name_collisions,
-    ClaimedTableName, FrameSpan,
+    reject_frames_out_of_order, reject_names_on_chartsheets, reject_overlapping_frames,
+    reject_print_name_collisions, reject_sheet_state_conflicts, reject_sheet_view_freeze_conflicts,
+    reject_table_name_collisions, ClaimedTableName, FrameSpan,
 };
 
+use indexmap::IndexMap;
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 use rust_xlsxwriter::Workbook;
@@ -240,6 +241,18 @@ fn extract_calculation_mode_kwarg(
 fn extract_tab_ratio_kwarg(value: Option<&Bound<'_, PyAny>>) -> PyResult<Option<u8>> {
     match value {
         Some(v) if !v.is_none() => extract::extract_tab_ratio(v).map(Some),
+        _ => Ok(None),
+    }
+}
+
+/// Extract the `chartsheets` keyword argument from any mapping.
+fn extract_chartsheets_kwarg(
+    value: Option<&Bound<'_, PyAny>>,
+) -> PyResult<Option<IndexMap<String, types::ChartsheetConfig>>> {
+    match value {
+        Some(v) if !v.is_none() => require_dict(v, "chartsheets")
+            .and_then(|d| extract::extract_chartsheets(&d))
+            .map(Some),
         _ => Ok(None),
     }
 }
@@ -962,6 +975,13 @@ fn csv_to_xlsx(
 ///                       the reader presses F9.
 ///     tab_ratio: Width of the sheet tab bar in percent of the space it shares with
 ///                the horizontal scroll bar, 0 to 100 (default: None, which is Excel's 60).
+///     chartsheets: Dict of sheet name -> options: sheets that hold one chart and no
+///                  cells (default: None). Keys: chart (required, the options of a 'charts'
+///                  entry without width, height, offsets, scaling and object_movement, since
+///                  the chart fills the sheet), position ('last', the default, or 'first': in
+///                  front of all other sheets), active (bool, the sheet Excel opens on),
+///                  tab_color (str), zoom_to_fit (bool, the chart follows the size of the
+///                  window). Works with constant_memory too.
 ///     properties: Dict of document properties of the workbook, shown in Excel under
 ///                 File > Info (default: None). Keys: title, subject, author, manager,
 ///                 company, category, keywords, comments, status, hyperlink_base (str,
@@ -1109,6 +1129,7 @@ fn csv_to_xlsx(
     filters = None,
     calculation_mode = None,
     tab_ratio = None,
+    chartsheets = None,
 ))]
 #[allow(clippy::too_many_arguments)]
 fn df_to_xlsx<'py>(
@@ -1159,12 +1180,14 @@ fn df_to_xlsx<'py>(
     filters: Option<&Bound<'py, PyAny>>,
     calculation_mode: Option<&Bound<'py, PyAny>>,
     tab_ratio: Option<&Bound<'py, PyAny>>,
+    chartsheets: Option<&Bound<'py, PyAny>>,
 ) -> PyResult<(u32, u16)> {
     let output = OutputArg::from_py(output_path)?;
     require_supported_dataframe(df, None)?;
     let compression_level = extract_compression_level_kwarg(compression_level)?;
     let calculation_mode = extract_calculation_mode_kwarg(calculation_mode)?;
     let tab_ratio = extract_tab_ratio_kwarg(tab_ratio)?;
+    let chartsheets = extract_chartsheets_kwarg(chartsheets)?;
     let properties = extract_properties_kwarg(properties)?;
     let startrow = extract_startrow_kwarg(startrow)?;
     let freeze_panes = extract_freeze_panes_kwarg(freeze_panes)?;
@@ -1243,9 +1266,9 @@ fn df_to_xlsx<'py>(
     if let Some(view) = opts.sheet_view.as_ref() {
         reject_sheet_view_freeze_conflicts(view, freeze_panes.cell(header, startrow))
             .map_err(|e| errors::configuration(format!("sheet '{}': {}", sheet_name, e)))?;
-        // A pivot table may add a sheet, but after this one: the only sheet
-        // that could be active is this one.
-        if view.is_hidden() {
+        // A pivot table may add a sheet, but after this one: without a
+        // chartsheet, the only sheet that could be active is this one.
+        if view.is_hidden() && chartsheets.as_ref().is_none_or(IndexMap::is_empty) {
             return Err(errors::workbook_validation(format!(
                 "sheet '{}': sheet_view: 'hidden' is set, and df_to_xlsx writes one sheet, which \
                  Excel cannot hide: a workbook needs a visible active sheet. Use dfs_to_xlsx to \
@@ -1253,9 +1276,15 @@ fn df_to_xlsx<'py>(
                 sheet_name
             )));
         }
-        reject_sheet_state_conflicts(&[(sheet_name, Some(view))], None)
-            .map_err(errors::workbook_validation)?;
     }
+    reject_sheet_state_conflicts(
+        &[(sheet_name, opts.sheet_view.as_ref())],
+        None,
+        chartsheets.as_ref(),
+    )
+    .map_err(errors::workbook_validation)?;
+    reject_names_on_chartsheets(defined_names.as_ref(), chartsheets.as_ref())
+        .map_err(errors::workbook_validation)?;
 
     let config = WriteConfig {
         include_header: header,
@@ -1286,6 +1315,7 @@ fn df_to_xlsx<'py>(
             read_only_recommended,
             calculation_mode,
             tab_ratio,
+            chartsheets: chartsheets.as_ref(),
         },
     )?;
     output.deliver(&buffer)?;
@@ -1500,6 +1530,13 @@ fn version() -> &'static str {
 ///                       the reader presses F9.
 ///     tab_ratio: Width of the sheet tab bar in percent of the space it shares with
 ///                the horizontal scroll bar, 0 to 100 (default: None, which is Excel's 60).
+///     chartsheets: Dict of sheet name -> options: sheets that hold one chart and no
+///                  cells (default: None). Keys: chart (required, the options of a 'charts'
+///                  entry without width, height, offsets, scaling and object_movement, since
+///                  the chart fills the sheet), position ('last', the default, or 'first': in
+///                  front of all other sheets), active (bool, the sheet Excel opens on),
+///                  tab_color (str), zoom_to_fit (bool, the chart follows the size of the
+///                  window). Works with constant_memory too.
 ///     properties: Dict of document properties of the workbook, shown in Excel under
 ///                 File > Info (default: None). Keys: title, subject, author, manager,
 ///                 company, category, keywords, comments, status, hyperlink_base (str,
@@ -1649,6 +1686,7 @@ fn version() -> &'static str {
     filters = None,
     calculation_mode = None,
     tab_ratio = None,
+    chartsheets = None,
 ))]
 #[allow(clippy::too_many_arguments)]
 fn dfs_to_xlsx<'py>(
@@ -1698,6 +1736,7 @@ fn dfs_to_xlsx<'py>(
     filters: Option<&Bound<'py, PyAny>>,
     calculation_mode: Option<&Bound<'py, PyAny>>,
     tab_ratio: Option<&Bound<'py, PyAny>>,
+    chartsheets: Option<&Bound<'py, PyAny>>,
 ) -> PyResult<Vec<(u32, u16)>> {
     let output = OutputArg::from_py(output_path)?;
     if sheets.is_empty() {
@@ -1713,6 +1752,7 @@ fn dfs_to_xlsx<'py>(
     let compression_level = extract_compression_level_kwarg(compression_level)?;
     let calculation_mode = extract_calculation_mode_kwarg(calculation_mode)?;
     let tab_ratio = extract_tab_ratio_kwarg(tab_ratio)?;
+    let chartsheets = extract_chartsheets_kwarg(chartsheets)?;
     let properties = extract_properties_kwarg(properties)?;
     let mut workbook = Workbook::new();
     let mut stats = Vec::new();
@@ -1902,7 +1942,9 @@ fn dfs_to_xlsx<'py>(
         }
         sheet_views.push((entry.name.as_str(), view));
     }
-    reject_sheet_state_conflicts(&sheet_views, opts.sheet_view.as_ref())
+    reject_sheet_state_conflicts(&sheet_views, opts.sheet_view.as_ref(), chartsheets.as_ref())
+        .map_err(errors::workbook_validation)?;
+    reject_names_on_chartsheets(defined_names.as_ref(), chartsheets.as_ref())
         .map_err(errors::workbook_validation)?;
     // Cell overrides run in entry order after every frame has been written.
     // Index just the requested table header rows, including edits from other entries.
@@ -2082,6 +2124,7 @@ fn dfs_to_xlsx<'py>(
             read_only_recommended,
             calculation_mode,
             tab_ratio,
+            chartsheets: chartsheets.as_ref(),
         },
         output.destination(&mut buffer),
     )?;

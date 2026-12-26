@@ -18,6 +18,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `background_image` in `sheet_view` shows a picture behind the cells on screen.
 - `calculation_mode` sets when Excel recalculates the formulas of the workbook:
   `automatic`, `manual` or `automatic_except_data_tables`.
+- `custom` in the `data_labels` of a chart series sets the label of single points: an own text
+  or the text of a cell, another format, or no label at all.
+- `title_layout`, `legend_layout` and `plot_area_layout` in a chart, and `name_layout` in a chart
+  axis, set the position by hand; the legend and the plot area also take a size.
+- `label_format` in a chart `trendline` sets the fill and border of the equation label.
+- `chartsheets` adds sheets that hold one chart and no cells, in front of or behind the other
+  sheets, with a tab color and `zoom_to_fit`. Works with `constant_memory` too.
 - `tab_ratio` sets the width of the sheet tab bar in percent of the space it shares with the
   horizontal scroll bar.
 

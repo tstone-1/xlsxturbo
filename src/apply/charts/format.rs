@@ -8,7 +8,9 @@
 use crate::parse::{parse_color_enum, WithOptionContext};
 use crate::types::{pytype_name, OptionMap};
 use pyo3::prelude::*;
-use rust_xlsxwriter::{ChartFont, ChartFormat, ChartLine, ChartLineDashType, ChartSolidFill};
+use rust_xlsxwriter::{
+    ChartFont, ChartFormat, ChartLayout, ChartLine, ChartLineDashType, ChartSolidFill,
+};
 use std::collections::HashMap;
 
 /// Match `value` (case-insensitively) against `options`, or explain what is valid.
@@ -374,6 +376,77 @@ pub(super) fn format_dict(
     let view = OptionMap::new(py, map, context);
     view.reject_unknown(allowed)?;
     Ok(format_field(&view)?.unwrap_or_default())
+}
+
+/// Read an optional manual position under `key`: `x` and `y`, and `width` and
+/// `height` where the element has a size of its own (`sized`). All are
+/// fractions of the chart. The writer only prints a message on stderr for a
+/// value outside 0-1 and drops the pair.
+pub(super) fn layout_field(
+    view: &OptionMap<'_, '_>,
+    key: &str,
+    sized: bool,
+) -> Result<Option<ChartLayout>, String> {
+    let Some(map) = view.dict(key)? else {
+        return Ok(None);
+    };
+    let layout = OptionMap::new(view.py(), &map, sub_context(view, key));
+    let allowed: &[&str] = if sized {
+        &["x", "y", "width", "height"]
+    } else {
+        &["x", "y"]
+    };
+    layout.reject_unknown(allowed)?;
+    let fraction = |name: &str| -> Result<Option<f64>, String> {
+        let value = layout.finite_f64(name)?;
+        let is_size = matches!(name, "width" | "height");
+        if let Some(v) = value.filter(|v| !(0.0..=1.0).contains(v) || (is_size && *v == 0.0)) {
+            return Err(format!(
+                "{}: '{}' is a fraction of the chart and must be {} 0 and at most 1, got {}",
+                layout.context(),
+                name,
+                if is_size { "greater than" } else { "at least" },
+                v
+            ));
+        }
+        Ok(value)
+    };
+    let (Some(x), Some(y)) = (fraction("x")?, fraction("y")?) else {
+        return Err(format!("{}: requires both 'x' and 'y'", layout.context()));
+    };
+    let mut result = ChartLayout::new().set_offset(x, y);
+    if sized {
+        match (fraction("width")?, fraction("height")?) {
+            (Some(width), Some(height)) => {
+                // Excel places the element itself when it would not fit. The
+                // tolerance is for sums such as 0.7 + 0.3 in floating point.
+                for (from, from_key, size, size_key) in
+                    [(x, "x", width, "width"), (y, "y", height, "height")]
+                {
+                    if from + size > 1.0 + 1e-9 {
+                        return Err(format!(
+                            "{}: '{}' + '{}' must be at most 1, or the element runs past the \
+                             edge of the chart, got {} + {}",
+                            layout.context(),
+                            from_key,
+                            size_key,
+                            from,
+                            size
+                        ));
+                    }
+                }
+                result = result.set_dimensions(width, height);
+            }
+            (None, None) => {}
+            _ => {
+                return Err(format!(
+                    "{}: 'width' and 'height' must be given together",
+                    layout.context()
+                ))
+            }
+        }
+    }
+    Ok(Some(result))
 }
 
 /// A value that may be a bool or a dict (`high_low_lines`, `drop_lines`,

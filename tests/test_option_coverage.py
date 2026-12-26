@@ -346,6 +346,18 @@ def _check_tab_ratio(path: str, _factory: PathFactory) -> None:
         assert b'tabRatio="800"' in zf.read("xl/workbook.xml")
 
 
+def _check_chartsheets(path: str, _factory: PathFactory) -> None:
+    """The chartsheet must reach the workbook with its chart."""
+    xlsxturbo.df_to_xlsx(
+        _base_df(),
+        path,
+        chartsheets={"Overview": {"chart": {"type": "column", "values_range": "Sheet1!$B$2:$B$4"}}},
+    )
+    with zipfile.ZipFile(path) as zf:
+        assert b'name="Overview"' in zf.read("xl/workbook.xml")
+        assert b"<drawing " in zf.read("xl/chartsheets/sheet1.xml")
+
+
 def _check_properties(path: str, _factory: PathFactory) -> None:
     """The document properties must reach docProps/core.xml."""
     xlsxturbo.df_to_xlsx(_base_df(), path, properties={"title": "Coverage title"})
@@ -443,6 +455,7 @@ COVERAGE: dict[str, Callable[[str, PathFactory], None]] = {
     "read_only_recommended": _check_read_only_recommended,
     "calculation_mode": _check_calculation_mode,
     "tab_ratio": _check_tab_ratio,
+    "chartsheets": _check_chartsheets,
     "protection": _check_protection,
     "table_options": _check_table_options,
     "row_groups": _check_row_groups,

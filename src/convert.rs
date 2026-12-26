@@ -1,13 +1,14 @@
 //! Core conversion functions for CSV and DataFrame to XLSX
 
 use crate::apply::{
-    apply_array_formulas, apply_cells, apply_charts, apply_checkboxes, apply_column_groups,
-    apply_column_total, apply_column_widths, apply_column_widths_with_autofit_cap, apply_comments,
-    apply_conditional_formats, apply_formula_columns, apply_hyperlinks, apply_ignore_errors,
-    apply_images, apply_merged_ranges, apply_page_setup, apply_protection, apply_rich_text,
-    apply_row_groups, apply_sheet_view, apply_sparklines, apply_table_options, apply_textboxes,
-    apply_validations, cell_writes, format_only_cells, plan_pivot_tables, reject_total_row_writes,
-    table_headers, CellWriteSpan, FormatBases, FrameArea, FrameFilters, InCellImages, PivotRequest,
+    add_chartsheets, apply_array_formulas, apply_cells, apply_charts, apply_checkboxes,
+    apply_column_groups, apply_column_total, apply_column_widths,
+    apply_column_widths_with_autofit_cap, apply_comments, apply_conditional_formats,
+    apply_formula_columns, apply_hyperlinks, apply_ignore_errors, apply_images,
+    apply_merged_ranges, apply_page_setup, apply_protection, apply_rich_text, apply_row_groups,
+    apply_sheet_view, apply_sparklines, apply_table_options, apply_textboxes, apply_validations,
+    cell_writes, format_only_cells, plan_pivot_tables, reject_total_row_writes, table_headers,
+    CellWriteSpan, FormatBases, FrameArea, FrameFilters, InCellImages, PivotRequest,
 };
 use crate::errors::FileFailure;
 use crate::parse::{
@@ -16,9 +17,9 @@ use crate::parse::{
     MAX_ROW_1BASED,
 };
 use crate::types::{
-    extract_columns, is_polars_dataframe, CellValue, ComplexOptionValue, DateOrder,
-    DocumentProperties, EffectiveOpts, ExtractedOptions, PivotTableConfig, TableColumnTotal,
-    TableOptions, TotalFunction, WriteConfig,
+    extract_columns, is_polars_dataframe, CellValue, ChartsheetConfig, ComplexOptionValue,
+    DateOrder, DocumentProperties, EffectiveOpts, ExtractedOptions, PivotTableConfig,
+    TableColumnTotal, TableOptions, TotalFunction, WriteConfig,
 };
 use crate::workbook::{apply_defined_names, apply_properties, save_to, Destination};
 use crate::write::{
@@ -1838,6 +1839,7 @@ pub(crate) struct WorkbookOptions<'a> {
     pub(crate) calculation_mode: Option<CalculationMode>,
     /// Percent, already validated to 0..=100; `None` is Excel's default, 60.
     pub(crate) tab_ratio: Option<u8>,
+    pub(crate) chartsheets: Option<&'a IndexMap<String, ChartsheetConfig>>,
 }
 
 /// Apply the workbook-level options and write the archive.
@@ -1859,6 +1861,10 @@ pub(crate) fn finish_workbook(
     options: WorkbookOptions<'_>,
     output: Destination<'_>,
 ) -> Result<(), ConvertError> {
+    // Every other sheet exists by now, the ones a pivot table creates included.
+    if let Some(chartsheets) = options.chartsheets {
+        add_chartsheets(py, workbook, chartsheets).map_err(ConvertError::Config)?;
+    }
     apply_defined_names(workbook, options.defined_names).map_err(ConvertError::Config)?;
     apply_properties(workbook, options.properties).map_err(ConvertError::Config)?;
     set_compression_level(workbook, options.compression_level);

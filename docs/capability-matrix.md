@@ -59,6 +59,7 @@ drift from the implementation -- see `scripts/gen_capability_matrix.py`.
 | `filters` | yes | yes | -- | yes | applies |
 | `calculation_mode` | yes | yes | -- | -- | applies |
 | `tab_ratio` | yes | yes | -- | -- | applies |
+| `chartsheets` | yes | yes | -- | -- | applies |
 | `parallel` | -- | -- | yes | -- | n/a |
 | `date_order` | -- | -- | yes | -- | n/a |
 
@@ -74,5 +75,5 @@ DataFrame and use `df_to_xlsx`.
 everything else does, which streaming output cannot do. A new option defaults to skipped,
 so this list only grows deliberately.
 
-Of the 43 options accepted by `dfs_to_xlsx`, 36 can be
-overridden per sheet. The other 7 apply workbook-wide.
+Of the 44 options accepted by `dfs_to_xlsx`, 36 can be
+overridden per sheet. The other 8 apply workbook-wide.

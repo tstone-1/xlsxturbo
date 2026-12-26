@@ -128,18 +128,20 @@ xlsxturbo.df_to_xlsx(df, "styled_series.xlsx",
 - `data_labels` (dict): `show_value`, `show_category`, `show_series_name`, `show_percentage`
   (pie and doughnut only), `show_leader_lines`, `show_legend_key` (bools), `position`,
   `num_format`, `font`, `separator` (`,` `;` `.` `\n` or a space), `line`/`border`, `fill`.
-  An empty dict shows the values. `position` depends on the chart type: `center`, `right`,
+  Without `show_category` and `show_percentage` the values are always shown. `position` depends on the chart type: `center`, `right`,
   `left`, `above`, `below` on line, scatter and stock charts; `center`, `inside_base`,
   `inside_end`, `outside_end` on bar and column charts (no `outside_end` when stacked);
   `center`, `inside_end`, `outside_end`, `best_fit` on pie charts; `center` on area and
-  radar charts; none on doughnut charts
+  radar charts; none on doughnut charts. `custom` changes the labels of single points, see
+  [Labels of single points](#labels-of-single-points)
 - `trendline` (dict, area, bar, column, line and scatter charts, not stacked): `type`
   (required: `linear`, `exponential`, `logarithmic`, `polynomial`, `power`, `moving_average`),
   `order` (polynomial, required, 2-6), `period` (moving average, required, 2-255 and
   less than the number of points for a plain cell range), `name`,
   `forward`, `backward` (not for a moving average), `intercept` (linear, exponential above 0,
   or polynomial), `display_equation`, `display_r_squared` (not for a moving average),
-  `label_font` (needs one of the two), `line`, `show_in_legend`
+  `label_font` (font) and `label_format` (dict with `fill`, `line`/`border`) of the equation
+  label, which `display_r_squared` alone leaves in Excel's own look, `line`, `show_in_legend`
 - `y_error_bars` (area, column, line, scatter and stock charts) and `x_error_bars` (bar and
   scatter charts), dicts: `type` (required: `fixed`, `percentage`, `standard_deviation`,
   `standard_error`, `custom`), `value` (required for the first three; above 0 for `fixed`),
@@ -155,6 +157,48 @@ xlsxturbo.df_to_xlsx(df, "styled_series.xlsx",
   `None` to keep that point's default. This colors pie slices. It needs a plain cell range
   as the values range, and may not list more items than the series has points
 - `show_in_legend` (bool): `False` removes the series from the legend
+
+### Labels of single points
+
+`custom` in `data_labels` is a list with one item per data point. Each item is a dict, or `None`
+to leave that point's label as it is. Points after the end of the list keep their label too.
+
+```python
+xlsxturbo.df_to_xlsx(df, "custom_labels.xlsx",
+    charts={
+        'E2': {
+            'type': 'column',
+            'series': [{
+                'values_range': 'Sheet1!$B$2:$B$4',
+                'categories_range': 'Sheet1!$A$2:$A$4',
+                'data_labels': {
+                    'num_format': '#,##0',
+                    'custom': [
+                        {'text': 'Start', 'font': {'italic': True}},
+                        {'hidden': True},
+                        {'text': '=Sheet1!$A$4', 'fill': {'color': '#FFF2CC'}},
+                    ],
+                },
+            }],
+        }
+    }
+)
+```
+
+- `text` (str): the text of the label, or one cell to take it from, as in `=Sheet1!$C$2`, sheet
+  name included. Anything else, `=1+1` included, is written as text. A text that reads as a
+  reference in another form, such as `Sheet1!C2` or `=see [1]`, raises, because it cannot be
+  written as text. To label every point from a column, build the list:
+  `[{'text': f'=Sheet1!$C${row}'} for row in range(2, 5)]`
+- `hidden` (bool): `True` removes the label and takes no other key beside it
+- all keys of `data_labels` except `show_leader_lines` and `custom`. A key the item leaves out
+  has the value it has in `data_labels`; `font`, `fill` and `line` are replaced as a whole.
+  `show_value`, `show_category`, `show_series_name`, `show_percentage`, `num_format` and
+  `separator` are refused beside `text`, which replaces the content of the label.
+  `show_value: False` needs something else to show; use `hidden` to remove a label
+
+Like `points`, the list needs a plain cell range as the values range and may not be longer than
+the series.
 
 ### Axes
 
@@ -190,6 +234,8 @@ xlsxturbo.df_to_xlsx(df, "axes.xlsx",
 - `name` (str), `name_font` (font): the axis title. `x_axis_name` and `y_axis_name` keep
   working; giving one of them together with the same axis's `name` raises `ValueError`.
   `name_font` needs a title: `name`, or `x_axis_name`/`y_axis_name` for the x and y axes
+- `name_layout` (dict with `x` and `y`): the [position](#manual-positions) of the axis title,
+  which needs a title as well
 - `font` (font), `num_format` (str): the tick labels
 - `min`, `max`, `major_unit`, `minor_unit` (numbers; units above 0): value or date axis only
 - `log_base` (2-1000), `display_units` (`hundreds`, `thousands`, `ten_thousands`,
@@ -240,11 +286,13 @@ xlsxturbo.df_to_xlsx(df, "chart_level.xlsx",
 ```
 
 - `title_font` (font), `title_overlay` (bool), `show_title` (bool; `False` hides the title,
-  including Excel's automatic one, and cannot be combined with `title`). `title_font` and
-  `title_overlay` need `title`
+  including Excel's automatic one, and cannot be combined with `title`). `title_font`,
+  `title_overlay` and `title_layout` need `title`
 - `legend_font` (font), `legend_overlay` (bool), `legend_delete_series` (list of positions
   to hide: the series, then one entry per trendline; on a pie or doughnut chart, the
-  slices). None of the three goes with `show_legend: False`
+  slices). None of the three, nor `legend_layout`, goes with `show_legend: False`
+- `title_layout`, `legend_layout`, `plot_area_layout` (dicts):
+  [manual positions](#manual-positions)
 - `chart_area`, `plot_area` (dicts with `fill`, `line`/`border`)
 - `show_empty_cells_as` (`gaps`, `zero`, `connected`), `show_hidden_data` (bool),
   `show_na_as_empty_cell` (bool)
@@ -263,6 +311,36 @@ xlsxturbo.df_to_xlsx(df, "chart_level.xlsx",
 - `data_table` (dict, area, bar, column, line and stock charts): `show_horizontal_borders`,
   `show_vertical_borders`, `show_outline_borders`, `show_legend_keys` (bools), `font`.
   Giving it shows the table; it cannot be combined with `show_data_table: False`
+
+### Manual positions
+
+Excel places the title, the legend, the plot area and the axis titles itself. A layout dict puts
+one of them somewhere else.
+
+```python
+xlsxturbo.df_to_xlsx(df, "positions.xlsx",
+    charts={
+        'E2': {
+            'type': 'column',
+            'values_range': 'Sheet1!$B$2:$B$4',
+            'categories_range': 'Sheet1!$A$2:$A$4',
+            'title': 'Sales',
+            'title_layout': {'x': 0.02, 'y': 0.02},
+            'legend_layout': {'x': 0.75, 'y': 0.05, 'width': 0.22, 'height': 0.1},
+            'plot_area_layout': {'x': 0.12, 'y': 0.2, 'width': 0.83, 'height': 0.6},
+            'y_axis': {'name': 'EUR', 'name_layout': {'x': 0.02, 'y': 0.1}},
+        }
+    }
+)
+```
+
+- `x`, `y` (0-1, both required): the left and the top edge, as fractions of the width and the
+  height of the chart
+- `width`, `height` (above 0, up to 1): `legend_layout` and `plot_area_layout` only, both or
+  neither. `x` + `width` and `y` + `height` may not exceed 1
+
+`plot_area_layout` places the area inside the axes, so the axis labels need room beside it.
+Moving a title or the legend does not resize the plot area.
 
 ### Combined charts
 
@@ -292,6 +370,56 @@ xlsxturbo.df_to_xlsx(df, "combined.xlsx",
 A scatter, pie or doughnut chart cannot be the primary chart, a bar, pie or doughnut chart
 cannot be the combined one, and a chart combined with a bar chart has to put all its series
 on the secondary axis.
+
+## Chartsheets
+
+A chartsheet is a sheet of its own that holds one chart and no cells. `chartsheets` adds them,
+by sheet name, in `df_to_xlsx` and `dfs_to_xlsx`:
+
+```python
+import xlsxturbo
+import pandas as pd
+
+df = pd.DataFrame({'month': ['Jan', 'Feb', 'Mar'], 'sales': [120, 145, 160]})
+
+xlsxturbo.df_to_xlsx(df, "chartsheet.xlsx",
+    sheet_name="Data",
+    chartsheets={
+        'Overview': {
+            'chart': {
+                'type': 'column',
+                'values_range': 'Data!$B$2:$B$4',
+                'categories_range': 'Data!$A$2:$A$4',
+                'title': 'Sales by month',
+            },
+            'position': 'first',
+            'tab_color': '#1F77B4',
+            'zoom_to_fit': True,
+        }
+    })
+```
+
+| Key | Meaning |
+|-----|---------|
+| `chart` | Required. The options of a chart, as in `charts` |
+| `position` | `'last'` (default) puts the sheet behind all other sheets, `'first'` in front of them. Several chartsheets in one position keep the order of the dict |
+| `active` | `True` makes it the sheet Excel opens on |
+| `tab_color` | Color of the sheet tab |
+| `zoom_to_fit` | `True` makes the chart follow the size of the window |
+
+- The chart fills the sheet, so `width`, `height`, `x_offset`, `y_offset`, `scale_width`,
+  `scale_height` and `object_movement` raise in its `chart`.
+- Excel opens on the first sheet unless another one is set active, so on a chartsheet in first
+  position too. To open on the data, give that sheet
+  [`sheet_view={'active': True}`](sheet-view.md#hidden-active-and-selected-sheets).
+- With a chartsheet as the active sheet, `df_to_xlsx` can hide the data sheet with
+  `sheet_view={'hidden': True}`.
+- A name that another sheet has raises `ConfigurationError`; upper and lower case count as the
+  same. That includes the sheet a [pivot table](pivot-tables.md) creates.
+- A chartsheet has no cells, so no formula or defined name may refer to it. A defined name that
+  starts with one raises `WorkbookValidationError`; in a formula it is not checked, and Excel
+  does not open the file.
+- Works with `constant_memory` too, where `charts` are skipped.
 
 ## Sparklines
 

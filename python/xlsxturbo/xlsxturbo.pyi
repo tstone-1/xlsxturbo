@@ -17,16 +17,20 @@ from xlsxturbo.types import (
     CellValueOptions as CellValueOptions,
     ChartAxisOptions as ChartAxisOptions,
     ChartCombineOptions as ChartCombineOptions,
+    ChartCustomDataLabel as ChartCustomDataLabel,
     ChartDataLabelOptions as ChartDataLabelOptions,
     ChartDataTableOptions as ChartDataTableOptions,
     ChartElementFormat as ChartElementFormat,
     ChartErrorBarsOptions as ChartErrorBarsOptions,
     ChartFill as ChartFill,
     ChartFont as ChartFont,
+    ChartLayout as ChartLayout,
     ChartLine as ChartLine,
     ChartMarkerOptions as ChartMarkerOptions,
     ChartOptions as ChartOptions,
+    ChartPosition as ChartPosition,
     ChartSeriesOptions as ChartSeriesOptions,
+    ChartsheetOptions as ChartsheetOptions,
     ChartTrendlineOptions as ChartTrendlineOptions,
     ChartType as ChartType,
     ChartUpDownBars as ChartUpDownBars,
@@ -84,19 +88,23 @@ __all__ = [
     "CellValueOptions",
     "ChartAxisOptions",
     "ChartCombineOptions",
+    "ChartCustomDataLabel",
     "ChartDataLabelOptions",
     "ChartDataTableOptions",
     "ChartElementFormat",
     "ChartErrorBarsOptions",
     "ChartFill",
     "ChartFont",
+    "ChartLayout",
     "ChartLine",
     "ChartMarkerOptions",
     "ChartOptions",
+    "ChartPosition",
     "ChartSeriesOptions",
     "ChartTrendlineOptions",
     "ChartType",
     "ChartUpDownBars",
+    "ChartsheetOptions",
     "CheckboxOptions",
     "ColumnFormat",
     "ColumnGroup",
@@ -305,6 +313,7 @@ def df_to_xlsx(
     ) = None,
     calculation_mode: CalculationMode | None = None,
     tab_ratio: int | None = None,
+    chartsheets: Mapping[str, ChartsheetOptions] | None = None,
 ) -> tuple[int, int]:
     """Convert a pandas or polars DataFrame to XLSX format.
 
@@ -505,6 +514,13 @@ def df_to_xlsx(
             analysis). In manual mode formulas show 0 until the reader presses F9.
         tab_ratio: Width of the sheet tab bar in percent of the space it shares with
             the horizontal scroll bar, 0 to 100 (default: None, which is Excel's 60).
+        chartsheets: Dict of sheet name -> options: sheets that hold one chart and no
+            cells (default: None). Keys: chart (required, the options of a 'charts'
+            entry without width, height, offsets, scaling and object_movement, since
+            the chart fills the sheet), position ('last', the default, or 'first': in
+            front of all other sheets), active (bool, the sheet Excel opens on),
+            tab_color (str), zoom_to_fit (bool, the chart follows the size of the
+            window). Works with constant_memory too.
         properties: Dict of document properties of the workbook, shown in Excel under
             File > Info; every key is optional. Keys: title, subject, author,
             manager, company, category, keywords, comments, status, hyperlink_base
@@ -643,6 +659,7 @@ def dfs_to_xlsx(
     ) = None,
     calculation_mode: CalculationMode | None = None,
     tab_ratio: int | None = None,
+    chartsheets: Mapping[str, ChartsheetOptions] | None = None,
 ) -> list[tuple[int, int]]:
     """Write multiple DataFrames to separate sheets in a single workbook.
 
@@ -825,6 +842,13 @@ def dfs_to_xlsx(
             analysis). In manual mode formulas show 0 until the reader presses F9.
         tab_ratio: Width of the sheet tab bar in percent of the space it shares with
             the horizontal scroll bar, 0 to 100 (default: None, which is Excel's 60).
+        chartsheets: Dict of sheet name -> options: sheets that hold one chart and no
+            cells (default: None). Keys: chart (required, the options of a 'charts'
+            entry without width, height, offsets, scaling and object_movement, since
+            the chart fills the sheet), position ('last', the default, or 'first': in
+            front of all other sheets), active (bool, the sheet Excel opens on),
+            tab_color (str), zoom_to_fit (bool, the chart follows the size of the
+            window). Works with constant_memory too.
         properties: Dict of document properties of the workbook, shown in Excel under
             File > Info; every key is optional. Keys: title, subject, author,
             manager, company, category, keywords, comments, status, hyperlink_base

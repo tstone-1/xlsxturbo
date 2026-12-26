@@ -139,6 +139,19 @@ pub(crate) struct TextboxConfig {
 /// Type alias for native Excel chart config: cell_ref -> chart options dict
 pub(crate) type ChartConfig = HashMap<String, Py<PyAny>>;
 
+/// One entry of `chartsheets`: a sheet that holds one chart and no cells. The
+/// chart stays a blob, like an entry of `charts`; the rest is validated when it
+/// is read.
+#[derive(Debug)]
+pub(crate) struct ChartsheetConfig {
+    pub(crate) chart: ChartConfig,
+    /// In front of every other sheet instead of behind them.
+    pub(crate) first: bool,
+    pub(crate) active: Option<bool>,
+    pub(crate) tab_color: Option<u32>,
+    pub(crate) zoom_to_fit: bool,
+}
+
 /// Type alias for sparkline config: location ref -> sparkline options dict
 pub(crate) type SparklineConfig = HashMap<String, Py<PyAny>>;
 

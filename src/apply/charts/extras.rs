@@ -4,8 +4,8 @@
 
 use super::axis::{apply_axis, x_date_axis, Which};
 use super::format::{
-    bool_or_dict, enum_field, font_field, format_dict, int_in_range, is_set, sub_context,
-    BoolOrDict, LineSpec,
+    bool_or_dict, enum_field, font_field, format_dict, int_in_range, is_set, layout_field,
+    sub_context, BoolOrDict, LineSpec,
 };
 use super::kind::{Family, Kind};
 use super::series::SeriesInfo;
@@ -21,12 +21,15 @@ pub(super) const EXTRA_CHART_KEYS: &[&str] = &[
     "y2_axis",
     "title_font",
     "title_overlay",
+    "title_layout",
     "show_title",
     "legend_font",
     "legend_overlay",
+    "legend_layout",
     "legend_delete_series",
     "chart_area",
     "plot_area",
+    "plot_area_layout",
     "show_empty_cells_as",
     "show_hidden_data",
     "show_na_as_empty_cell",
@@ -78,7 +81,7 @@ pub(super) fn apply_extras(
     // Title.
     let show_title = view.bool("show_title")?;
     if show_title == Some(false) {
-        if let Some(key) = ["title", "title_font", "title_overlay"]
+        if let Some(key) = ["title", "title_font", "title_overlay", "title_layout"]
             .iter()
             .find(|k| is_set(view, k))
         {
@@ -89,8 +92,8 @@ pub(super) fn apply_extras(
         }
         chart.title().set_hidden();
     }
-    // Without a 'title' the writer writes no title element, so a title font
-    // or overlay would be written nowhere.
+    // Without a 'title' the writer writes no title element, so a title font,
+    // overlay or position would be written nowhere.
     let has_title = is_set(view, "title");
     if let Some(font) = font_field(view, "title_font")? {
         if !has_title {
@@ -104,9 +107,20 @@ pub(super) fn apply_extras(
         }
         chart.title().set_overlay(overlay);
     }
+    if let Some(layout) = layout_field(view, "title_layout", false)? {
+        if !has_title {
+            return Err(format!("{}: 'title_layout' needs 'title'", ctx));
+        }
+        chart.title().set_layout(&layout);
+    }
 
     // Legend.
-    let legend_keys = ["legend_font", "legend_overlay", "legend_delete_series"];
+    let legend_keys = [
+        "legend_font",
+        "legend_overlay",
+        "legend_layout",
+        "legend_delete_series",
+    ];
     if view.bool("show_legend")? == Some(false) {
         if let Some(key) = legend_keys.iter().find(|k| is_set(view, k)) {
             return Err(format!(
@@ -121,6 +135,9 @@ pub(super) fn apply_extras(
     if let Some(overlay) = view.bool("legend_overlay")? {
         chart.legend().set_overlay(overlay);
     }
+    if let Some(layout) = layout_field(view, "legend_layout", true)? {
+        chart.legend().set_layout(&layout);
+    }
     if let Some(entries) = legend_entries(view, kind, series, combined)? {
         chart.legend().delete_entries(&entries);
     }
@@ -133,6 +150,9 @@ pub(super) fn apply_extras(
     if let Some(map) = view.dict("plot_area")? {
         let mut format = format_dict(view.py(), &map, sub_context(view, "plot_area"), AREA_KEYS)?;
         chart.plot_area().set_format(&mut format);
+    }
+    if let Some(layout) = layout_field(view, "plot_area_layout", true)? {
+        chart.plot_area().set_layout(&layout);
     }
 
     // Empty and hidden cells.

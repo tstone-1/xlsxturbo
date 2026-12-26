@@ -257,6 +257,7 @@ REQUIRED_FIELDS: dict[str, tuple[str, dict[str, object]]] = {
     "TextboxOptions": ("text", {"textboxes": {"D1": {}}}),
     "ConditionalFormat": ("type", {"conditional_formats": {"Score": {}}}),
     "ChartOptions": ("type", {"charts": {"D2": {}}}),
+    "ChartsheetOptions": ("chart", {"chartsheets": {"Overview": {}}}),
     "SparklineOptions": ("range", {"sparklines": {"D2": {}}}),
     "ArrayFormulaOptions": ("formula", {"array_formulas": {"D1": {"dynamic": True}}}),
     "PivotValueField": ("field", {"pivot_tables": {"Pivot!A3": {"values": [{}]}}}),
@@ -291,6 +292,7 @@ FULLY_OPTIONAL = frozenset(
 
 # The nested shapes of a chart dict.
 _CHART_SERIES = "Sheet1!$B$2:$B$2"
+_TITLED = {"type": "column", "values_range": _CHART_SERIES, "title": "T"}
 REQUIRED_FIELDS.update(
     {
         "ChartMarkerOptions": (
@@ -309,6 +311,14 @@ REQUIRED_FIELDS.update(
             "type",
             {"charts": {"D2": {"type": "column", "values_range": _CHART_SERIES, "combine": {}}}},
         ),
+        "ChartPosition": (
+            "x",
+            {"charts": {"D2": {**_TITLED, "title_layout": {"y": 0}}}},
+        ),
+        "ChartLayout": (
+            "x",
+            {"charts": {"D2": {"type": "column", "values_range": _CHART_SERIES, "legend_layout": {"y": 0}}}},
+        ),
     }
 )
 
@@ -317,6 +327,14 @@ REQUIRED_FIELDS.update(
 # asserted in the type and at runtime.
 MORE_REQUIRED_FIELDS: dict[str, tuple[str, dict[str, object]]] = {
     "HyperlinkOptions": ("cell", {"hyperlinks": [{"url": "https://example.com"}]}),
+    "ChartPosition": (
+        "y",
+        {"charts": {"D2": {**_TITLED, "title_layout": {"x": 0}}}},
+    ),
+    "ChartLayout": (
+        "y",
+        {"charts": {"D2": {"type": "column", "values_range": _CHART_SERIES, "legend_layout": {"x": 0}}}},
+    ),
 }
 REQUIRED_PROBES = [(shape, *probe) for shape, probe in REQUIRED_FIELDS.items()] + [
     (shape, *probe) for shape, probe in MORE_REQUIRED_FIELDS.items()
@@ -342,6 +360,7 @@ FULLY_OPTIONAL = FULLY_OPTIONAL | {
     "ChartLine",
     "ChartElementFormat",
     "ChartDataLabelOptions",
+    "ChartCustomDataLabel",
     "ChartAxisOptions",
     "ChartUpDownBars",
     "ChartDataTableOptions",

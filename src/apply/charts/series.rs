@@ -6,12 +6,13 @@ use super::format::{
     sub_context,
 };
 use super::kind::{Family, Kind};
+use crate::apply::chart_ranges::qualified_range;
 use crate::types::{pytype_name, OptionMap};
 use pyo3::prelude::*;
 use rust_xlsxwriter::{
     ChartDataLabel, ChartDataLabelPosition, ChartErrorBars, ChartErrorBarsDirection,
-    ChartErrorBarsType, ChartMarker, ChartMarkerType, ChartPoint, ChartSeries, ChartTrendline,
-    ChartTrendlineType,
+    ChartErrorBarsType, ChartMarker, ChartMarkerType, ChartPoint, ChartRange, ChartSeries,
+    ChartTrendline, ChartTrendlineType,
 };
 
 /// The styling keys a series item accepts beside its ranges and name.
@@ -78,8 +79,11 @@ pub(super) fn apply_series_style(
     }
 
     if let Some(map) = view.dict("data_labels")? {
-        let label = parse_data_labels(view, &map, kind)?;
+        let (label, custom) = parse_data_labels(view, &map, kind, points)?;
         series.set_data_label(&label);
+        if !custom.is_empty() {
+            series.set_custom_data_labels(&custom);
+        }
     }
 
     if let Some(map) = view.dict("trendline")? {
@@ -180,21 +184,7 @@ pub(super) fn apply_series_style(
     }
 
     if let Some(list) = view.list("points")? {
-        let Some(count) = points else {
-            return Err(format!(
-                "{}: 'points' needs a plain cell range in the values range, \
-                 so the number of points is known",
-                ctx
-            ));
-        };
-        if list.len() > count {
-            return Err(format!(
-                "{}: 'points' has {} items but the series has {} points",
-                ctx,
-                list.len(),
-                count
-            ));
-        }
+        check_point_count(&ctx, "points", list.len(), points)?;
         let mut chart_points = Vec::with_capacity(list.len());
         for (idx, item) in list.iter().enumerate() {
             if item.is_none() {
@@ -221,6 +211,30 @@ pub(super) fn apply_series_style(
     }
 
     Ok(info)
+}
+
+/// Refuse a per-point list longer than the series, or on a series whose number
+/// of points is not known: the writer drops the items it has no point for.
+fn check_point_count(
+    ctx: &str,
+    key: &str,
+    items: usize,
+    points: Option<usize>,
+) -> Result<(), String> {
+    let Some(count) = points else {
+        return Err(format!(
+            "{}: '{}' needs a plain cell range in the values range, \
+             so the number of points is known",
+            ctx, key
+        ));
+    };
+    if items > count {
+        return Err(format!(
+            "{}: '{}' has {} items but the series has {} points",
+            ctx, key, items, count
+        ));
+    }
+    Ok(())
 }
 
 const MARKER_KEYS: &[&str] = &["type", "size", "line", "border", "fill"];
@@ -283,12 +297,12 @@ fn parse_marker(
     Ok(marker)
 }
 
+/// The keys of a label. Leader lines belong to the series, not to a label.
 const DATA_LABEL_KEYS: &[&str] = &[
     "show_value",
     "show_category",
     "show_series_name",
     "show_percentage",
-    "show_leader_lines",
     "show_legend_key",
     "position",
     "num_format",
@@ -329,13 +343,214 @@ fn label_positions(kind: Kind) -> &'static [&'static str] {
     }
 }
 
+/// The labels of a series, and the ones of single points from `custom`.
 fn parse_data_labels(
     parent: &OptionMap<'_, '_>,
     map: &std::collections::HashMap<String, pyo3::Py<pyo3::PyAny>>,
     kind: Kind,
-) -> Result<ChartDataLabel, String> {
+    points: Option<usize>,
+) -> Result<(ChartDataLabel, Vec<ChartDataLabel>), String> {
     let view = OptionMap::new(parent.py(), map, sub_context(parent, "data_labels"));
-    view.reject_unknown(DATA_LABEL_KEYS)?;
+    let allowed: Vec<&str> = DATA_LABEL_KEYS
+        .iter()
+        .chain(&["show_leader_lines", "custom"])
+        .copied()
+        .collect();
+    view.reject_unknown(&allowed)?;
+    let label = parse_label(&view, kind, None)?;
+
+    let Some(list) = view.list("custom")? else {
+        return Ok((label, Vec::new()));
+    };
+    check_point_count(view.context(), "custom", list.len(), points)?;
+    let mut custom = Vec::with_capacity(list.len());
+    for (idx, item) in list.iter().enumerate() {
+        if item.is_none() {
+            custom.push(ChartDataLabel::new());
+            continue;
+        }
+        let item_ctx = format!("{}: 'custom' item {}", view.context(), idx);
+        let dict = item.cast::<pyo3::types::PyDict>().map_err(|_| {
+            format!(
+                "{}: must be a dict or None, got {}",
+                item_ctx,
+                pytype_name(item)
+            )
+        })?;
+        let own = crate::types::pydict_to_hashmap_str(dict, &item_ctx)?;
+        custom.push(parse_custom_label(&view, map, &own, item_ctx, kind)?);
+    }
+    Ok((label, custom))
+}
+
+/// What a custom label shows instead of the values.
+enum LabelText {
+    Literal(String),
+    Cell(ChartRange),
+}
+
+/// `=Sheet1!$C$2` is a cell, everything else text. The writer decides for
+/// itself and has no way to be told, so a text it would take for a reference
+/// is refused: it would come out as an empty label, or fail the save with the
+/// name of a sheet nobody asked for.
+fn parse_label_text(ctx: &str, text: String) -> Result<LabelText, String> {
+    let cell =
+        (text.starts_with('=') && text.contains('!')).then(|| qualified_range(ctx, "text", &text));
+    if let Some(Ok((range, rows, columns))) = cell {
+        if rows * columns > 1 {
+            return Err(format!(
+                "{}: 'text' must name one cell, got the range '{}'",
+                ctx, text
+            ));
+        }
+        return Ok(LabelText::Cell(range));
+    }
+    let formula = text.starts_with("=(") || (text.starts_with('=') && text.contains('['));
+    let reference = text.split_once('!').is_some_and(|(sheet, address)| {
+        let address = address.replace('$', "");
+        !matches!(sheet, "" | "=" | "''" | "=''")
+            && address.starts_with(|c: char| c.is_ascii_uppercase())
+            && address.ends_with(|c: char| c.is_ascii_digit())
+            && address
+                .bytes()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b':')
+    });
+    if let (true, false, Some(Err(bad_address))) = (reference, formula, cell) {
+        return Err(bad_address);
+    }
+    if formula || reference {
+        return Err(format!(
+            "{}: 'text' '{}' reads as a reference and cannot be written as text. To take the \
+             text from a cell, name it as in '=Sheet1!$C$2'",
+            ctx, text
+        ));
+    }
+    Ok(LabelText::Literal(text))
+}
+
+/// What a label showing its own text cannot show as well.
+const REPLACED_BY_TEXT: &[&str] = &[
+    "show_value",
+    "show_category",
+    "show_series_name",
+    "show_percentage",
+    "num_format",
+    "separator",
+];
+
+/// An inherited line without the transparency the writer ignores for want of a
+/// color: reading the labels of the series has warned about it already.
+fn without_unused_transparency(
+    line: &pyo3::Bound<'_, pyo3::PyAny>,
+) -> pyo3::PyResult<pyo3::Py<pyo3::PyAny>> {
+    if let Ok(dict) = line.cast::<pyo3::types::PyDict>() {
+        if dict.contains("transparency")? && dict.get_item("color")?.is_none_or(|c| c.is_none()) {
+            let copy = dict.copy()?;
+            copy.del_item("transparency")?;
+            return Ok(copy.into_any().unbind());
+        }
+    }
+    Ok(line.clone().unbind())
+}
+
+/// The label of one point. Excel gives a label with settings of its own the
+/// font, fill and number format of the series' labels, but not their content and
+/// position, so every key the item leaves out is read from `data_labels` here.
+fn parse_custom_label(
+    parent: &OptionMap<'_, '_>,
+    series_map: &std::collections::HashMap<String, pyo3::Py<pyo3::PyAny>>,
+    own: &std::collections::HashMap<String, pyo3::Py<pyo3::PyAny>>,
+    ctx: String,
+    kind: Kind,
+) -> Result<ChartDataLabel, String> {
+    let py = parent.py();
+    let own_view = OptionMap::new(py, own, ctx.clone());
+    let allowed: Vec<&str> = DATA_LABEL_KEYS
+        .iter()
+        .chain(&["text", "hidden"])
+        .copied()
+        .collect();
+    own_view.reject_unknown(&allowed)?;
+
+    let text = own_view.string("text")?;
+    if own_view.bool("hidden")?.unwrap_or(false) {
+        if let Some(key) = allowed
+            .iter()
+            .find(|k| **k != "hidden" && is_set(&own_view, k))
+        {
+            return Err(format!(
+                "{}: '{}' cannot be combined with 'hidden': True",
+                ctx, key
+            ));
+        }
+        return Ok(ChartDataLabel::new().set_hidden().to_custom());
+    }
+    if let Some(text) = &text {
+        if text.is_empty() {
+            return Err(format!(
+                "{}: 'text' must not be empty; use 'hidden': True to remove the label",
+                ctx
+            ));
+        }
+        if let Some(key) = REPLACED_BY_TEXT.iter().find(|k| is_set(&own_view, k)) {
+            return Err(format!(
+                "{}: '{}' has no effect beside 'text', which replaces the content of the label",
+                ctx, key
+            ));
+        }
+    }
+    let text = text.map(|text| parse_label_text(&ctx, text)).transpose()?;
+
+    // `line` and `border` are one setting: the item's own replaces either.
+    let own_line = is_set(&own_view, "line") || is_set(&own_view, "border");
+    let mut merged = std::collections::HashMap::new();
+    for key in DATA_LABEL_KEYS {
+        let source = if is_set(&own_view, key) {
+            own.get(*key)
+        } else if own_line && matches!(*key, "line" | "border") {
+            None
+        } else {
+            series_map.get(*key)
+        };
+        if let Some(value) = source {
+            let value = if !own_line && matches!(*key, "line" | "border") {
+                without_unused_transparency(value.bind(py)).map_err(|e| e.to_string())?
+            } else {
+                value.clone_ref(py)
+            };
+            merged.insert((*key).to_string(), value);
+        }
+    }
+    let view = OptionMap::new(py, &merged, ctx);
+    let has_text = text.is_some();
+    let mut label = parse_label(&view, kind, text)?;
+    if !has_text
+        && !view.bool("show_category")?.unwrap_or(false)
+        && !view.bool("show_percentage")?.unwrap_or(false)
+    {
+        // The writer shows the value in this case for the labels of a series,
+        // whatever `show_value` says, but not for the label of a point. So the
+        // point shows it too, unless the item itself turns it off.
+        if own_view.bool("show_value")? != Some(false) {
+            label.show_value();
+        } else if !view.bool("show_series_name")?.unwrap_or(false) {
+            return Err(format!(
+                "{}: 'show_value': False leaves nothing to show; use 'hidden': True to remove \
+                 the label",
+                view.context()
+            ));
+        }
+    }
+    Ok(label)
+}
+
+/// The keys the labels of a series and the label of one point share. `text` is
+/// the point's own text.
+fn parse_label(
+    view: &OptionMap<'_, '_>,
+    kind: Kind,
+    text: Option<LabelText>,
+) -> Result<ChartDataLabel, String> {
     let ctx = view.context().to_string();
 
     let mut label = ChartDataLabel::new();
@@ -390,7 +605,7 @@ fn parse_data_labels(
     if let Some(num_format) = view.string("num_format")? {
         label.set_num_format(num_format);
     }
-    if let Some(font) = font_field(&view, "font")? {
+    if let Some(font) = font_field(view, "font")? {
         label.set_font(&font);
     }
     if let Some(sep) = view.string("separator")? {
@@ -405,8 +620,20 @@ fn parse_data_labels(
         };
         label.set_separator(ch);
     }
-    if let Some(mut format) = format_field(&view)? {
-        label.set_format(&mut format);
+    let format = format_field(view)?;
+    if let Some(text) = &text {
+        match text {
+            LabelText::Literal(text) => label.set_value(text.as_str()),
+            LabelText::Cell(range) => label.set_value(range),
+        };
+    }
+    // `set_value` makes the writer leave out the paragraph properties of the
+    // text, and `set_format` puts them back. Excel needs them as soon as the
+    // label has a shape of its own, which a font alone brings: without them it
+    // draws the text in large Arial. So a label with text always gets a format,
+    // and gets it last.
+    if format.is_some() || text.is_some() {
+        label.set_format(&mut format.unwrap_or_default());
     }
     Ok(label)
 }
@@ -422,6 +649,7 @@ const TRENDLINE_KEYS: &[&str] = &[
     "display_equation",
     "display_r_squared",
     "label_font",
+    "label_format",
     "line",
     "show_in_legend",
 ];
@@ -533,6 +761,19 @@ fn parse_trendline(
             ));
         }
         trendline.set_label_font(&font);
+    }
+    if let Some(map) = view.dict("label_format")? {
+        let mut format = format_dict(
+            view.py(),
+            &map,
+            sub_context(&view, "label_format"),
+            &["fill", "line", "border"],
+        )?;
+        // The writer writes the format, and the font, with the equation only.
+        if !equation {
+            return Err(format!("{}: 'label_format' needs 'display_equation'", ctx));
+        }
+        trendline.set_label_format(&mut format);
     }
     if let Some(mut format) = format_field(&view)? {
         trendline.set_format(&mut format);

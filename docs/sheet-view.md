@@ -156,6 +156,7 @@ sheet of the call before anything is written. The rules:
 
 - One sheet is active: the sheet with `active: True`, or the first sheet when none sets it.
   Two sheets with `active: True` are refused, and so are two with `first_tab: True`.
+  [Chartsheets](charts-and-media.md#chartsheets) count as sheets, in the order of the tabs.
 - The active sheet cannot be hidden. To hide the first sheet, make another sheet active.
   This also keeps at least one sheet visible.
 - A hidden sheet cannot be `active`, `selected` or the `first_tab`.

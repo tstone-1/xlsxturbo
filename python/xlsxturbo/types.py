@@ -53,19 +53,23 @@ __all__ = [
     "CellValueOptions",
     "ChartAxisOptions",
     "ChartCombineOptions",
+    "ChartCustomDataLabel",
     "ChartDataLabelOptions",
     "ChartDataTableOptions",
     "ChartElementFormat",
     "ChartErrorBarsOptions",
     "ChartFill",
     "ChartFont",
+    "ChartLayout",
     "ChartLine",
     "ChartMarkerOptions",
     "ChartOptions",
+    "ChartPosition",
     "ChartSeriesOptions",
     "ChartTrendlineOptions",
     "ChartType",
     "ChartUpDownBars",
+    "ChartsheetOptions",
     "CheckboxOptions",
     "ColumnFormat",
     "ColumnGroup",
@@ -682,6 +686,23 @@ class ChartFill(TypedDict, total=False):
     none: bool  # True removes the fill; no other key may be given with it
 
 
+class ChartPosition(TypedDict):
+    """Manual position of a chart or axis title. Both keys are required."""
+
+    x: float  # Left edge as a fraction of the chart width, 0-1
+    y: float  # Top edge as a fraction of the chart height, 0-1
+
+
+class ChartLayout(ChartPosition, total=False):
+    """Manual position and size of the legend or the plot area.
+
+    'x' and 'y' are required; 'width' and 'height' are given together or not at all.
+    """
+
+    width: float  # Fraction of the chart width, > 0; x + width at most 1
+    height: float  # Fraction of the chart height, > 0; y + height at most 1
+
+
 class ChartElementFormat(TypedDict, total=False):
     """Line and fill of a chart element (chart area, plot area, a point, an up/down bar)."""
 
@@ -708,6 +729,31 @@ class ChartMarkerOptions(_ChartMarkerRequired, total=False):
     border: ChartLine  # Alias for line
 
 
+class ChartCustomDataLabel(TypedDict, total=False):
+    """The data label of one point, an item of 'custom' in 'data_labels'.
+
+    A key that is left out has the value it has in 'data_labels'.
+    """
+
+    text: str  # Own text, or a cell such as '=Sheet1!$C$2'; not with a key that sets the content
+    hidden: bool  # True removes the label; no other key may be given with it
+    show_value: bool
+    show_category: bool
+    show_series_name: bool
+    show_percentage: bool  # Pie and doughnut charts only
+    show_legend_key: bool
+    position: Literal[
+        "center", "right", "left", "above", "below",
+        "inside_base", "inside_end", "outside_end", "best_fit",
+    ]  # Which positions a chart type allows: see the charts page
+    num_format: str
+    font: ChartFont  # Replaces the font of 'data_labels' as a whole
+    separator: Literal[",", ";", ".", "\n", " "]
+    fill: ChartFill
+    line: ChartLine
+    border: ChartLine  # Alias for line
+
+
 class ChartDataLabelOptions(TypedDict, total=False):
     """Data labels of a series. An empty dict shows the values."""
 
@@ -727,6 +773,7 @@ class ChartDataLabelOptions(TypedDict, total=False):
     fill: ChartFill
     line: ChartLine
     border: ChartLine  # Alias for line
+    custom: Sequence[ChartCustomDataLabel | None]  # One item per point; None keeps a point's default
 
 
 class _ChartTrendlineRequired(TypedDict):
@@ -746,7 +793,8 @@ class ChartTrendlineOptions(_ChartTrendlineRequired, total=False):
     intercept: float  # Linear, exponential (> 0) or polynomial only
     display_equation: bool
     display_r_squared: bool
-    label_font: ChartFont  # Font of the equation / R-squared label
+    label_font: ChartFont  # Font of the equation label; no effect with display_r_squared alone
+    label_format: ChartElementFormat  # Fill and border of the equation label; needs display_equation
     line: ChartLine
     show_in_legend: bool  # False removes the trendline's legend entry
 
@@ -814,6 +862,7 @@ class ChartAxisOptions(TypedDict, total=False):
 
     name: str  # Axis title; not together with the chart's x_axis_name/y_axis_name
     name_font: ChartFont  # Needs name (or the chart's x_axis_name/y_axis_name)
+    name_layout: ChartPosition  # Needs name, like name_font
     font: ChartFont  # Font of the tick labels
     num_format: str  # Number format of the tick labels
     min: float  # Value or date axis
@@ -934,12 +983,15 @@ class ChartOptions(_ChartRequired, total=False):
     y2_axis: ChartAxisOptions  # Secondary Y axis; needs a series with secondary_axis
     title_font: ChartFont  # Needs title
     title_overlay: bool  # Draw the title over the plot area; needs title
+    title_layout: ChartPosition  # Needs title
     show_title: bool  # False hides the title, including Excel's automatic one
     legend_font: ChartFont
     legend_overlay: bool  # Draw the legend over the plot area
+    legend_layout: ChartLayout
     legend_delete_series: Sequence[int]  # Legend entries to hide, by position
     chart_area: ChartElementFormat  # Border and fill of the whole chart
     plot_area: ChartElementFormat  # Border and fill of the plot area
+    plot_area_layout: ChartLayout  # Position and size without the axis labels
     show_empty_cells_as: Literal["gaps", "zero", "connected"]
     show_hidden_data: bool  # Plot data in hidden rows and columns
     show_na_as_empty_cell: bool  # Treat #N/A as an empty cell
@@ -955,6 +1007,25 @@ class ChartOptions(_ChartRequired, total=False):
     scale_height: float  # Multiply the height, > 0
     data_table: ChartDataTableOptions  # Data table with options; implies show_data_table
     combine: ChartCombineOptions  # A second chart type on the same plot
+
+
+class _ChartsheetRequired(TypedDict):
+    """Required field of :class:`ChartsheetOptions`; see there for the full shape."""
+
+    chart: ChartOptions
+
+
+class ChartsheetOptions(_ChartsheetRequired, total=False):
+    """One entry of ``chartsheets``: a sheet that holds one chart and no cells.
+
+    The chart fills the sheet, so ``width``, ``height``, ``x_offset``, ``y_offset``,
+    ``scale_width``, ``scale_height`` and ``object_movement`` raise in ``chart``.
+    """
+
+    position: Literal["first", "last"]  # Before or behind all other sheets (default "last")
+    active: bool  # The sheet Excel opens on
+    tab_color: str  # Color name or '#RRGGBB'
+    zoom_to_fit: bool  # The chart follows the size of the window
 
 
 PivotFunction = Literal[
