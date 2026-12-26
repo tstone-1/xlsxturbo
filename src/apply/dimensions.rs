@@ -1,5 +1,6 @@
 //! Column width application helpers.
 
+use crate::look::WorkbookLook;
 use rust_xlsxwriter::Worksheet;
 use std::collections::HashMap;
 
@@ -60,6 +61,30 @@ pub(crate) fn apply_column_widths(
         }
     }
     apply_out_of_range_column_widths(worksheet, col_count, widths)
+}
+
+/// Fit every column to its content, given in pixels per column. A column
+/// without content keeps the default width.
+///
+/// `Worksheet::autofit()` is not used: it measures in Calibri 11 whatever the
+/// default font is, and measures a date by its serial number, so that Excel
+/// showed `#####` for a column of dates below a short header. For any other
+/// content in the default font the widths are the same, except that a stored
+/// formula result of several lines counts with its widest line.
+pub(crate) fn apply_autofit(
+    worksheet: &mut Worksheet,
+    look: &WorkbookLook,
+    content_px: &[u32],
+) -> Result<(), String> {
+    for (col_idx, &px) in content_px.iter().enumerate() {
+        if let Some(width) = look.column_px(px) {
+            let col = col_idx as u16; // the frame width was checked against Excel's grid
+            worksheet
+                .set_column_autofit_width(col, width)
+                .map_err(|e| format!("autofit: column {col_idx}: {e}"))?;
+        }
+    }
+    Ok(())
 }
 
 /// Apply column widths with autofit and cap: autofit each column to content, then cap at '_all'.

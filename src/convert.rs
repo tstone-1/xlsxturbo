@@ -1,8 +1,8 @@
 //! Core conversion functions for CSV and DataFrame to XLSX
 
 use crate::apply::{
-    add_chartsheets, apply_array_formulas, apply_cells, apply_charts, apply_checkboxes,
-    apply_column_groups, apply_column_total, apply_column_widths,
+    add_chartsheets, apply_array_formulas, apply_autofit, apply_cells, apply_charts,
+    apply_checkboxes, apply_column_groups, apply_column_total, apply_column_widths,
     apply_column_widths_with_autofit_cap, apply_comments, apply_conditional_formats,
     apply_formula_columns, apply_hyperlinks, apply_ignore_errors, apply_images,
     apply_merged_ranges, apply_page_setup, apply_protection, apply_rich_text, apply_row_groups,
@@ -12,6 +12,7 @@ use crate::apply::{
 };
 use crate::errors::FileFailure;
 use crate::extract::same_row_columns;
+use crate::look::WorkbookLook;
 use crate::parse::{
     build_column_formats, build_header_formats, first_matching_format, matches_pattern,
     merge_format_dicts, parse_table_style, parse_value, sanitize_table_name, MAX_COLUMN_1BASED,
@@ -782,6 +783,9 @@ pub(crate) struct FrameOutcome {
     /// Estimated width per written column, formula columns included; empty
     /// unless the capped autofit is on.
     pub(crate) content_widths: Vec<f64>,
+    /// Content width in pixels per written column, formula columns included;
+    /// empty unless the plain autofit is on.
+    pub(crate) content_px: Vec<u32>,
     /// The header texts in column order, formula columns last: what a pivot
     /// table over this frame takes as its field names.
     pub(crate) header_names: Vec<String>,
@@ -827,8 +831,9 @@ pub(crate) fn write_frame(
     let table_options = requested_table_options(config, opts).map_err(ConvertError::Config)?;
 
     // Create formats
-    let date_format = Format::new().set_num_format(DATE_NUM_FORMAT);
-    let datetime_format = Format::new().set_num_format(DATETIME_NUM_FORMAT);
+    let font = config.look.base();
+    let date_format = font.clone().set_num_format(DATE_NUM_FORMAT);
+    let datetime_format = font.clone().set_num_format(DATETIME_NUM_FORMAT);
 
     let mut row_idx: u32 = config.startrow;
 
@@ -846,13 +851,18 @@ pub(crate) fn write_frame(
         .chain(opts.formula_columns.into_iter().flat_map(IndexMap::keys))
         .map(String::as_str)
         .collect();
-    let header_fmts =
-        build_header_formats(py, &header_names, opts.header_format, opts.header_formats)
-            .map_err(ConvertError::Config)?;
+    let header_fmts = build_header_formats(
+        py,
+        &header_names,
+        opts.header_format,
+        opts.header_formats,
+        font,
+    )
+    .map_err(ConvertError::Config)?;
 
     // Build column formats if provided
     let col_formats: Vec<Option<CellFormat>> = if let Some(cf) = opts.column_formats {
-        build_column_formats(py, &columns, cf)
+        build_column_formats(py, &columns, cf, font)
             .map_err(ConvertError::Config)?
             .into_iter()
             .map(|f| f.map(CellFormat::new))
@@ -862,7 +872,10 @@ pub(crate) fn write_frame(
     };
 
     // Track max content lengths for autofit+cap (only when both are active)
-    let track_widths = config.autofit && opts.column_widths.is_some_and(|w| w.contains_key("_all"));
+    let capped = opts.column_widths.is_some_and(|w| w.contains_key("_all"));
+    let track_widths = config.autofit && capped;
+    // The plain autofit measures the content in pixels instead.
+    let fit = config.autofit && !capped && !config.constant_memory;
     // Refuse a frame that would run off the bottom of the grid below `startrow`
     // before writing any of it, with a message that names the offset.
     let row_count: usize = dataframe_row_count(df).map_err(ConvertError::Config)?;
@@ -910,6 +923,15 @@ pub(crate) fn write_frame(
     let mut max_lens = vec![0usize; headed_columns.len()];
     // Header lengths on their own, for the filter-button allowance below.
     let mut header_lens = vec![0usize; headed_columns.len()];
+    let mut content_px = vec![0u32; if fit { headed_columns.len() } else { 0 }];
+    // A header cell that carries a filter button needs room for it beside the
+    // text, or the button covers the last characters of the name.
+    let filter_buttons = header_has_filter_buttons(
+        config,
+        row_count,
+        columns.len(),
+        table_options.is_none_or(TableOptions::has_filter_buttons),
+    );
 
     let total_row = table_options.is_some_and(TableOptions::has_total_row) && has_table;
     let rows_needed = row_count as u64 + u64::from(config.include_header) + u64::from(total_row);
@@ -987,6 +1009,9 @@ pub(crate) fn write_frame(
                 max_lens[col_idx] = col_name.chars().count();
                 header_lens[col_idx] = max_lens[col_idx];
             }
+            if fit {
+                content_px[col_idx] = config.look.header_px(col_name, filter_buttons);
+            }
             if let Some(fmt) = &header_fmts[col_idx] {
                 worksheet
                     .write_string_with_format(row_idx, col, col_name, fmt)
@@ -1003,12 +1028,15 @@ pub(crate) fn write_frame(
         }
         row_idx = config.startrow + 1; // cannot overflow: bounded by the check above
     }
-    if track_widths && total_row {
-        // A total label is text in the table's columns, so the capped fit has
-        // to make room for it as for a data cell.
+    if config.autofit && total_row {
+        // A total label is text in the table's columns, so the fit has to make
+        // room for it as for a data cell.
         for (col_idx, total) in column_totals.iter().enumerate() {
             if let Some(label) = total.and_then(|t| t.label.as_ref()) {
                 max_lens[col_idx] = max_lens[col_idx].max(label.chars().count());
+                if let Some(px) = content_px.get_mut(col_idx) {
+                    *px = (*px).max(config.look.text_px(label));
+                }
             }
         }
     }
@@ -1109,6 +1137,9 @@ pub(crate) fn write_frame(
             if let Some(filters) = &filters {
                 row_shown &= filters.shows(col_idx, &written)?;
             }
+            if let Some(px) = content_px.get_mut(col_idx) {
+                *px = (*px).max(config.look.content_px(&written));
+            }
             if let Some(unit) = units.get_mut(col_idx) {
                 *unit = unit.add(written.written_as());
             }
@@ -1141,17 +1172,17 @@ pub(crate) fn write_frame(
         )));
     }
 
-    // Convert tracked content lengths to approximate Excel column widths. A
-    // header cell that carries a filter button needs room for it beside the
-    // text, or the button covers the last characters of the name.
-    let table_buttons = table_options.is_none_or(TableOptions::has_filter_buttons);
-    let button_allowance =
-        if header_has_filter_buttons(config, row_count, columns.len(), table_buttons) {
-            FILTER_BUTTON_WIDTH
-        } else {
-            0.0
-        };
+    // Convert tracked content lengths to approximate Excel column widths.
+    let button_allowance = if filter_buttons {
+        config.look.filter_button_chars()
+    } else {
+        0.0
+    };
     if let Some(formulas) = opts.formula_columns {
+        let own = content_px.iter_mut().skip(columns.len());
+        for (px, column) in own.zip(formulas.values()) {
+            *px = (*px).max(widest_result(config.look, column));
+        }
         for (len, column) in max_lens[columns.len()..].iter_mut().zip(formulas.values()) {
             *len = (*len).max(longest_result(column));
         }
@@ -1211,6 +1242,18 @@ pub(crate) fn write_frame(
     // so the data cells and the table part stay as they are: the table
     // column's own format (`TableColumn::set_format`) would replace the
     // format of every data cell, the date formats included.
+    if total_row && config.look.changes_font() {
+        // Without a format the writer gives a total cell its own default font,
+        // not the workbook's.
+        for (col_idx, total) in column_totals.iter().enumerate() {
+            if total.is_some() {
+                worksheet
+                    .set_cell_format(total_row_idx, col_idx as u16, font)
+                    .map_err(|e| format!("Failed to format the total row: {}", e))
+                    .map_err(ConvertError::Config)?;
+            }
+        }
+    }
     for (col_idx, (total, unit)) in column_totals.iter().zip(&units).enumerate() {
         if !total.is_some_and(total_takes_column_format) {
             continue;
@@ -1230,12 +1273,23 @@ pub(crate) fn write_frame(
     if let Some(formulas) = opts.formula_columns {
         let added = usize::from(total_cols - col_count);
         header_names.extend(formulas.keys().take(added).cloned());
+        if fit {
+            let beside_table = formulas.iter().take(added).skip(table_formulas);
+            content_px.extend(beside_table.map(|(name, column)| {
+                let header = if config.include_header {
+                    config.look.header_px(name, config.autofilter)
+                } else {
+                    0
+                };
+                header.max(widest_result(config.look, column))
+            }));
+        }
         if track_widths {
             // Only the header and the results the caller gave have a known
             // length: no formula is calculated here. A plain-range autofilter
             // spans these columns; the columns of a table are measured above.
             let button = if config.autofilter {
-                FILTER_BUTTON_WIDTH
+                config.look.filter_button_chars()
             } else {
                 0.0
             };
@@ -1278,8 +1332,16 @@ pub(crate) fn write_frame(
         total_rows: u32::from(total_row),
         total_cols,
         content_widths,
+        content_px,
         header_names,
     })
+}
+
+/// The width of a formula column's widest stored result, 0 without results. A
+/// stored 0 counts as none: it is what a formula without a result holds.
+fn widest_result(look: &WorkbookLook, column: &FormulaColumn) -> u32 {
+    let results = column.results.iter().flatten().filter(|r| *r != "0");
+    results.map(|r| look.text_px(r)).max().unwrap_or(0)
 }
 
 /// The length of a formula column's longest stored result, 0 without results.
@@ -1287,17 +1349,6 @@ fn longest_result(column: &FormulaColumn) -> usize {
     let results = column.results.iter().flatten();
     results.map(|r| r.chars().count()).max().unwrap_or(0)
 }
-
-/// Width of a filter button, in the character units column widths are given in.
-///
-/// rust_xlsxwriter's own `autofit()` adds 16 pixels to a header cell that
-/// carries one, at 7 pixels per character of the default font. The capped
-/// autofit path estimates widths here instead of calling `autofit()`, and left
-/// that allowance out until it was measured: for an 18-character header it
-/// produced a width of 19 where the crate produces 22.43. Rendered in Excel, an
-/// all-capitals header lost its last character behind the button at the old
-/// width and shows in full with the allowance.
-const FILTER_BUTTON_WIDTH: f64 = 16.0 / 7.0;
 
 /// Whether the header cells of this sheet carry filter buttons: a plain-range
 /// autofilter, or an Excel table (see [`creates_table`]) whose `table_options`
@@ -1552,14 +1603,8 @@ pub(crate) fn write_configured_sheet(
         &sheet_writes,
         &mut format_bases,
     )?;
-    finish_sheet(
-        worksheet,
-        config,
-        &opts,
-        frame.total_cols,
-        &frame.content_widths,
-    )
-    .map_err(ConvertError::Config)?;
+    finish_sheet(worksheet, config, &opts, &SheetExtent::of(&[&frame]))
+        .map_err(ConvertError::Config)?;
     apply_cell_options(
         py,
         worksheet,
@@ -1769,14 +1814,45 @@ fn apply_frame_features(
     Ok(total_col_count)
 }
 
+/// The column extent of a sheet over every frame written to it, formula columns
+/// included: the widest frame, and per column the widest content.
+pub(crate) struct SheetExtent {
+    col_count: u16,
+    content_widths: Vec<f64>,
+    content_px: Vec<u32>,
+}
+
+impl SheetExtent {
+    pub(crate) fn of(frames: &[&FrameOutcome]) -> Self {
+        fn widest<T: Copy + PartialOrd>(columns: &mut Vec<T>, frame: &[T]) {
+            for (column, &width) in frame.iter().enumerate() {
+                match columns.get_mut(column) {
+                    Some(widest) if *widest >= width => {}
+                    Some(widest) => *widest = width,
+                    None => columns.push(width),
+                }
+            }
+        }
+        let mut extent = SheetExtent {
+            col_count: 0,
+            content_widths: Vec::new(),
+            content_px: Vec::new(),
+        };
+        for frame in frames {
+            extent.col_count = extent.col_count.max(frame.total_cols);
+            widest(&mut extent.content_widths, &frame.content_widths);
+            widest(&mut extent.content_px, &frame.content_px);
+        }
+        extent
+    }
+}
+
 /// Apply the options that describe a whole sheet, once every frame on it is
 /// written: page setup, sheet view, tab colour, freeze panes, column widths
 /// and autofit, row heights.
 ///
 /// `config` and `opts` are those of the first entry for the sheet, which is the
-/// one that decides them. `col_count` and `content_widths` cover every frame on
-/// the sheet, formula columns included: the widest frame, and per column the
-/// widest estimate.
+/// one that decides them. `extent` covers every frame on the sheet.
 ///
 /// In constant_memory mode autofit and row heights are skipped; plain column
 /// widths, the page setup, the sheet view, the tab colour and the freeze panes
@@ -1785,9 +1861,9 @@ pub(crate) fn finish_sheet(
     worksheet: &mut Worksheet,
     config: &WriteConfig<'_>,
     opts: &EffectiveOpts<'_>,
-    col_count: u16,
-    content_widths: &[f64],
+    extent: &SheetExtent,
 ) -> Result<(), String> {
+    let col_count = extent.col_count;
     if let Some(rules) = opts.ignore_errors {
         apply_ignore_errors(worksheet, rules)?;
     }
@@ -1816,18 +1892,23 @@ pub(crate) fn finish_sheet(
     // Apply custom column widths and/or autofit
     if let Some(widths) = opts.column_widths {
         if config.autofit && widths.contains_key("_all") {
-            apply_column_widths_with_autofit_cap(worksheet, col_count, widths, content_widths)?;
+            apply_column_widths_with_autofit_cap(
+                worksheet,
+                col_count,
+                widths,
+                &extent.content_widths,
+            )?;
         } else if config.autofit {
             // No "_all" cap: autofit every column to its content first, then
             // apply the explicit widths on top so listed columns win and the
             // rest still get autofitted instead of being silently skipped.
-            worksheet.autofit();
+            apply_autofit(worksheet, config.look, &extent.content_px)?;
             apply_column_widths(worksheet, col_count, widths)?;
         } else {
             apply_column_widths(worksheet, col_count, widths)?;
         }
     } else if config.autofit {
-        worksheet.autofit();
+        apply_autofit(worksheet, config.look, &extent.content_px)?;
     }
     if let Some(groups) = opts.column_groups {
         apply_column_groups(worksheet, groups)?;
@@ -1866,17 +1947,18 @@ pub(crate) fn apply_cell_options(
         return Ok(());
     }
 
+    let font = config.look.base();
     // Apply merged ranges
     if let Some(ranges) = opts.merged_ranges {
         if !ranges.is_empty() {
-            apply_merged_ranges(py, worksheet, ranges)?;
+            apply_merged_ranges(py, worksheet, ranges, font)?;
         }
     }
 
     // Apply hyperlinks
     if let Some(links) = opts.hyperlinks {
         if !links.is_empty() {
-            apply_hyperlinks(worksheet, links)?;
+            apply_hyperlinks(worksheet, links, font)?;
         }
     }
 
@@ -1890,21 +1972,21 @@ pub(crate) fn apply_cell_options(
     // Apply rich text
     if let Some(rt) = opts.rich_text {
         if !rt.is_empty() {
-            apply_rich_text(py, worksheet, rt)?;
+            apply_rich_text(py, worksheet, rt, font)?;
         }
     }
 
     // Apply images
     if let Some(imgs) = opts.images {
         if !imgs.is_empty() {
-            apply_images(py, worksheet, imgs, in_cell_images)?;
+            apply_images(py, worksheet, imgs, in_cell_images, font)?;
         }
     }
 
     // Apply checkboxes
     if let Some(cbxs) = opts.checkboxes {
         if !cbxs.is_empty() {
-            apply_checkboxes(py, worksheet, cbxs)?;
+            apply_checkboxes(py, worksheet, cbxs, font)?;
         }
     }
 
@@ -1936,7 +2018,7 @@ pub(crate) fn apply_cell_options(
     // Apply cells (arbitrary cell writes, after all DataFrame data)
     if let Some(cells) = opts.cells {
         if !cells.is_empty() {
-            apply_cells(py, worksheet, cells, format_bases)?;
+            apply_cells(py, worksheet, cells, format_bases, font)?;
         }
     }
 
@@ -2120,7 +2202,7 @@ pub(crate) fn convert_dataframe_to_xlsx(
     opts: &ExtractedOptions,
     options: WorkbookOptions<'_>,
 ) -> Result<(u32, u16), ConvertError> {
-    let mut workbook = rust_xlsxwriter::Workbook::new();
+    let mut workbook = config.look.start_workbook().map_err(ConvertError::Config)?;
 
     let frame = write_configured_sheet(
         py,

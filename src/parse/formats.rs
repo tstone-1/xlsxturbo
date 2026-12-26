@@ -201,8 +201,9 @@ pub(crate) fn parse_header_format(
     py: Python<'_>,
     fmt_dict: &HashMap<String, Py<PyAny>>,
     context: &str,
+    base: &Format,
 ) -> Result<Format, String> {
-    parse_format_dict(py, fmt_dict, FormatScope::Cell, context)
+    parse_format_dict(py, fmt_dict, FormatScope::Cell, context, base)
 }
 
 /// Parse a rich text segment format dictionary into rust_xlsxwriter Format.
@@ -216,8 +217,9 @@ pub(crate) fn parse_rich_text_format(
     py: Python<'_>,
     fmt_dict: &HashMap<String, Py<PyAny>>,
     context: &str,
+    base: &Format,
 ) -> Result<Format, String> {
-    parse_format_dict(py, fmt_dict, FormatScope::Font, context)
+    parse_format_dict(py, fmt_dict, FormatScope::Font, context, base)
 }
 
 /// Keys a cell format takes that a conditional format's differential style
@@ -268,7 +270,8 @@ pub(crate) fn parse_conditional_format(
             context
         ));
     }
-    parse_format_dict(py, fmt_dict, FormatScope::Column, context)
+    // A differential style carries no font of its own, so no default font either.
+    parse_format_dict(py, fmt_dict, FormatScope::Column, context, &Format::new())
 }
 
 /// Which format keys are meaningful for the thing being formatted.
@@ -617,11 +620,15 @@ fn apply_cell_extras(
 /// Unknown keys produce a clear error listing the valid options. `context`
 /// (e.g. `"header_format"` or `"column_formats['price_*']"`) is prepended to
 /// every error so it can be traced back to its source option.
+///
+/// The format starts from `base`, which holds the workbook's default font. A
+/// `font_name` or `font_size` in the dict replaces it.
 fn parse_format_dict(
     py: Python<'_>,
     fmt_dict: &HashMap<String, Py<PyAny>>,
     scope: FormatScope,
     context: &str,
+    base: &Format,
 ) -> Result<Format, String> {
     let view = OptionMap::new(py, fmt_dict, context.to_string());
 
@@ -631,7 +638,7 @@ fn parse_format_dict(
     // text run is a typo in the sense that matters: it will never render.
     view.reject_unknown(&scope.valid_keys())?;
 
-    let mut format = Format::new();
+    let mut format = base.clone();
 
     if view.bool("bold")?.unwrap_or(false) {
         format = format.set_bold();
@@ -743,8 +750,9 @@ pub(crate) fn parse_column_format(
     py: Python<'_>,
     fmt_dict: &HashMap<String, Py<PyAny>>,
     context: &str,
+    base: &Format,
 ) -> Result<Format, String> {
-    parse_format_dict(py, fmt_dict, FormatScope::Column, context)
+    parse_format_dict(py, fmt_dict, FormatScope::Column, context, base)
 }
 
 /// Put the keys of `over` on top of those of `base`, one by one. A `None` in
@@ -785,15 +793,17 @@ pub(crate) fn first_matching_format<'a>(
 /// The first matching pattern of `overrides` wins, as in
 /// [`build_column_formats`]. Its keys replace those of `base` one by one, a
 /// `None` keeping the base value, and only the merged dict is parsed: a key such
-/// as `border_left_color` may rest on a border that `base` sets.
+/// as `border_left_color` may rest on a border that `base` sets. `font` is the
+/// format they all start from.
 pub(crate) fn build_header_formats(
     py: Python<'_>,
     names: &[&str],
     base: Option<&HashMap<String, Py<PyAny>>>,
     overrides: Option<&IndexMap<String, HashMap<String, Py<PyAny>>>>,
+    font: &Format,
 ) -> Result<Vec<Option<Format>>, String> {
     let base_format = base
-        .map(|dict| parse_header_format(py, dict, "header_format"))
+        .map(|dict| parse_header_format(py, dict, "header_format", font))
         .transpose()?;
     let mut formats = vec![base_format; names.len()];
     let Some(overrides) = overrides else {
@@ -804,7 +814,7 @@ pub(crate) fn build_header_formats(
     for (pattern, dict) in overrides {
         let context = format!("header_formats['{pattern}']");
         let merged = merge_format_dicts(py, base, dict);
-        let format = parse_header_format(py, &merged, &context)?;
+        let format = parse_header_format(py, &merged, &context, font)?;
 
         let mut matched = false;
         for (index, name) in names.iter().enumerate() {
@@ -830,10 +840,16 @@ pub(crate) fn build_column_formats(
     py: Python<'_>,
     columns: &[String],
     column_formats: &IndexMap<String, HashMap<String, Py<PyAny>>>,
+    font: &Format,
 ) -> Result<Vec<Option<Format>>, String> {
     let mut parsed_formats = Vec::with_capacity(column_formats.len());
     for (pattern, fmt_dict) in column_formats {
-        let format = parse_column_format(py, fmt_dict, &format!("column_formats['{}']", pattern))?;
+        let format = parse_column_format(
+            py,
+            fmt_dict,
+            &format!("column_formats['{}']", pattern),
+            font,
+        )?;
         if !columns
             .iter()
             .any(|column| matches_pattern(column, pattern))

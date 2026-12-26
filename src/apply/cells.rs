@@ -80,19 +80,21 @@ pub(crate) fn format_only_cells(writes: &[CellWriteSpan<'_>]) -> Result<FormatBa
 /// Apply arbitrary cell writes to a worksheet
 ///
 /// `bases` holds every cell that an entry without a value formats, and is kept
-/// up to date here, so that such an entry builds on an earlier one.
+/// up to date here, so that such an entry builds on an earlier one. `font` is
+/// the format every cell format starts from.
 pub(crate) fn apply_cells(
     py: Python<'_>,
     worksheet: &mut Worksheet,
     cells: &[CellWrite],
     bases: &mut FormatBases,
+    font: &Format,
 ) -> Result<(), String> {
-    let date_format = Format::new().set_num_format(DATE_NUM_FORMAT);
-    let datetime_format = Format::new().set_num_format(DATETIME_NUM_FORMAT);
+    let date_format = font.clone().set_num_format(DATE_NUM_FORMAT);
+    let datetime_format = font.clone().set_num_format(DATETIME_NUM_FORMAT);
     // An unformatted empty string is a no-op in rust_xlsxwriter. Explicit
     // overrides must clear an existing value, so even a plain override gets
     // a default format (which makes empty values real blank writes).
-    let default_format = CellFormat::new(Format::new());
+    let default_format = CellFormat::new(font.clone());
     let sheet = worksheet.name();
 
     for cell in cells {
@@ -102,7 +104,7 @@ pub(crate) fn apply_cells(
                 continue; // extraction requires a format, `format_only_cells` lists the cell
             };
             let merged = merge_format_dicts(py, Some(&base.format), over);
-            let format = CellFormat::new(parse_column_format(py, &merged, &cell.context)?);
+            let format = CellFormat::new(parse_column_format(py, &merged, &cell.context, font)?);
             worksheet
                 .set_cell_format(cell.row, cell.col, base.written.pick(&format))
                 .map_err(|e| format!("{}: {}", cell.context, e))?;
@@ -112,7 +114,7 @@ pub(crate) fn apply_cells(
         let fmt = cell
             .format
             .as_ref()
-            .map(|format| parse_column_format(py, format, &cell.context).map(CellFormat::new))
+            .map(|format| parse_column_format(py, format, &cell.context, font).map(CellFormat::new))
             .transpose()?;
         let header_text = cell.header_text.borrow_mut().remove(&sheet);
         let value = header_text

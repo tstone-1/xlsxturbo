@@ -6,6 +6,41 @@ the sheet geometry (widths, heights, merged ranges). Format dictionaries reject 
 keys rather than ignoring them, so a typo is an error and not a silently missing
 style.
 
+## Theme and default font
+
+Two arguments of `df_to_xlsx` and `dfs_to_xlsx` set the look of the whole workbook. Without them
+a workbook has the font Calibri 11 and the colours of Office 2007 to 2022.
+
+```python
+import pandas as pd
+import xlsxturbo
+
+df = pd.DataFrame({'Region': ['East', 'West'], 'Volume': [1234567, 23]})
+
+# Aptos Narrow 11 and the colours of current Excel versions
+xlsxturbo.df_to_xlsx(df, "theme.xlsx", theme="office_2023", autofit=True)
+
+# Arial 10 in every cell
+xlsxturbo.df_to_xlsx(df, "arial.xlsx", default_font={'name': 'Arial', 'size': 10}, autofit=True)
+```
+
+`default_font` takes `name`, `size` (in points, 1 to 409) or both. A key you leave out keeps the
+font of the theme. The font applies to every cell: headers, dates, links and formatted columns
+as well. `font_name` or `font_size` in a format such as `header_format` replaces it for those
+cells. With `theme`, a `name` replaces the font and the theme's colours stay.
+
+- `autofit` measures in the default font. The widths of texts are an estimate, those of numbers
+  leave room for every digit.
+- Charts, comments and text boxes keep their own fonts.
+- `column_widths` counts in digits of the default font, as Excel does. The same number is
+  a wider column in a larger font.
+- Pictures, charts and text boxes keep their size in the 30 fonts xlsxturbo knows the row height
+  and digit width of, among them the Aptos fonts, Arial, Calibri, Cambria, Consolas, Courier New,
+  Georgia, Segoe UI, Tahoma, Times New Roman and Verdana. In another font they can come out
+  slightly distorted, and a `row_heights` value equal to the estimated default height is not stored.
+- The same happens where the writer does not support the default column width: in fonts whose
+  digits are 10 pixels wide, such as Calibri 14, in many fonts from 18 points and below 8 points.
+
 ## Header Styling
 
 Apply custom formatting to header cells:

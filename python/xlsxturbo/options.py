@@ -74,6 +74,7 @@ from xlsxturbo.types import (
     ColumnGroup,
     CommentOptions,
     ConditionalFormat,
+    DefaultFontOptions,
     DocumentProperties,
     FilterCondition,
     FilterConditionPair,
@@ -94,6 +95,7 @@ from xlsxturbo.types import (
     TableOptions,
     TextboxOptions,
     ValidationOptions,
+    WorkbookTheme,
 )
 
 __all__ = ["ExportOptions"]
@@ -125,6 +127,8 @@ _WORKBOOK_ONLY = frozenset(
         "calculation_mode",
         "tab_ratio",
         "chartsheets",
+        "theme",
+        "default_font",
     }
 )
 
@@ -260,6 +264,8 @@ class ExportOptions:
         | None
     ) = _UNSET
     chartsheets: Mapping[str, ChartsheetOptions] | None = _UNSET
+    theme: WorkbookTheme | None = _UNSET
+    default_font: DefaultFontOptions | None = _UNSET
 
     def __repr__(self) -> str:
         """The dataclass repr, with the passwords inside ``protection`` shown as ``'***'``.

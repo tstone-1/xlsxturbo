@@ -16,6 +16,7 @@ pub(crate) fn apply_merged_ranges(
     py: Python<'_>,
     worksheet: &mut Worksheet,
     merged_ranges: &[MergedRange],
+    base: &Format,
 ) -> Result<(), String> {
     for (range_str, text, format_dict) in merged_ranges {
         let context = format!("merged_ranges['{}']", range_str);
@@ -26,8 +27,8 @@ pub(crate) fn apply_merged_ranges(
         // before the merge rather than in two arms of an if/else, which differed
         // only in which format they passed.
         let format = match format_dict {
-            Some(fmt_dict) => parse_header_format(py, fmt_dict, &context)?,
-            None => Format::new().set_align(rust_xlsxwriter::FormatAlign::Center),
+            Some(fmt_dict) => parse_header_format(py, fmt_dict, &context, base)?,
+            None => base.clone().set_align(rust_xlsxwriter::FormatAlign::Center),
         };
 
         worksheet
@@ -64,6 +65,7 @@ fn write_hyperlink_with_options(
     (row, col): (u32, u16),
     (cell_ref, url, display_text): (&str, &str, Option<&str>),
     options: &HashMap<String, Py<PyAny>>,
+    base: &Format,
 ) -> Result<(), String> {
     let context = format!("hyperlinks['{}']", cell_ref);
     let view = OptionMap::new(py, options, context.clone());
@@ -78,7 +80,7 @@ fn write_hyperlink_with_options(
     }
     let format = view
         .dict("format")?
-        .map(|fmt| parse_column_format(py, &fmt, &format!("{}: 'format'", context)))
+        .map(|fmt| parse_column_format(py, &fmt, &format!("{}: 'format'", context), base))
         .transpose()?;
 
     match format {
@@ -93,6 +95,7 @@ fn write_hyperlink_with_options(
 pub(crate) fn apply_hyperlinks(
     worksheet: &mut Worksheet,
     hyperlinks: &[Hyperlink],
+    base: &Format,
 ) -> Result<(), String> {
     for (cell_ref, url, display_text, options) in hyperlinks {
         let (row, col) =
@@ -109,6 +112,7 @@ pub(crate) fn apply_hyperlinks(
                     (row, col),
                     (cell_ref, url, display_text.as_deref()),
                     options,
+                    base,
                 )
             })?;
         } else if let Some(text) = display_text {

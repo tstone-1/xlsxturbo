@@ -817,6 +817,29 @@ Measured in Excel on 2026-12-26 with 0.107.0, 16 variants on ten chart types:
 - Excel does not open a file with a defined name on a chartsheet, or with a name or formula that
   refers to a cell of one. `reject_names_on_chartsheets` refuses the names.
 
+**Theme and default font.** Measured in Excel 16.0 on 2026-12-26 with 0.107.0, 30 fonts in nine sizes:
+
+- `use_excel_2023_theme` and `set_default_format` have to run before the first worksheet;
+  `WorkbookLook::start_workbook` is the one place that creates the workbook of a DataFrame export.
+- Excel works out the row height from the font and ignores the stored one. A wrong height or
+  column width distorts pictures, charts and text boxes: Arial 11 with columns of 64 pixels made a
+  text box of 300 x 200 pixels 332 x 190.
+- The crate takes default column widths of 56, 64, 72, 80, 96, 104 and 120 pixels, which stand for
+  digits of 6, 7, 8, 9, 11, 12 and 13 pixels. Calibri 14 has digits of 10 (88 pixels) and Calibri 20
+  of 14 (128). `supported_digit` takes the nearest one: the box is then 324 pixels wide. Drop it when
+  the crate takes any digit width.
+- `add_table` writes the cells of a total row with `Format::default()`, so they stay Calibri 11 after
+  `set_default_format`. `write_frame` formats them again. Not filed yet.
+- `write_rich_string` leaves out the font of a first run that equals `Format::default()`, and the run
+  then takes the cell's font: with a default size of 20 an explicit 11 is lost. `apply_rich_text`
+  takes such a run out of the theme. Not filed yet.
+- `FONT_METRICS` in `src/look.rs` holds the measured digit widths and row heights. To add a font,
+  set it on the `Normal` style of a new workbook: the digit width is
+  (width in pixels of `ColumnWidth` 20 - that of 10) / 10, the row height that of an empty row.
+- A text width scales with the digit width closely enough. Not so capitals in serif fonts:
+  `INVOICE NUMBER WWW` in Times New Roman 11 gets 158 pixels and needs 187. `FALSE` is cut the same
+  way and then shows `####`, so `content_px` gives Booleans more room.
+
 ## Pivot table preflight
 
 - *Pivot tables are `pivot_tables`, on rust_xlsxwriter 0.103.0's `PivotTable`: read the branch findings before changing `src/apply/pivot.rs`* -- the field names are always passed with `set_field_names()` (wrong ones give an empty table), and the crate checks placement in the first column only. The crate compares names and captions with the header cells only at the save, which would surface as `FileError`: `plan_pivot_tables` therefore refuses a cell-addressed write into a pivot source's header row and a caption equal to a column name; a new save-time pivot rule upstream needs the same pre-check.

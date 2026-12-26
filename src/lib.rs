@@ -14,6 +14,7 @@ mod apply;
 mod convert;
 mod errors;
 mod extract;
+mod look;
 mod parse;
 mod types;
 mod workbook;
@@ -27,7 +28,7 @@ pub use workbook::Destination;
 use convert::{
     add_named_worksheet, add_pivot_tables, apply_cell_options, claimed_table_name,
     convert_dataframe_to_xlsx, dataframe_row_count, finish_sheet, finish_workbook, start_sheet,
-    table_total_rows, write_frame, FrameOutcome, PlacedFrame, WorkbookOptions,
+    table_total_rows, write_frame, FrameOutcome, PlacedFrame, SheetExtent, WorkbookOptions,
 };
 use extract::{
     extract_array_formulas, extract_cells, extract_charts, extract_checkboxes,
@@ -39,6 +40,7 @@ use extract::{
     extract_sheet_view, extract_sparklines, extract_table_options, extract_textboxes,
     extract_validations,
 };
+use look::WorkbookLook;
 use types::pytype_name;
 use types::ExtractedOptions;
 use types::WriteConfig;
@@ -52,7 +54,6 @@ use workbook::{
 use indexmap::IndexMap;
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
-use rust_xlsxwriter::Workbook;
 use std::collections::{BTreeMap, HashMap};
 
 fn path_arg_to_string(value: &Bound<'_, PyAny>, param_name: &str) -> PyResult<String> {
@@ -255,6 +256,25 @@ fn extract_chartsheets_kwarg(
             .map(Some),
         _ => Ok(None),
     }
+}
+
+/// Extract the `theme` and `default_font` keyword arguments.
+fn extract_look(
+    theme: Option<&Bound<'_, PyAny>>,
+    default_font: Option<&Bound<'_, PyAny>>,
+) -> PyResult<WorkbookLook> {
+    let theme = match theme {
+        Some(v) if !v.is_none() => Some(extract::extract_theme(v)?),
+        _ => None,
+    };
+    let font = match default_font {
+        Some(v) if !v.is_none() => {
+            let dict = require_dict(v, "default_font")?;
+            Some(extract::extract_default_font(&dict)?)
+        }
+        _ => None,
+    };
+    Ok(WorkbookLook::new(theme, font.as_ref()))
 }
 
 /// Extract the `properties` keyword argument; `None` keeps the writer's own
@@ -544,10 +564,12 @@ impl SheetEntry<'_> {
     /// workbook-wide defaults and nothing applies them.
     fn write_config<'a>(
         &'a self,
+        look: &'a WorkbookLook,
         row_heights: Option<&'a HashMap<u32, f64>>,
         constant_memory: bool,
     ) -> WriteConfig<'a> {
         WriteConfig {
+            look,
             include_header: self.header,
             autofit: self.autofit,
             table_style: self.table_style.as_deref(),
@@ -655,23 +677,6 @@ fn check_frame_layout(
         }
     }
     Ok(())
-}
-
-/// The column extent of a sheet over every frame written to it, formula
-/// columns included: the widest frame, and per column the widest estimated
-/// content.
-fn sheet_extent(frames: &[&FrameOutcome]) -> (u16, Vec<f64>) {
-    let col_count = frames.iter().map(|f| f.total_cols).max().unwrap_or(0);
-    let mut widths: Vec<f64> = Vec::new();
-    for frame in frames {
-        for (column, &width) in frame.content_widths.iter().enumerate() {
-            match widths.get_mut(column) {
-                Some(widest) => *widest = widest.max(width),
-                None => widths.push(width),
-            }
-        }
-    }
-    (col_count, widths)
 }
 
 /// Convert a CSV file to XLSX format with automatic type detection.
@@ -979,6 +984,13 @@ fn csv_to_xlsx(
 ///                       their stored result, until the reader presses F9.
 ///     tab_ratio: Width of the sheet tab bar in percent of the space it shares with
 ///                the horizontal scroll bar, 0 to 100 (default: None, which is Excel's 60).
+///     theme: Theme of the workbook: 'office_2023' for Aptos Narrow 11 and the colours
+///            of current Excel versions (default: None, which is Calibri 11 and the
+///            colours of Office 2007 to 2022).
+///     default_font: Dict with the font of every cell that sets no font of its own:
+///                   name (str) and size (points, 1 to 409), at least one of them
+///                   (default: None). Charts, comments and text boxes keep their fonts.
+///                   Example: {'name': 'Arial', 'size': 10}
 ///     chartsheets: Dict of sheet name -> options: sheets that hold one chart and no
 ///                  cells (default: None). Keys: chart (required, the options of a 'charts'
 ///                  entry without width, height, offsets, scaling and object_movement, since
@@ -1134,6 +1146,8 @@ fn csv_to_xlsx(
     calculation_mode = None,
     tab_ratio = None,
     chartsheets = None,
+    theme = None,
+    default_font = None,
 ))]
 #[allow(clippy::too_many_arguments)]
 fn df_to_xlsx<'py>(
@@ -1185,6 +1199,8 @@ fn df_to_xlsx<'py>(
     calculation_mode: Option<&Bound<'py, PyAny>>,
     tab_ratio: Option<&Bound<'py, PyAny>>,
     chartsheets: Option<&Bound<'py, PyAny>>,
+    theme: Option<&Bound<'py, PyAny>>,
+    default_font: Option<&Bound<'py, PyAny>>,
 ) -> PyResult<(u32, u16)> {
     let output = OutputArg::from_py(output_path)?;
     require_supported_dataframe(df, None)?;
@@ -1192,6 +1208,7 @@ fn df_to_xlsx<'py>(
     let calculation_mode = extract_calculation_mode_kwarg(calculation_mode)?;
     let tab_ratio = extract_tab_ratio_kwarg(tab_ratio)?;
     let chartsheets = extract_chartsheets_kwarg(chartsheets)?;
+    let look = extract_look(theme, default_font)?;
     let properties = extract_properties_kwarg(properties)?;
     let startrow = extract_startrow_kwarg(startrow)?;
     let freeze_panes = extract_freeze_panes_kwarg(freeze_panes)?;
@@ -1291,6 +1308,7 @@ fn df_to_xlsx<'py>(
         .map_err(errors::workbook_validation)?;
 
     let config = WriteConfig {
+        look: &look,
         include_header: header,
         autofit,
         table_style,
@@ -1538,6 +1556,13 @@ fn version() -> &'static str {
 ///                       their stored result, until the reader presses F9.
 ///     tab_ratio: Width of the sheet tab bar in percent of the space it shares with
 ///                the horizontal scroll bar, 0 to 100 (default: None, which is Excel's 60).
+///     theme: Theme of the workbook: 'office_2023' for Aptos Narrow 11 and the colours
+///            of current Excel versions (default: None, which is Calibri 11 and the
+///            colours of Office 2007 to 2022).
+///     default_font: Dict with the font of every cell that sets no font of its own:
+///                   name (str) and size (points, 1 to 409), at least one of them
+///                   (default: None). Charts, comments and text boxes keep their fonts.
+///                   Example: {'name': 'Arial', 'size': 10}
 ///     chartsheets: Dict of sheet name -> options: sheets that hold one chart and no
 ///                  cells (default: None). Keys: chart (required, the options of a 'charts'
 ///                  entry without width, height, offsets, scaling and object_movement, since
@@ -1695,6 +1720,8 @@ fn version() -> &'static str {
     calculation_mode = None,
     tab_ratio = None,
     chartsheets = None,
+    theme = None,
+    default_font = None,
 ))]
 #[allow(clippy::too_many_arguments)]
 fn dfs_to_xlsx<'py>(
@@ -1745,6 +1772,8 @@ fn dfs_to_xlsx<'py>(
     calculation_mode: Option<&Bound<'py, PyAny>>,
     tab_ratio: Option<&Bound<'py, PyAny>>,
     chartsheets: Option<&Bound<'py, PyAny>>,
+    theme: Option<&Bound<'py, PyAny>>,
+    default_font: Option<&Bound<'py, PyAny>>,
 ) -> PyResult<Vec<(u32, u16)>> {
     let output = OutputArg::from_py(output_path)?;
     if sheets.is_empty() {
@@ -1761,8 +1790,9 @@ fn dfs_to_xlsx<'py>(
     let calculation_mode = extract_calculation_mode_kwarg(calculation_mode)?;
     let tab_ratio = extract_tab_ratio_kwarg(tab_ratio)?;
     let chartsheets = extract_chartsheets_kwarg(chartsheets)?;
+    let look = extract_look(theme, default_font)?;
     let properties = extract_properties_kwarg(properties)?;
-    let mut workbook = Workbook::new();
+    let mut workbook = look.start_workbook().map_err(errors::configuration)?;
     let mut stats = Vec::new();
     let mut table_names: HashMap<String, ClaimedTableName> = HashMap::new();
 
@@ -2020,7 +2050,7 @@ fn dfs_to_xlsx<'py>(
     let write_config = |index: usize| {
         let entry = &entries[index];
         let sheet_row_heights = entry.config.row_heights.as_ref().or(row_heights.as_ref());
-        entry.write_config(sheet_row_heights, constant_memory)
+        entry.write_config(&look, sheet_row_heights, constant_memory)
     };
 
     // Second pass: write the frames in list order, and finish a sheet as soon
@@ -2068,15 +2098,13 @@ fn dfs_to_xlsx<'py>(
         let members = &sheet_members[entry.first];
         if members.last() == Some(&index) {
             let on_sheet: Vec<&FrameOutcome> = members.iter().map(|&m| &frames[m]).collect();
-            let (col_count, content_widths) = sheet_extent(&on_sheet);
 
             // The whole-sheet options are the first entry's.
             finish_sheet(
                 worksheet,
                 &write_config(entry.first),
                 &effective[entry.first],
-                col_count,
-                &content_widths,
+                &SheetExtent::of(&on_sheet),
             )
             .map_err(in_sheet)?;
             // The cell-addressed options come last, entry by entry, so that

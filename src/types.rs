@@ -1,5 +1,6 @@
 //! Type definitions for xlsxturbo
 
+use crate::look::WorkbookLook;
 use crate::write::CellContent;
 use indexmap::IndexMap;
 use pyo3::prelude::*;
@@ -1180,6 +1181,8 @@ impl FreezePanes {
 /// Groups the simple config fields to reduce parameter counts in `write_frame`
 /// and the feature steps that follow it.
 pub(crate) struct WriteConfig<'a> {
+    /// The workbook's theme and default font.
+    pub(crate) look: &'a WorkbookLook,
     pub(crate) include_header: bool,
     pub(crate) autofit: bool,
     pub(crate) table_style: Option<&'a str>,

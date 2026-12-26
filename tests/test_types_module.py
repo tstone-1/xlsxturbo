@@ -351,6 +351,7 @@ REQUIRED_PROBE_IDS = [f"{shape}.{field}" for shape, field, _ in REQUIRED_PROBES]
 CONDITIONAL_REQUIRED: dict[str, dict[str, object]] = {
     "CellValueOptions": {"cells": {"D1": {}}},
     "FilterConditionPair": {"autofilter": True, "filters": {"Score": {}}},
+    "DefaultFontOptions": {"default_font": {}},
     "ChartSeriesOptions": {"charts": {"D2": {"type": "line", "series": [{}]}}},
     "ChartFill": {
         "charts": {"D2": {"type": "column", "series": [{"values_range": _CHART_SERIES, "fill": {}}]}}

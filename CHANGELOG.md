@@ -31,9 +31,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   rows.
 - `tab_ratio` sets the width of the sheet tab bar in percent of the space it shares with the
   horizontal scroll bar.
+- `theme="office_2023"` gives the workbook the font Aptos Narrow 11 and the colours of current
+  Excel versions.
+- `default_font` sets the name and size of the font of every cell that sets none, headers, dates
+  and links included. `autofit` measures in that font.
 
 ### Fixed
 
+- `autofit=True` made a column of dates too narrow when its header was short, and Excel showed
+  `#####`. The width was measured on the serial number of the date; it now fits `2026-01-01` and
+  `2026-01-01 02:03:04`. Columns without dates keep their widths.
 - The printing page said that the first page number and header and footer pictures are not
   supported. Both have been since 1.17.0.
 

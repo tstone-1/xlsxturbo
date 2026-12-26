@@ -550,6 +550,8 @@ NESTED_TYPE_PROBES: dict[str, dict[str, Any]] = {
     "calculation_mode": {"calculation_mode": 1},
     "tab_ratio": {"tab_ratio": "80"},
     "chartsheets": {"chartsheets": {"Overview": {"chart": 5}}},
+    "theme": {"theme": 2023},
+    "default_font": {"default_font": {"size": "10"}},
     "defined_names": {"defined_names": {"Total": 5}},
 }
 

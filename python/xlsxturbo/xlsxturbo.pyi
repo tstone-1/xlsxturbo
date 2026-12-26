@@ -41,6 +41,7 @@ from xlsxturbo.types import (
     ConditionalFormat as ConditionalFormat,
     ConditionalIcon as ConditionalIcon,
     DateOrder as DateOrder,
+    DefaultFontOptions as DefaultFontOptions,
     DocumentProperties as DocumentProperties,
     FilterCondition as FilterCondition,
     FilterConditionPair as FilterConditionPair,
@@ -80,6 +81,7 @@ from xlsxturbo.types import (
     UnprotectedRange as UnprotectedRange,
     ValidationOptions as ValidationOptions,
     ValidationType as ValidationType,
+    WorkbookTheme as WorkbookTheme,
 )
 
 __all__ = [
@@ -115,6 +117,7 @@ __all__ = [
     "ConfigurationError",
     "ConfigurationTypeError",
     "DateOrder",
+    "DefaultFontOptions",
     "DocumentProperties",
     "FileError",
     "FilePermissionError",
@@ -159,6 +162,7 @@ __all__ = [
     "UnprotectedRange",
     "ValidationOptions",
     "ValidationType",
+    "WorkbookTheme",
     "WorkbookValidationError",
     "XlsxTurboError",
     "__version__",
@@ -316,6 +320,8 @@ def df_to_xlsx(
     calculation_mode: CalculationMode | None = None,
     tab_ratio: int | None = None,
     chartsheets: Mapping[str, ChartsheetOptions] | None = None,
+    theme: WorkbookTheme | None = None,
+    default_font: DefaultFontOptions | None = None,
 ) -> tuple[int, int]:
     """Convert a pandas or polars DataFrame to XLSX format.
 
@@ -520,6 +526,13 @@ def df_to_xlsx(
             result, until the reader presses F9.
         tab_ratio: Width of the sheet tab bar in percent of the space it shares with
             the horizontal scroll bar, 0 to 100 (default: None, which is Excel's 60).
+        theme: Theme of the workbook: 'office_2023' for Aptos Narrow 11 and the colours
+            of current Excel versions (default: None, which is Calibri 11 and the
+            colours of Office 2007 to 2022).
+        default_font: Dict with the font of every cell that sets no font of its own:
+            name (str) and size (points, 1 to 409), at least one of them (default:
+            None). Charts, comments and text boxes keep their fonts.
+            Example: {'name': 'Arial', 'size': 10}
         chartsheets: Dict of sheet name -> options: sheets that hold one chart and no
             cells (default: None). Keys: chart (required, the options of a 'charts'
             entry without width, height, offsets, scaling and object_movement, since
@@ -666,6 +679,8 @@ def dfs_to_xlsx(
     calculation_mode: CalculationMode | None = None,
     tab_ratio: int | None = None,
     chartsheets: Mapping[str, ChartsheetOptions] | None = None,
+    theme: WorkbookTheme | None = None,
+    default_font: DefaultFontOptions | None = None,
 ) -> list[tuple[int, int]]:
     """Write multiple DataFrames to separate sheets in a single workbook.
 
@@ -852,6 +867,13 @@ def dfs_to_xlsx(
             result, until the reader presses F9.
         tab_ratio: Width of the sheet tab bar in percent of the space it shares with
             the horizontal scroll bar, 0 to 100 (default: None, which is Excel's 60).
+        theme: Theme of the workbook: 'office_2023' for Aptos Narrow 11 and the colours
+            of current Excel versions (default: None, which is Calibri 11 and the
+            colours of Office 2007 to 2022).
+        default_font: Dict with the font of every cell that sets no font of its own:
+            name (str) and size (points, 1 to 409), at least one of them (default:
+            None). Charts, comments and text boxes keep their fonts.
+            Example: {'name': 'Arial', 'size': 10}
         chartsheets: Dict of sheet name -> options: sheets that hold one chart and no
             cells (default: None). Keys: chart (required, the options of a 'charts'
             entry without width, height, offsets, scaling and object_movement, since

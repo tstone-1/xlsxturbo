@@ -29,7 +29,9 @@ pub(crate) use cells::{
 };
 pub(crate) use charts::{add_chartsheets, apply_charts};
 pub(crate) use conditional_formats::apply_conditional_formats;
-pub(crate) use dimensions::{apply_column_widths, apply_column_widths_with_autofit_cap};
+pub(crate) use dimensions::{
+    apply_autofit, apply_column_widths, apply_column_widths_with_autofit_cap,
+};
 pub(crate) use filters::FrameFilters;
 pub(crate) use formulas::{apply_array_formulas, apply_formula_columns, row_formula};
 pub(crate) use media::{apply_checkboxes, apply_images, apply_textboxes, InCellImages};

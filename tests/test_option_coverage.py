@@ -358,6 +358,20 @@ def _check_chartsheets(path: str, _factory: PathFactory) -> None:
         assert b"<drawing " in zf.read("xl/chartsheets/sheet1.xml")
 
 
+def _check_theme(path: str, _factory: PathFactory) -> None:
+    """The theme part must be the one of current Excel versions."""
+    xlsxturbo.df_to_xlsx(_base_df(), path, theme="office_2023")
+    with zipfile.ZipFile(path) as zf:
+        assert b"Aptos Narrow" in zf.read("xl/theme/theme1.xml")
+
+
+def _check_default_font(path: str, _factory: PathFactory) -> None:
+    """The font must reach the first font of the styles, that of unformatted cells."""
+    xlsxturbo.df_to_xlsx(_base_df(), path, default_font={"name": "Arial"})
+    with zipfile.ZipFile(path) as zf:
+        assert b'<name val="Arial"/>' in zf.read("xl/styles.xml").split(b"</font>")[0]
+
+
 def _check_properties(path: str, _factory: PathFactory) -> None:
     """The document properties must reach docProps/core.xml."""
     xlsxturbo.df_to_xlsx(_base_df(), path, properties={"title": "Coverage title"})
@@ -456,6 +470,8 @@ COVERAGE: dict[str, Callable[[str, PathFactory], None]] = {
     "calculation_mode": _check_calculation_mode,
     "tab_ratio": _check_tab_ratio,
     "chartsheets": _check_chartsheets,
+    "theme": _check_theme,
+    "default_font": _check_default_font,
     "protection": _check_protection,
     "table_options": _check_table_options,
     "row_groups": _check_row_groups,

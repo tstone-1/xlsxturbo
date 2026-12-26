@@ -1,5 +1,6 @@
 //! Python extraction functions for converting Python objects to Rust types
 
+use crate::look::{DefaultFont, Theme};
 use crate::parse::{
     parse_cell_ref, parse_color, parse_horizontal_alignment, parse_vertical_alignment,
     MAX_COLUMN_1BASED, MAX_ROW_1BASED,
@@ -498,6 +499,62 @@ pub(crate) fn extract_compression_level(value: &Bound<'_, PyAny>) -> PyResult<u8
 pub(crate) fn extract_tab_ratio(value: &Bound<'_, PyAny>) -> PyResult<u8> {
     // Safe: bounded by 0..=100.
     page_setup_int(value, "tab_ratio", "the ratio", 0, 100).map(|ratio| ratio as u8)
+}
+
+/// Extract `theme`: the theme a new workbook of a given Excel version has.
+pub(crate) fn extract_theme(value: &Bound<'_, PyAny>) -> PyResult<Theme> {
+    match option_text(value, "theme", "the theme")?.as_str() {
+        "office_2023" => Ok(Theme::Office2023),
+        other => Err(crate::errors::configuration(format!(
+            "theme must be 'office_2023', got '{other}'"
+        ))),
+    }
+}
+
+/// Excel's limits for a font: the length of its name, and its size in points.
+const MAX_FONT_NAME: usize = 31;
+const MAX_FONT_SIZE: f64 = 409.0;
+
+/// Extract `default_font`: `name`, `size` or both.
+pub(crate) fn extract_default_font(dict: &Bound<'_, pyo3::types::PyDict>) -> PyResult<DefaultFont> {
+    let context = "default_font";
+    reject_unknown_dict_keys(dict, context, &["name", "size"])?;
+    let name = page_setup_value(dict, "name")?
+        .map(|value| {
+            let name = option_text(&value, context, "'name'")?;
+            let length = name.encode_utf16().count();
+            if name.trim().is_empty() || length > MAX_FONT_NAME {
+                return Err(crate::errors::configuration(format!(
+                    "{context}: 'name' must have 1 to {MAX_FONT_NAME} characters, got '{name}'"
+                )));
+            }
+            Ok(name)
+        })
+        .transpose()?;
+    let size = page_setup_value(dict, "size")?
+        .map(|value| {
+            let number = value.extract::<f64>().ok();
+            let is_bool = value.is_instance_of::<pyo3::types::PyBool>();
+            let Some(size) = number.filter(|_| !is_bool) else {
+                return Err(crate::errors::configuration_type(format!(
+                    "{context}: 'size' must be a number, got {}",
+                    pytype_name(&value)
+                )));
+            };
+            if !(1.0..=MAX_FONT_SIZE).contains(&size) {
+                return Err(crate::errors::configuration(format!(
+                    "{context}: 'size' must be from 1 to {MAX_FONT_SIZE} points, got {size}"
+                )));
+            }
+            Ok(size)
+        })
+        .transpose()?;
+    if name.is_none() && size.is_none() {
+        return Err(crate::errors::configuration(format!(
+            "{context} needs 'name', 'size' or both"
+        )));
+    }
+    Ok(DefaultFont { name, size })
 }
 
 /// Extract `calculation_mode`: when Excel recalculates the formulas.

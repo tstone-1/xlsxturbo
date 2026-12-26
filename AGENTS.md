@@ -67,7 +67,7 @@ Read [dev-docs/adding-a-feature.md](dev-docs/adding-a-feature.md) in full before
 8. `python/xlsxturbo/options.py` -- the `ExportOptions` field, annotated byte-identically to the stub, and a `SAMPLE_VALUES` entry.
 
 - *A dict option is `Mapping[...]`, a list option `Sequence[...]`* -- reaching Rust through `types::mapping_as_dict` and `types::sequence_as_list`.
-- *The capped autofit path never calls the writer's `autofit()`* -- allowances such as `FILTER_BUTTON_WIDTH` are added by hand in `write_frame`.
+- *Neither autofit path calls the writer's `autofit()`* -- `src/look.rs` measures; every cell `Format` starts from `look.base()`, never `Format::new()`.
 - *A sheet property runs on the constant-memory path too* -- tab colour, freeze panes and the autofilter are set after the data.
 - *Several entries may name one sheet; each option is frame-bound, whole-sheet or cell-addressed* -- two guard tests force the choice.
 - *Never `Py*Error::new_err` in `src/`* -- raise through `crate::errors::*`.

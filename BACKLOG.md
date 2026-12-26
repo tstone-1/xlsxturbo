@@ -67,20 +67,12 @@ writes is opened in Excel with `scripts/excel_open_check.ps1` before it counts a
   digits"). Filed upstream as #253. Decided 2026-12-26: wait for the fix and check before the next
   release; if it is not fixed by then, refuse such a number with a clear error.
 
-**Phase 5: workbook look**
-
-- [ ] Default font, row height and column width: `Workbook::set_default_format`. It must run before
-  the first worksheet, takes only some column widths, and the crate's `autofit()` does not adapt to
-  the font; our capped autofit does not either. The workbook is created in two places, so this
-  needs one shared start step beside `finish_workbook`. Its row height overlaps
-  `sheet_view['default_row_height']`.
-- [ ] Themes: `Workbook::use_excel_2023_theme` and `use_custom_theme`. A custom theme needs a
-  matching default format with `FontScheme::Body`, so it comes after the default format.
-
 **Decided otherwise**
 
 - Stored results for `array_formulas` and table totals wait until somebody asks: both keep 0.
 - Streaming to a file-like output has its own entry above, with three open questions.
+- `Workbook::use_custom_theme` stays out: it needs a theme file and the font that belongs to it,
+  and `theme` with `default_font` covers the request without either.
 - Macros, form buttons and custom ribbon UI stay out: xlsxturbo writes no macros.
 - `TableColumn::set_format`, `TableColumn::set_header` and `Table::set_header_row(false)` stay out,
   for the reasons in `dev-docs/upstream-rust-xlsxwriter.md`.

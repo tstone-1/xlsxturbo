@@ -4,13 +4,14 @@ use crate::parse::{parse_cell_ref, parse_rich_text_format, WithOptionContext};
 use crate::types::RichTextSegment;
 use indexmap::IndexMap;
 use pyo3::prelude::*;
-use rust_xlsxwriter::{Format, Worksheet};
+use rust_xlsxwriter::{FontScheme, Format, Worksheet};
 
 /// Apply rich text to worksheet
 pub(crate) fn apply_rich_text(
     py: Python<'_>,
     worksheet: &mut Worksheet,
     rich_text: &IndexMap<String, Vec<RichTextSegment>>,
+    base: &Format,
 ) -> Result<(), String> {
     for (cell_ref, segments) in rich_text {
         let context = format!("rich_text['{}']", cell_ref);
@@ -22,12 +23,22 @@ pub(crate) fn apply_rich_text(
 
         for (text, format_dict) in segments {
             if let Some(fmt_dict) = format_dict {
-                let format = parse_rich_text_format(py, fmt_dict, &context)?;
+                let format = parse_rich_text_format(py, fmt_dict, &context, base)?;
                 formats.push(format);
             } else {
-                formats.push(Format::new());
+                formats.push(base.clone());
             }
             texts.push(text.clone());
+        }
+
+        // The writer leaves out the font of a first run that equals its own
+        // default, Calibri 11, and the run then takes the font of the cell. That
+        // is another one when the base differs; without the tie to the theme the
+        // font is the same and gets written.
+        if let Some(first) = formats.first_mut() {
+            if *base != Format::new() && *first == Format::new() {
+                *first = first.clone().set_font_scheme(FontScheme::None);
+            }
         }
 
         // Create the segments as tuples of (&Format, &str)

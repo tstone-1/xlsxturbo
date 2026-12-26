@@ -52,7 +52,8 @@ Plain `column_widths`, `header_format`, `header_formats`, `column_formats` and `
 `freeze_panes`, `autofilter`, `filters`, `tab_color`, `page_setup`, `sheet_view`, `protection`, `row_groups`, `column_groups`, `ignore_errors` and `startrow`, which are properties of the sheet
 and need no second pass over the rows. `compression_level`, `properties`, `read_only_recommended`,
 `calculation_mode`, `tab_ratio` and [`chartsheets`](charts-and-media.md#chartsheets) apply too:
-they are set when the file is saved.
+they are set when the file is saved. So do
+[`theme` and `default_font`](formatting.md#theme-and-default-font), which are set before the first row.
 
 [Several frames on one sheet](multi-sheet-workbooks.md#several-frames-on-one-sheet) work as
 well, when they are listed from top to bottom.

@@ -352,6 +352,7 @@ fn place_in_cell(
     view: &OptionMap<'_, '_>,
     (row, col): (u32, u16),
     shared: &mut InCellImages,
+    base: &Format,
 ) -> Result<(), String> {
     let context = view.context();
     for key in IMAGE_KEYS.iter().filter(|key| !IN_CELL_KEYS.contains(key)) {
@@ -395,13 +396,13 @@ fn place_in_cell(
     }
     let mut format = view
         .dict("format")?
-        .map(|format| parse_column_format(view.py(), &format, context))
+        .map(|format| parse_column_format(view.py(), &format, context, base))
         .transpose()?;
     if let Some(link) = object_url(view)? {
         // The link is written as a cell link, and the image then replaces the
         // cell's text. `Image::set_url` prepares a link for a drawing, which
         // keeps a `#Sheet1!A1` in the file name (rust_xlsxwriter #251).
-        let format = format.get_or_insert_with(|| Format::new().set_hyperlink());
+        let format = format.get_or_insert_with(|| base.clone().set_hyperlink());
         worksheet
             .write_url_with_format(row, col, link, format)
             .map_err(|e| format!("{context}: 'url': {e}"))?;
@@ -420,6 +421,7 @@ pub(crate) fn apply_images(
     worksheet: &mut Worksheet,
     images: &IndexMap<String, ImageConfig>,
     shared: &mut InCellImages,
+    base: &Format,
 ) -> Result<(), String> {
     for (cell_ref, config) in images {
         let context = format!("images['{}']", cell_ref);
@@ -432,7 +434,7 @@ pub(crate) fn apply_images(
         if let Some(view) = &view {
             view.reject_unknown(IMAGE_KEYS)?;
             if config.in_cell {
-                place_in_cell(worksheet, config, view, (row, col), shared)?;
+                place_in_cell(worksheet, config, view, (row, col), shared, base)?;
                 continue;
             }
             if view.dict("format")?.is_some() {
@@ -574,21 +576,18 @@ pub(crate) fn apply_checkboxes(
     py: Python<'_>,
     worksheet: &mut Worksheet,
     checkboxes: &IndexMap<String, CheckboxConfig>,
+    base: &Format,
 ) -> Result<(), String> {
     for (cell_ref, config) in checkboxes {
-        let (row, col) =
-            parse_cell_ref(cell_ref).in_option(&format!("checkboxes['{}']", cell_ref))?;
-
-        if let Some(fmt_dict) = &config.format {
-            let fmt = parse_column_format(py, fmt_dict, &format!("checkboxes['{}']", cell_ref))?;
-            worksheet
-                .insert_checkbox_with_format(row, col, config.checked, &fmt)
-                .map_err(|e| format!("checkboxes['{}']: {}", cell_ref, e))?;
-        } else {
-            worksheet
-                .insert_checkbox(row, col, config.checked)
-                .map_err(|e| format!("checkboxes['{}']: {}", cell_ref, e))?;
-        }
+        let context = format!("checkboxes['{}']", cell_ref);
+        let (row, col) = parse_cell_ref(cell_ref).in_option(&context)?;
+        let format = match &config.format {
+            Some(fmt_dict) => parse_column_format(py, fmt_dict, &context, base)?,
+            None => base.clone(),
+        };
+        worksheet
+            .insert_checkbox_with_format(row, col, config.checked, &format)
+            .map_err(|e| format!("{context}: {e}"))?;
     }
 
     Ok(())

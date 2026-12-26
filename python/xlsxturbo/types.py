@@ -77,6 +77,7 @@ __all__ = [
     "ConditionalFormat",
     "ConditionalIcon",
     "DateOrder",
+    "DefaultFontOptions",
     "DocumentProperties",
     "FilterCondition",
     "FilterConditionPair",
@@ -116,6 +117,7 @@ __all__ = [
     "UnprotectedRange",
     "ValidationOptions",
     "ValidationType",
+    "WorkbookTheme",
 ]
 
 PathArg = str | PathLike[str]
@@ -137,6 +139,8 @@ OutputTarget = PathArg | BinaryWriter
 
 # When Excel recalculates the formulas; "tables" are its What-If data tables.
 CalculationMode = Literal["automatic", "manual", "automatic_except_data_tables"]
+# "office_2023" is the theme of a new workbook in current Excel versions.
+WorkbookTheme = Literal["office_2023"]
 DateOrder = Literal["auto", "mdy", "us", "dmy", "eu", "european"]
 ValidationType = Literal[
     "list",
@@ -1014,6 +1018,13 @@ class _ChartsheetRequired(TypedDict):
     """Required field of :class:`ChartsheetOptions`; see there for the full shape."""
 
     chart: ChartOptions
+
+
+class DefaultFontOptions(TypedDict, total=False):
+    """``default_font``: the font of every cell that sets none. Give at least one key."""
+
+    name: str  # Up to 31 characters, e.g. 'Arial'
+    size: float  # Points, 1 to 409
 
 
 class ChartsheetOptions(_ChartsheetRequired, total=False):

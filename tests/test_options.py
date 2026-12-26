@@ -48,6 +48,8 @@ SAMPLE_VALUES: dict[str, Any] = {
     "calculation_mode": "manual",
     "tab_ratio": 80,
     "chartsheets": {"Overview": {"chart": {"type": "bar", "data_range": "Sheet1!$B$2:$B$3"}}},
+    "theme": "office_2023",
+    "default_font": {"name": "Arial", "size": 10},
     "ignore_errors": {"A2:A20": "number_stored_as_text"},
     "startrow": 2,
     "column_widths": {0: 30},
