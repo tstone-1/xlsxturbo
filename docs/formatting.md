@@ -66,7 +66,7 @@ xlsxturbo.df_to_xlsx(df, "styled.xlsx", header_format={
 # - italic (bool): Italic text
 # - font_color (str): '#RRGGBB' or named color (white, black, red, blue, etc.)
 # - bg_color (str): Background color
-# - font_size (float): Font size in points
+# - font_size (float): Font size in points, 1 to 409
 # - font_name (str): Font family, e.g. 'Arial'
 # - quote_prefix (bool): Excel quote marker; leaves the value and type unchanged
 # - underline (bool): Underlined text

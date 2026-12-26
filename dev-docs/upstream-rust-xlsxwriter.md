@@ -719,16 +719,39 @@ apply them again with `XLSXTURBO_EXCEL=1`.
 What depends on a number format of the caller's is refused instead of computed: rendering number
 formats here would be a second implementation of Excel's.
 
+**What stays unexposed of 0.107.0.** On 2026-12-26 the crate's public methods were compared with the
+names used in `src/`, and the gaps were closed for 1.20.0. The comparison matches names only, so a
+missing argument or enum value can still be hidden. Decided otherwise:
+
+- Stored results for `array_formulas` and table totals wait until somebody asks: both keep 0.
+- Streaming to a file-like output waits, with three open questions in `BACKLOG.md`.
+- `Workbook::use_custom_theme` stays out: it needs a theme file and the font that belongs to it,
+  and `theme` with `default_font` covers the request without either.
+- Macros, form buttons and custom ribbon UI stay out: xlsxturbo writes no macros.
+- `TableColumn::set_format`, `TableColumn::set_header` and `Table::set_header_row(false)` stay out,
+  for the reasons in this file.
+
 ## Numbers with about 255 digits: Excel does not open the file
 
 Measured 2026-12-26 with 0.107.0 and Excel 16.0. The crate writes a number with every digit
 (`Display`), so `1e300` becomes a `<v>` of 301 characters. Excel refuses the whole file when that
-text is about 255 characters long: 1e250 and 1.5e-250 (253 characters) open; 1e254, 1e-253 (255
-characters), 1.2345678901234567e-240 (258), 1e300, 1e-300 and the largest double do not. Filed as
+text has more than 254 characters, sign and decimal point included: 1e253, -1e252, 1e-252 and
+-1e-251 open; 1e254, -1e253, 1e-253, -1e-252 and 1.2345678901234567e-240 (258) do not. Filed as
 [#253](https://github.com/jmcnamara/rust_xlsxwriter/issues/253). The crate's `ryu` and `zmij` features write the short form, but
 also `5.0` for 5, so neither is switched on. A filter condition is not affected: one with the 301
 digits of 1e300 opens. `number_condition` writes the scientific form there all the same, as Excel
-does for a number of this size. What to do about cells is in `BACKLOG.md`.
+does for a number of this size.
+
+The same limit holds for the numbers of a chart (axis bounds, units and crossing, trendlines, error
+bars, layouts), a page margin and the font size of a run or a note. Excel opens the long text in a
+conditional format, a validation, a sparkline, a row height, a column width and a custom property.
+`types::reject_long_number` refuses the number where Excel does, since 1.20.0. When a release fixes
+#253, remove that check from the places the fix covers, and the section "Numbers Excel cannot open"
+in `docs/dataframe-export.md`.
+
+A cell format with a font below 1 or above 409.55 points makes the same refused file, as does a
+textbox font below 1 (0 opens) or above 4000 points. Excel opens a rich text run and a note of 0.1
+or 410 points. Measured the same day; the crate documents no range.
 
 ## Outline groups: two crate defects
 

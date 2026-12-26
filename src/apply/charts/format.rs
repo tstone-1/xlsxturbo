@@ -398,7 +398,7 @@ pub(super) fn layout_field(
     };
     layout.reject_unknown(allowed)?;
     let fraction = |name: &str| -> Result<Option<f64>, String> {
-        let value = layout.finite_f64(name)?;
+        let value = layout.short_f64(name)?;
         let is_size = matches!(name, "width" | "height");
         if let Some(v) = value.filter(|v| !(0.0..=1.0).contains(v) || (is_size && *v == 0.0)) {
             return Err(format!(

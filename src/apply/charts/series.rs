@@ -714,6 +714,7 @@ fn parse_trendline(
         trendline.set_name(name);
     }
     for key in ["forward", "backward"] {
+        view.short_f64(key)?;
         if let Some(period) = view.non_negative_f64(key)? {
             if is_moving {
                 return Err(format!(
@@ -728,7 +729,7 @@ fn parse_trendline(
             }
         }
     }
-    if let Some(intercept) = view.finite_f64("intercept")? {
+    if let Some(intercept) = view.short_f64("intercept")? {
         if !matches!(type_name.as_str(), "linear" | "exponential" | "polynomial") {
             return Err(format!(
                 "{}: 'intercept' applies only to a linear, exponential or polynomial trendline",
@@ -814,7 +815,7 @@ fn parse_error_bars(
         type_name.as_str(),
         "fixed" | "percentage" | "standard_deviation"
     );
-    let value = view.finite_f64("value")?;
+    let value = view.short_f64("value")?;
     if !needs_value && value.is_some() {
         return Err(format!(
             "{}: 'value' does not apply to '{}' error bars",

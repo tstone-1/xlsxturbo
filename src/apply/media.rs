@@ -165,7 +165,7 @@ pub(super) fn pixel_size(view: &OptionMap<'_, '_>, key: &str) -> Result<Option<u
 
 /// A finite number above zero (a font size).
 pub(super) fn positive_f64(view: &OptionMap<'_, '_>, key: &str) -> Result<Option<f64>, String> {
-    let value = view.finite_f64(key)?;
+    let value = view.short_f64(key)?;
     if let Some(v) = value.filter(|&v| v <= 0.0) {
         return Err(format!(
             "{}: '{}' must be greater than 0, got {}",
@@ -616,6 +616,14 @@ fn build_shape_font(
         font = font.set_name(&name);
     }
     if let Some(size) = view.non_negative_f64("size")? {
+        // Excel does not open the file for a size outside this range; 0 opens.
+        if size != 0.0 && !(1.0..=4000.0).contains(&size) {
+            return Err(format!(
+                "{}: 'size' must be in the range 1-4000, got {}",
+                view.context(),
+                size
+            ));
+        }
         font = font.set_size(size);
     }
     if view.bool("bold")?.unwrap_or(false) {

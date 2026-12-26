@@ -41,6 +41,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `autofit=True` made a column of dates too narrow when its header was short, and Excel showed
   `#####`. The width was measured on the serial number of the date; it now fits `2026-01-01` and
   `2026-01-01 02:03:04`. Columns without dates keep their widths.
+- A number of more than 254 characters written out, such as `1e300` or a p-value of `1e-300`,
+  made a file that Excel does not open. In a cell, a chart option, a page margin or a font size
+  it now raises `ConfigurationError` with the cell or the option; the same call wrote the
+  unusable file before. Round such a value to 0 or write it as text. The limit lies near
+  `1e253` and `1e-252`, and near `1e-236` for a number with 17 digits. The cause is
+  [an open rust_xlsxwriter issue](https://github.com/jmcnamara/rust_xlsxwriter/issues/253).
+- A cell format with a `font_size` below 1 or above 409.55, and a textbox font below 1 or above
+  4000 points, made such a file too and raises `ConfigurationError` now.
 - The printing page said that the first page number and header and footer pictures are not
   supported. Both have been since 1.17.0.
 

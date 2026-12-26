@@ -266,6 +266,25 @@ number without changing value, because Excel stores every number as a double. Th
 written as text so no digits are lost. Anything at or below that magnitude is a normal
 number.
 
+### Numbers Excel cannot open
+
+xlsxturbo writes every digit of a number, `1e300` as a 1 with 300 zeros. Excel does not open a
+file with a number of more than 254 characters, so such a number raises `ConfigurationError` and
+no file is written. The limit lies near `1e253` and `1e-252`, and near `1e-236` for a number with
+17 digits. Very small p-values are the usual case:
+
+```python
+import pandas as pd
+import xlsxturbo
+
+df = pd.DataFrame({"gene": ["A", "B"], "p": [0.03, 1e-300]})
+xlsxturbo.df_to_xlsx(df, "out.xlsx")
+# ConfigurationError: cell B3: the number 1e-300 takes 302 characters written out, ...
+```
+
+Round the column to 0 for such values (`df["p"].round(200)`) or write it as text
+(`df["p"].astype(str)`).
+
 ### Complex numbers
 
 A complex value in a pandas DataFrame is written as text, such as `(1+2j)`.

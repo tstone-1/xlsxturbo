@@ -615,6 +615,10 @@ fn apply_cell_extras(
     Ok(format)
 }
 
+/// The largest cell font with which Excel opens a file, in points. Its own
+/// dialog stops at 409.
+const MAX_CELL_FONT_SIZE: f64 = 409.55;
+
 /// Shared format parser for header, column, and rich-text formats.
 /// `scope` decides which keys are accepted (see [`FormatScope`]).
 /// Unknown keys produce a clear error listing the valid options. `context`
@@ -670,7 +674,15 @@ fn parse_format_dict(
         format = format.set_font_color(parse_color(&color_str).in_field(context, "font_color")?);
     }
 
+    view.short_f64("font_size")?;
     if let Some(size) = view.non_negative_f64("font_size")? {
+        // Excel opens a rich text run of any size, but no file with a cell
+        // format outside this range.
+        if scope != FormatScope::Font && !(1.0..=MAX_CELL_FONT_SIZE).contains(&size) {
+            return Err(format!(
+                "{context}: 'font_size' must be from 1 to {MAX_CELL_FONT_SIZE} points, got {size}"
+            ));
+        }
         format = format.set_font_size(size);
     }
 

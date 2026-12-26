@@ -300,8 +300,8 @@ pub(super) fn apply_axis(
         axis_obj.set_num_format(num_format);
     }
 
-    let min = view.finite_f64("min")?;
-    let max = view.finite_f64("max")?;
+    let min = view.short_f64("min")?;
+    let max = view.short_f64("max")?;
     if let (Some(lo), Some(hi)) = (min, max) {
         if lo >= hi {
             return Err(format!(
@@ -317,7 +317,7 @@ pub(super) fn apply_axis(
         axis_obj.set_max(hi);
     }
     for key in ["major_unit", "minor_unit"] {
-        if let Some(unit) = view.finite_f64(key)? {
+        if let Some(unit) = view.short_f64(key)? {
             // The writer only refuses a negative unit (on stderr); Excel needs a positive one.
             if unit <= 0.0 {
                 return Err(format!(
@@ -478,7 +478,7 @@ fn crossing_field(
         ));
     }
     let value = view
-        .finite_f64("crossing")?
+        .short_f64("crossing")?
         .expect("checked to be a number above");
     if axis == AxisKind::Category {
         if value.fract() != 0.0 || value < 1.0 || value > f64::from(u32::MAX) {

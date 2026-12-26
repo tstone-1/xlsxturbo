@@ -882,13 +882,6 @@ class TestFontNameAndQuotePrefix:
             xlsxturbo.df_to_xlsx(df, tmp_xlsx, **kwargs)
         assert option in str(error.value)
 
-    def test_a_large_font_size_is_written_through(self, tmp_xlsx: str) -> None:
-        """No upper bound, on the precedent row_heights set: nothing measured Excel objecting."""
-        df = pd.DataFrame({"Code": ["example"]})
-        xlsxturbo.df_to_xlsx(df, tmp_xlsx, header_format={"font_size": 500})
-        with zipfile.ZipFile(tmp_xlsx) as archive:
-            assert '<sz val="500"/>' in archive.read("xl/styles.xml").decode("utf-8")
-
     @pytest.mark.parametrize(("field", "value"), [("font_name", 123), ("quote_prefix", "yes"), ("quote_prefix", 1)])
     def test_invalid_format_types(self, tmp_xlsx: str, field: str, value: Any) -> None:
         """Shared formats reject mistyped options with the owning context."""

@@ -2970,6 +2970,8 @@ fn page_setup_margins(value: &Bound<'_, PyAny>, context: &str) -> PyResult<[Opti
             // Debug, so that 1e300 reads as `1e300`, not as 301 digits.
             return Err(out_of_range(format!("{:?}", inches)));
         }
+        crate::types::reject_long_number(inches)
+            .map_err(|e| crate::errors::configuration(format!("{context}: '{key}': {e}")))?;
         // -0.0 passes the range check and would be written as `left="-0"`.
         *slot = Some(if inches == 0.0 { 0.0 } else { inches });
     }

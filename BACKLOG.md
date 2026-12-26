@@ -53,30 +53,6 @@ numbers refer to jmcnamara/rust_xlsxwriter, and the full account of each is in
     is missing. `dfs_to_xlsx` with several frames on a sheet was not tried; it needs the widest
     frame's column count beforehand.
 
-## Close the gap to rust_xlsxwriter 0.107.0
-
-Found on 2026-12-26 by comparing the crate's public methods with the names used in `src/`. The
-comparison matches names only, so a missing argument or enum value can still be hidden. Planned
-order; option names are proposals. Every item follows `dev-docs/adding-a-feature.md`, and what it
-writes is opened in Excel with `scripts/excel_open_check.ps1` before it counts as done.
-
-**Found in phase 2**
-
-- [ ] A number below about 1e-240 or above about 1e253 makes a file that Excel does not open, because
-  the crate writes all its digits (`dev-docs/upstream-rust-xlsxwriter.md`, "Numbers with about 255
-  digits"). Filed upstream as #253. Decided 2026-12-26: wait for the fix and check before the next
-  release; if it is not fixed by then, refuse such a number with a clear error.
-
-**Decided otherwise**
-
-- Stored results for `array_formulas` and table totals wait until somebody asks: both keep 0.
-- Streaming to a file-like output has its own entry above, with three open questions.
-- `Workbook::use_custom_theme` stays out: it needs a theme file and the font that belongs to it,
-  and `theme` with `default_font` covers the request without either.
-- Macros, form buttons and custom ribbon UI stay out: xlsxturbo writes no macros.
-- `TableColumn::set_format`, `TableColumn::set_header` and `Table::set_header_row(false)` stay out,
-  for the reasons in `dev-docs/upstream-rust-xlsxwriter.md`.
-
 ## Features not exposed yet
 
 - [ ] Not possible today: workbook structure protection (the crate writes no

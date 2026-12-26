@@ -535,6 +535,29 @@ pub(crate) fn reject_array_constant(
     Ok(())
 }
 
+/// The longest number Excel reads in a cell or a chart, in characters.
+const MAX_NUMBER_LENGTH: usize = 254;
+
+/// Refuse a number that makes Excel reject the whole file.
+///
+/// rust_xlsxwriter writes every digit of a number, 1e300 as 301 of them, and
+/// Excel does not open a file with one of more than 254 characters, the sign
+/// and the decimal point included (rust_xlsxwriter #253).
+pub(crate) fn reject_long_number(number: f64) -> Result<(), String> {
+    // Runs for every cell: at most 17 digits after 200 zeros is short enough.
+    if number == 0.0 || (1e-200..1e200).contains(&number.abs()) {
+        return Ok(());
+    }
+    let length = number.to_string().len();
+    if length > MAX_NUMBER_LENGTH {
+        return Err(format!(
+            "the number {number:e} takes {length} characters written out, and Excel does not \
+             open a file with a number of more than {MAX_NUMBER_LENGTH}"
+        ));
+    }
+    Ok(())
+}
+
 /// Infallible variant of `PyAny::get_type().name()` returning "unknown" on failure.
 /// Used for error-message construction where we must produce a String even if the
 /// name lookup itself errors (e.g., during another exception's formatting).
@@ -719,14 +742,26 @@ impl<'py, 'm> OptionMap<'py, 'm> {
         Ok(value)
     }
 
+    /// [`Self::finite_f64`], also refusing a number Excel does not open (see
+    /// [`reject_long_number`]). For a value that reaches a chart, a cell or a
+    /// font; Excel reads a long number in a rule, a validation or a sparkline.
+    pub(crate) fn short_f64(&self, key: &str) -> Result<Option<f64>, String> {
+        let value = self.finite_f64(key)?;
+        if let Some(v) = value {
+            reject_long_number(v).map_err(|e| format!("{}: '{}': {}", self.context, key, e))?;
+        }
+        Ok(value)
+    }
+
     /// [`Self::finite_f64`], also refusing a negative value.
     ///
     /// rust_xlsxwriter writes a size or weight into the XML as given, so
     /// without this `font_size=-5` became `<sz val="-5"/>`. There is no upper
-    /// bound, on the precedent `row_heights` set: Excel clamps an over-limit
-    /// height on load without a repair prompt (measured, and pinned by
-    /// `test_a_height_above_excels_maximum_is_accepted`), so refusing a large
-    /// value would break callers for no defect.
+    /// bound here, on the precedent `row_heights` set: Excel clamps an
+    /// over-limit height on load without a repair prompt (measured, and pinned
+    /// by `test_a_height_above_excels_maximum_is_accepted`), so refusing a
+    /// large value would break callers for no defect. The font sizes, where
+    /// Excel does object, check their range themselves.
     pub(crate) fn non_negative_f64(&self, key: &str) -> Result<Option<f64>, String> {
         let value = self.finite_f64(key)?;
         if let Some(v) = value.filter(|&v| v < 0.0) {
