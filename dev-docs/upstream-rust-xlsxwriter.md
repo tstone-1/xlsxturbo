@@ -682,7 +682,8 @@ on a column with 17 kinds of cell; Excel then applied the same filter again
 
 So `src/apply/filters.rs` turns the crate's hiding off (`filter_automatic_off`) and decides each
 row while it is written, where the value and its type are known. That works for constant memory as
-long as the row is hidden before the next one flushes it, and needs no second pass (#227).
+long as the row is hidden before the next one flushes it, and needs no second pass (#227, the report that a list
+filter rescans its choices per row; the answer was "Is there a real world case?", and there was none).
 
 **Excel's rules, as measured.**
 
@@ -752,6 +753,39 @@ in `docs/dataframe-export.md`.
 A cell format with a font below 1 or above 409.55 points makes the same refused file, as does a
 textbox font below 1 (0 opens) or above 4000 points. Excel opens a rich text run and a note of 0.1
 or 410 points. Measured the same day; the crate documents no range.
+
+## The check of #249-#254 against `main` (2026-12-28)
+
+All six are fixed on `main` at a010319 and announced for 0.108.0. Measured there with Excel 16.0
+build 20729, in a scratch worktree with a `[patch]`. The 1.20.0 code passes its suite against it
+except one test, which pins `a:pPr` in a label with a font alone.
+
+| Issue | Workaround | Verdict |
+|---|---|---|
+| #249, #250 | `InCellImages`, the blank alt text, the refusal of different settings | remove |
+| #251 | cell link written under the image | remove, `Image::set_url` gives the same address |
+| #252 | `src/apply/filters.rs` | **keep** |
+| #253 | `reject_long_number` | remove for cells, **keep** for charts, margins and font sizes |
+| #254 | `set_format()` called last | remove |
+
+- **#252 covers comparisons only.** With the crate's hiding switched on, 27 of the 48 cases in
+  `tests/test_filters.py` and all four constant-memory cases of `test_several_columns` fail. In plain
+  Rust, 13 of 14 conditions still differ from Excel: a formula cell never matches by its result, a
+  list finds no date and no Boolean, `= 0.3` misses 0.1 + 0.2 (Excel compares 15 digits), and
+  `<> 5` hides the text `5`.
+- **#253 covers cells and the chart cache.** An axis maximum or major unit of 1e300, an axis minimum
+  of 1e-300 and a page margin of 1e-300 are still written out, and Excel refuses each file. In a
+  cell, 1e254 to 1.7976931348623157e308 and down to 2.2250738585072014e-308 read back unchanged; Excel
+  reads the denormal 1e-310 and 5e-324 as 0.
+- **#253 has a cost.** Every number below 0.01 takes the exponent form with 17 digits (0.003 is
+  `3.0000000000000001E-3`). 150,000 rows x 4 columns of such numbers took 0.57 s instead of 0.46 s,
+  in a file 5.6 % larger; numbers from 1 to 100 took the same time (polars, four interleaved runs).
+- **#254: `DataLabel.Font` misleads here.** For a text with a font alone it reports the size of the
+  axis, because the paragraph has no `a:pPr`. `DataLabel.Format.TextFrame2` and the exported picture
+  show the right font, and the pictures of both versions are identical.
+
+Neither gap was part of #252 or #253. Filed on 2026-12-28 as [#259](https://github.com/jmcnamara/rust_xlsxwriter/issues/259) (filters) and
+[#260](https://github.com/jmcnamara/rust_xlsxwriter/issues/260) (chart and margin numbers).
 
 ## Outline groups: two crate defects
 

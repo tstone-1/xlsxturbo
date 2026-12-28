@@ -53,6 +53,18 @@ numbers refer to jmcnamara/rust_xlsxwriter, and the full account of each is in
     is missing. `dfs_to_xlsx` with several frames on a sheet was not tried; it needs the widest
     frame's column count beforehand.
 
+## When rust_xlsxwriter 0.108.0 is released
+
+- [ ] Take it and remove the workarounds for #249, #250, #251 and #254, and the number check for
+  cells (#253). Keep `src/apply/filters.rs` and the number check for charts, margins and font sizes.
+  Measured in `dev-docs/upstream-rust-xlsxwriter.md`, "The check of #249-#254".
+- [ ] When [#260](https://github.com/jmcnamara/rust_xlsxwriter/issues/260) is fixed, remove `reject_long_number` for charts and margins, and measure
+  font sizes separately. When [#259](https://github.com/jmcnamara/rust_xlsxwriter/issues/259) is fixed, measure the filters again; constant memory
+  still needs our own.
+- [ ] File upstream, measured with 0.107.0 and untouched on `main` since: the font of a trendline
+  label that shows R-squared alone, the total row that ignores the default font, and the first
+  rich text run that loses a font equal to `Format::default()`.
+
 ## Features not exposed yet
 
 - [ ] Not possible today: workbook structure protection (the crate writes no
