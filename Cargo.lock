@@ -587,8 +587,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 [[package]]
 name = "rust_xlsxwriter"
 version = "0.107.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aa9eb129d2e27b0ae98885cabe9e6389acfd98c31181294552828b0c6907a248"
+source = "git+https://github.com/jmcnamara/rust_xlsxwriter?rev=a010319a7f7ecf3b9c9297320dba24c919e6dc47#a010319a7f7ecf3b9c9297320dba24c919e6dc47"
 dependencies = [
  "tempfile",
  "zip",

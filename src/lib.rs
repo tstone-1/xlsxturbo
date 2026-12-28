@@ -2125,8 +2125,6 @@ fn dfs_to_xlsx<'py>(
 
     // Second pass: write the frames in list order, and finish a sheet as soon
     // as its last frame is on it.
-    let mut in_cell_images =
-        apply::InCellImages::for_workbook(py, effective.iter().filter_map(|o| o.images));
     let mut frames: Vec<FrameOutcome> = Vec::with_capacity(entries.len());
     for (index, entry) in entries.iter().enumerate() {
         let in_sheet = |e: String| errors::configuration(format!("sheet '{}': {}", entry.name, e));
@@ -2186,7 +2184,6 @@ fn dfs_to_xlsx<'py>(
                     &write_config(member),
                     &effective[member],
                     sheet_bases,
-                    &mut in_cell_images,
                 )
                 .map_err(|e| {
                     errors::configuration(format!("sheet '{}': {}", entries[member].name, e))

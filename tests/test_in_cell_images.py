@@ -109,8 +109,8 @@ class TestPlaceInCell:
     def test_a_link_is_stored_like_a_cell_link(self, url: str, tmp_path: Path) -> None:
         """The part after '#' is the location and stays out of the target.
 
-        rust_xlsxwriter 0.107.0 keeps it in both for `Image::set_url` (#251), and
-        Excel then reads a file named ``other.xlsx#Sheet1!A1`` (2026-12-26).
+        rust_xlsxwriter 0.107.0 kept it in both for `Image::set_url` (#251), and
+        Excel then read a file named ``other.xlsx#Sheet1!A1`` (2026-12-26).
         """
 
         def link(path: Path) -> tuple[list[str], list[str]]:
@@ -220,76 +220,59 @@ class TestCellWriteRules:
             _write(tmp_path / "bad.xlsx", images={"D2": _in_cell()}, cells={"D2": {"format": {"bold": True}}})
 
 
-class TestOneRecordPerImage:
-    """The file stores an image once, with one alt text and one decorative flag."""
+class TestOneRecordPerUse:
+    """The file stores a picture once, with a record for each alt text and flag it is used with."""
+
+    @staticmethod
+    def _records(path: Path) -> list[list[str]]:
+        """The values of each record: picture, decorative flag and, if given, text."""
+        return [re.findall(r"<v>([^<]*)</v>", r) for r in re.findall(r"<rv .*?</rv>", _part(path, RICH_VALUES))]
 
     def test_the_same_image_twice(self, tmp_path: Path) -> None:
         """Equal settings share the record."""
         same = {"D2": _in_cell(alt_text="Logo"), "D3": _in_cell(alt_text="Logo")}
         path = _write(tmp_path / "in.xlsx", images=same)
-        assert _part(path, RICH_VALUES).count("<rv ") == 1
+        assert self._records(path) == [["0", "5", "Logo"]]
         assert _part(path, SHEET).count('vm="1"') == 2
 
-    @pytest.mark.parametrize("second", [{"alt_text": "Other"}, {}, {"alt_text": "Logo", "decorative": True}])
-    def test_different_settings_are_refused(self, second: dict[str, Any], tmp_path: Path) -> None:
-        """The writer would drop the second text without a message."""
-        images = {"D2": _in_cell(alt_text="Logo"), "D3": _in_cell(**second)}
-        with pytest.raises(xlsxturbo.ConfigurationError, match=r"images\['D3'\]: images\['D2'\].*same image"):
-            _write(tmp_path / "bad.xlsx", images=images)
+    @pytest.mark.parametrize(
+        ("second", "record"),
+        [
+            ({"alt_text": "Other"}, ["0", "5", "Other"]),
+            ({}, ["0", "5"]),
+            ({"alt_text": "Logo", "decorative": True}, ["0", "6", "Logo"]),
+        ],
+    )
+    def test_each_use_keeps_its_settings(self, second: dict[str, Any], record: list[str], tmp_path: Path) -> None:
+        """rust_xlsxwriter 0.107.0 gave every use the settings of the first (#250)."""
+        path = _write(tmp_path / "in.xlsx", images={"D2": _in_cell(alt_text="Logo"), "D3": _in_cell(**second)})
+        assert self._records(path) == [["0", "5", "Logo"], record]
+        assert '<c r="D3" t="e" vm="2">' in _part(path, SHEET)
+        assert [n for n in _members(path) if n.startswith("xl/media/")] == ["xl/media/image1.png"]
 
     def test_also_across_sheets(self, tmp_path: Path) -> None:
-        """The record belongs to the workbook, so the check does too."""
-        first: Any = {"images": {"D2": _in_cell(alt_text="Logo")}}
-        second: Any = {"images": {"D2": _in_cell(alt_text="Other")}}
-        with pytest.raises(xlsxturbo.ConfigurationError, match=r"sheet 'B'.*\(sheet 'A'\)"):
-            xlsxturbo.dfs_to_xlsx([(_frame(), "A", first), (_frame(), "B", second)], tmp_path / "bad.xlsx")
-
-    def test_two_images_keep_their_texts(self, tmp_path: Path) -> None:
-        """Different files have a record each."""
-        images = {"D2": _in_cell(alt_text="Logo"), "D3": _in_cell(data=OTHER_PNG, alt_text="Other")}
-        xml = _part(_write(tmp_path / "in.xlsx", images=images), RICH_VALUES)
-        assert "<v>Logo</v>" in xml
-        assert "<v>Other</v>" in xml
-
-
-class TestSomeImagesWithoutAltText:
-    """Excel refuses a workbook in which only some rich values have the declared text.
-
-    rust_xlsxwriter 0.107.0 writes such a file (#249), so an image without alt text gets
-    a space beside one that has a text. Checked in Excel on 2026-12-26.
-    """
-
-    @staticmethod
-    def _values_per_image(path: Path) -> list[int]:
-        """How many values each stored image has."""
-        return [record.count("<v>") for record in re.findall(r"<rv .*?</rv>", _part(path, RICH_VALUES))]
+        """Each sheet keeps its text and its link."""
+        first: Any = {"images": {"D2": _in_cell(alt_text="Logo", url="https://example.com/a")}}
+        second: Any = {"images": {"D2": _in_cell(alt_text="Other", url="https://example.com/b")}}
+        path = tmp_path / "in.xlsx"
+        xlsxturbo.dfs_to_xlsx([(_frame(), "A", first), (_frame(), "B", second)], path)
+        assert self._records(path) == [["0", "5", "Logo"], ["0", "5", "Other"]]
+        assert 'vm="2"' in _part(path, "xl/worksheets/sheet2.xml")
+        for sheet, target in ((1, "a"), (2, "b")):
+            assert f'"https://example.com/{target}"' in _part(path, f"xl/worksheets/_rels/sheet{sheet}.xml.rels")
 
     @pytest.mark.parametrize("without", [{}, {"alt_text": ""}, {"alt_text": None}])
     @pytest.mark.parametrize("text_on_first", [True, False])
-    def test_every_image_has_the_declared_values(
-        self, text_on_first: bool, without: dict[str, Any], tmp_path: Path
-    ) -> None:
-        """Neither the order of the images nor the way to give no text matters."""
+    def test_a_text_on_one_image_only(self, text_on_first: bool, without: dict[str, Any], tmp_path: Path) -> None:
+        """Each record holds what its structure declares; else Excel refuses the workbook (#249)."""
         first, second = ({"alt_text": "Logo"}, without) if text_on_first else (without, {"alt_text": "Logo"})
         images = {"D2": _in_cell(**first), "D3": _in_cell(data=OTHER_PNG, **second)}
         path = _write(tmp_path / "in.xlsx", images=images)
-        assert self._values_per_image(path) == [3, 3]
-        assert 'n="Text"' in _part(path, "xl/richData/rdrichvaluestructure.xml")
-
-    def test_also_across_sheets(self, tmp_path: Path) -> None:
-        """The text is declared for the workbook."""
-        first: Any = {"images": {"D2": _in_cell()}}
-        second: Any = {"images": {"D2": _in_cell(data=OTHER_PNG, alt_text="Logo")}}
-        path = tmp_path / "in.xlsx"
-        xlsxturbo.dfs_to_xlsx([(_frame(), "A", first), (_frame(), "B", second)], path)
-        assert self._values_per_image(path) == [3, 3]
-
-    @pytest.mark.parametrize("floating", [{}, {"alt_text": "Floats"}])
-    def test_no_placeholder_without_need(self, floating: dict[str, Any], tmp_path: Path) -> None:
-        """Without any text in a cell image none is written; a floating image does not count."""
-        images = {"D2": _in_cell(), "D3": _in_cell(data=OTHER_PNG), "F2": {"data": PNG, **floating}}
-        path = _write(tmp_path / "in.xlsx", images=images)
-        assert self._values_per_image(path) == [2, 2]
+        structures = re.findall(r"<s .*?</s>", _part(path, "xl/richData/rdrichvaluestructure.xml"))
+        declared = [structure.count("<k ") for structure in structures]
+        used = [int(s) for s in re.findall(r'<rv s="(\d+)"', _part(path, RICH_VALUES))]
+        assert [declared[s] for s in used] == [len(r) for r in self._records(path)]
+        assert sorted(declared) == [2, 3]
 
 
 class TestBackgroundImage:

@@ -1950,14 +1950,16 @@ class TestCustomDataLabels:
 
     @pytest.mark.parametrize("fmt", [{"font": {"bold": True}}, {"fill": {"color": "red"}}, {"border": {"width": 1}}])
     def test_formatted_text_has_paragraph_properties(self, fmt: dict[str, Any], tmp_xlsx: str) -> None:
-        """Without ``a:pPr`` Excel draws the text of a formatted label in large Arial.
+        """Beside a ``c:spPr``, Excel draws a text without ``a:pPr`` in large Arial.
 
         Args:
             fmt: The format keys beside ``text``.
             tmp_xlsx: Temporary workbook path.
         """
         _write(tmp_xlsx, custom_chart({"text": "Best", **fmt}))
-        assert "<a:p><a:pPr><a:defRPr" in self._labels(tmp_xlsx)[0]
+        label = self._labels(tmp_xlsx)[0]
+        assert ("<c:spPr" in label) == ("font" not in fmt)
+        assert ("<a:p><a:pPr><a:defRPr" in label) == ("<c:spPr" in label)
 
     def test_item_takes_the_other_keys_from_the_series(self, tmp_xlsx: str) -> None:
         """A key the item leaves out comes from ``data_labels``; one it gives replaces it."""

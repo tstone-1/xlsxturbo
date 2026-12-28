@@ -535,19 +535,16 @@ pub(crate) fn reject_array_constant(
     Ok(())
 }
 
-/// The longest number Excel reads in a cell or a chart, in characters.
+/// The longest number Excel reads in a chart or a page margin, in characters.
 const MAX_NUMBER_LENGTH: usize = 254;
 
 /// Refuse a number that makes Excel reject the whole file.
 ///
-/// rust_xlsxwriter writes every digit of a number, 1e300 as 301 of them, and
-/// Excel does not open a file with one of more than 254 characters, the sign
-/// and the decimal point included (rust_xlsxwriter #253).
+/// rust_xlsxwriter writes every digit of a number in a chart, a margin or a font
+/// size, 1e300 as 301 of them, and Excel does not open a file with one of more
+/// than 254 characters, the sign and the decimal point included. Cells are
+/// written in the exponent form and need no check (rust_xlsxwriter #253).
 pub(crate) fn reject_long_number(number: f64) -> Result<(), String> {
-    // Runs for every cell: at most 17 digits after 200 zeros is short enough.
-    if number == 0.0 || (1e-200..1e200).contains(&number.abs()) {
-        return Ok(());
-    }
     let length = number.to_string().len();
     if length > MAX_NUMBER_LENGTH {
         return Err(format!(
@@ -743,7 +740,7 @@ impl<'py, 'm> OptionMap<'py, 'm> {
     }
 
     /// [`Self::finite_f64`], also refusing a number Excel does not open (see
-    /// [`reject_long_number`]). For a value that reaches a chart, a cell or a
+    /// [`reject_long_number`]). For a value that reaches a chart or a
     /// font; Excel reads a long number in a rule, a validation or a sparkline.
     pub(crate) fn short_f64(&self, key: &str) -> Result<Option<f64>, String> {
         let value = self.finite_f64(key)?;

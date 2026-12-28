@@ -34,7 +34,7 @@ pub(crate) use dimensions::{
 };
 pub(crate) use filters::FrameFilters;
 pub(crate) use formulas::{apply_array_formulas, apply_formula_columns, row_formula};
-pub(crate) use media::{apply_checkboxes, apply_images, apply_textboxes, InCellImages};
+pub(crate) use media::{apply_checkboxes, apply_images, apply_textboxes};
 pub(crate) use outline::{apply_column_groups, apply_row_groups};
 pub(crate) use page_setup::apply_page_setup;
 pub(crate) use pivot::{plan_pivot_tables, FrameArea, PivotRequest};

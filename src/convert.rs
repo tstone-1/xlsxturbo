@@ -8,7 +8,7 @@ use crate::apply::{
     apply_merged_ranges, apply_page_setup, apply_protection, apply_rich_text, apply_row_groups,
     apply_sheet_view, apply_sparklines, apply_table_options, apply_textboxes, apply_validations,
     cell_writes, format_only_cells, plan_pivot_tables, reject_total_row_writes, row_formula,
-    table_headers, CellWriteSpan, FormatBases, FrameArea, FrameFilters, InCellImages, PivotRequest,
+    table_headers, CellWriteSpan, FormatBases, FrameArea, FrameFilters, PivotRequest,
 };
 use crate::errors::FileFailure;
 use crate::extract::same_row_columns;
@@ -25,8 +25,8 @@ use crate::types::{
 };
 use crate::workbook::{apply_defined_names, apply_properties, save_to, Destination};
 use crate::write::{
-    read_cell_value, write_cell, write_content, write_error, write_py_value_with_format,
-    CellContent, CellFormat, WrittenAs, DATETIME_NUM_FORMAT, DATE_NUM_FORMAT,
+    read_py_value, write_cell, write_content, write_error, write_py_value_with_format, CellContent,
+    CellFormat, WrittenAs, DATETIME_NUM_FORMAT, DATE_NUM_FORMAT,
 };
 use csv::ReaderBuilder;
 use indexmap::IndexMap;
@@ -457,13 +457,8 @@ impl RowBatch {
     const MAX_CELLS: usize = 65_536;
     const MAX_TEXT_BYTES: usize = 2 * 1024 * 1024;
 
-    fn read(
-        &mut self,
-        value: &Bound<'_, PyAny>,
-        row: u32,
-        col: u16,
-    ) -> Result<&CellContent, ConvertError> {
-        let content = read_cell_value(value, row, col)?;
+    fn read(&mut self, value: &Bound<'_, PyAny>) -> Result<&CellContent, ConvertError> {
+        let content = read_py_value(value).map_err(ConvertError::Config)?;
         if let CellContent::Text(text) = &content {
             self.text_bytes += text.len();
         }
@@ -1276,7 +1271,7 @@ pub(crate) fn write_frame(
                 .map_err(|e| format!("Failed to read DataFrame cell: {}", e))
                 .map_err(ConvertError::Config)?;
             let written = if let Some(batch) = &mut batch {
-                batch.read(&value, row_idx, col_idx as u16)?
+                batch.read(&value)?
             } else {
                 &write_row_cell(
                     worksheet,
@@ -1786,15 +1781,8 @@ pub(crate) fn write_configured_sheet(
     )?;
     finish_sheet(worksheet, config, &opts, &SheetExtent::of(&[&frame]))
         .map_err(ConvertError::Config)?;
-    apply_cell_options(
-        py,
-        worksheet,
-        config,
-        &opts,
-        &mut format_bases,
-        &mut InCellImages::for_workbook(py, opts.images),
-    )
-    .map_err(ConvertError::Config)?;
+    apply_cell_options(py, worksheet, config, &opts, &mut format_bases)
+        .map_err(ConvertError::Config)?;
     Ok(frame)
 }
 
@@ -2159,7 +2147,6 @@ pub(crate) fn apply_cell_options(
     config: &WriteConfig<'_>,
     opts: &EffectiveOpts<'_>,
     format_bases: &mut FormatBases,
-    in_cell_images: &mut InCellImages,
 ) -> Result<(), String> {
     if config.constant_memory {
         return Ok(());
@@ -2197,7 +2184,7 @@ pub(crate) fn apply_cell_options(
     // Apply images
     if let Some(imgs) = opts.images {
         if !imgs.is_empty() {
-            apply_images(py, worksheet, imgs, in_cell_images, font)?;
+            apply_images(py, worksheet, imgs, font)?;
         }
     }
 

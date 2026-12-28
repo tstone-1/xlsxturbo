@@ -1,11 +1,13 @@
 """Numbers and font sizes that make Excel reject the whole file.
 
-The writer puts every digit of a number in the file, and Excel does not open a file
-with a cell or chart number of more than 254 characters, or with a cell font outside
-1 to 409.55 points. Both limits were measured with Excel 16.0 on 2026-12-26.
+The writer puts every digit of a chart or margin number in the file, and Excel does not
+open a file with one of more than 254 characters, or with a cell font outside 1 to 409.55
+points. Both limits were measured with Excel 16.0 on 2026-12-26. A cell takes any number:
+the writer uses the exponent form there (#253).
 """
 from __future__ import annotations
 
+import re
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -16,11 +18,8 @@ import polars as pl
 import pytest
 import xlsxturbo
 
-from tests.helpers import active_ws
-
-# The longest that Excel opens, and the next power of ten, which it does not.
-OPENS = [1e253, -1e252, 1e-252, -1e-251, 1.2345678901234567e-236]
-REFUSED = [1e254, -1e253, 1e-253, -1e-252, 1.2345678901234567e-237, 1e300, 1e-300, 5e-324]
+# Beyond 254 characters written out, up to the largest and smallest double.
+EXTREME = [1e254, -1e253, 1e-253, -1e-252, 1.2345678901234567e-237, 1e300, 1e-300, 1.7976931348623157e308, 5e-324]
 
 
 def _part(path: str | Path, name: str) -> str:
@@ -29,58 +28,36 @@ def _part(path: str | Path, name: str) -> str:
 
 
 class TestCells:
-    """A cell is written up to the limit and refused beyond it."""
+    """A cell holds every number, in the short form Excel itself writes."""
 
-    @pytest.mark.parametrize("value", OPENS)
-    def test_the_longest_numbers_are_written(self, tmp_xlsx: str, value: float) -> None:
-        """The control: every number Excel still opens is written unchanged."""
-        xlsxturbo.df_to_xlsx(pd.DataFrame({"A": [value]}), tmp_xlsx)
-        assert float(active_ws(openpyxl.load_workbook(tmp_xlsx))["A2"].value) == value
-
-    @pytest.mark.parametrize("value", REFUSED)
+    @pytest.mark.parametrize("value", [1e253, 0.003, 1e16, *EXTREME])
     @pytest.mark.parametrize("frame", [pd.DataFrame, pl.DataFrame])
     @pytest.mark.parametrize("constant_memory", [False, True])
-    def test_a_longer_number_is_refused(
-        self, tmp_path: Path, value: float, frame: Any, constant_memory: bool
+    def test_written_short_and_unchanged(
+        self, tmp_xlsx: str, value: float, frame: Any, constant_memory: bool
     ) -> None:
-        """The error names the cell, and no file is left behind."""
-        out = tmp_path / "out.xlsx"
-        df = frame({"A": [1.0, 2.0], "B": [1.0, value]})
-        with pytest.raises(xlsxturbo.ConfigurationError, match=r"cell B3: .* write it as text"):
-            xlsxturbo.df_to_xlsx(df, str(out), constant_memory=constant_memory)
-        assert list(tmp_path.iterdir()) == []
+        """The text reads back as the same double."""
+        xlsxturbo.df_to_xlsx(frame({"A": [value]}), tmp_xlsx, constant_memory=constant_memory)
+        texts = re.findall(r'<c r="A2"[^>]*><v>([^<]*)</v>', _part(tmp_xlsx, "xl/worksheets/sheet1.xml"))
+        assert [float(text) for text in texts] == [value]
+        assert len(texts[0]) < 30
 
     def test_cells_option_and_second_sheet(self, tmp_xlsx: str) -> None:
-        """The ``cells`` option and a later sheet go through the same check."""
+        """The ``cells`` option and a later sheet write the same form."""
         df = pd.DataFrame({"A": [1.0]})
-        with pytest.raises(xlsxturbo.ConfigurationError, match="cell D4: the number 1e300 takes 301"):
-            xlsxturbo.df_to_xlsx(df, tmp_xlsx, cells={"D4": 1e300})
-        bad = pd.DataFrame({"A": [1e-300]})
-        with pytest.raises(xlsxturbo.ConfigurationError, match="cell A2: the number 1e-300 takes 302"):
-            xlsxturbo.dfs_to_xlsx([(df, "One"), (bad, "Two")], tmp_xlsx)
+        entry: Any = {"cells": {"D4": 1e300}}
+        xlsxturbo.dfs_to_xlsx([(df, "One"), (pd.DataFrame({"A": [1e-300]}), "Two", entry)], tmp_xlsx)
+        sheet = openpyxl.load_workbook(tmp_xlsx)["Two"]
+        assert (sheet["A2"].value, sheet["D4"].value) == (1e-300, 1e300)
 
     @pytest.mark.parametrize("parallel", [False, True])
     def test_csv(self, tmp_path: Path, parallel: bool) -> None:
-        """Both CSV converters check, too."""
+        """Both CSV converters write it, too."""
         source, out = tmp_path / "in.csv", tmp_path / "out.xlsx"
-        source.write_text("a,b\n1,1e253\n", encoding="utf-8")
+        source.write_text("a,b\n1e300,1e-300\n", encoding="utf-8")
         xlsxturbo.csv_to_xlsx(str(source), str(out), parallel=parallel)
-        assert float(active_ws(openpyxl.load_workbook(out))["B2"].value) == 1e253
-        out.unlink()
-        source.write_text("a,b\n1,1e-300\n", encoding="utf-8")
-        with pytest.raises(
-            xlsxturbo.ConfigurationError, match=r"row 2, column 2: the number 1e-300 .* as text"
-        ):
-            xlsxturbo.csv_to_xlsx(str(source), str(out), parallel=parallel)
-        assert not out.exists()
-
-    def test_the_advice_works(self, tmp_xlsx: str) -> None:
-        """Rounded to 0 or passed as text, the value is written."""
-        df = pd.DataFrame({"p": [1e-300]})
-        xlsxturbo.df_to_xlsx(df.round(200), tmp_xlsx)
-        assert active_ws(openpyxl.load_workbook(tmp_xlsx))["A2"].value == 0
-        xlsxturbo.df_to_xlsx(df.astype(str), tmp_xlsx)
-        assert active_ws(openpyxl.load_workbook(tmp_xlsx))["A2"].value == "1e-300"
+        texts = re.findall(r"<v>([^<]*E[^<]*)</v>", _part(out, "xl/worksheets/sheet1.xml"))
+        assert [float(text) for text in texts] == [1e300, 1e-300]
 
 
 CHART_NUMBERS: dict[str, Any] = {

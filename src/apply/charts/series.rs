@@ -627,13 +627,8 @@ fn parse_label(
             LabelText::Cell(range) => label.set_value(range),
         };
     }
-    // `set_value` makes the writer leave out the paragraph properties of the
-    // text, and `set_format` puts them back. Excel needs them as soon as the
-    // label has a shape of its own, which a font alone brings: without them it
-    // draws the text in large Arial. So a label with text always gets a format,
-    // and gets it last.
-    if format.is_some() || text.is_some() {
-        label.set_format(&mut format.unwrap_or_default());
+    if let Some(mut format) = format {
+        label.set_format(&mut format);
     }
     Ok(label)
 }

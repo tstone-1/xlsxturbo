@@ -18,6 +18,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   failed export to a file-like output leaves an incomplete workbook in it**: see
   [When a streamed export fails](https://tstone-1.github.io/xlsxturbo/constant-memory/#when-a-streamed-export-fails).
 
+### Changed
+
+- The same picture can be placed in several cells with a different `alt_text` or `decorative`
+  each. That raised `ConfigurationError` before.
+- An image in a cell without `alt_text` stays without one beside images that have a text. It got
+  a blank before.
+- A cell takes every number, such as `1e300` or a p-value of `1e-300`. These raised
+  `ConfigurationError` in 1.20.0, because Excel could not open the file. The limit still applies
+  to numbers in charts, page margins and font sizes.
+
 ## [1.20.0] - 2026-12-26
 
 ### Added

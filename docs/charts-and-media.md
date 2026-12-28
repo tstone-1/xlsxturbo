@@ -595,10 +595,8 @@ xlsxturbo.df_to_xlsx(df, "catalog.xlsx",
 - The size, offset, `fit_to_cell` and `object_movement` keys are refused, because the cell
   decides the size.
 - It cannot go into the header or the total row of an Excel table, or into an array range.
-- A workbook stores the same image once, with one `alt_text` and one `decorative` setting.
-  Two entries with the same image and different settings are refused.
-- Give every image in a cell an `alt_text` or none of them. Once one has a text, the file
-  must hold one for each, and an image without is stored with a blank.
+- The same image can be used several times, each with its own `alt_text`, `decorative` and
+  `url`. The file holds the picture once.
 
 ## Textboxes
 
