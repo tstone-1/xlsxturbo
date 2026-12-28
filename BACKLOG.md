@@ -56,7 +56,9 @@ numbers refer to jmcnamara/rust_xlsxwriter, and the full account of each is in
 ## When rust_xlsxwriter 0.108.0 is released
 
 - [ ] Take it and remove the workarounds for #249, #250, #251 and #254, and the number check for
-  cells (#253). Keep `src/apply/filters.rs` and the number check for charts, margins and font sizes.
+  cells (#253). Done on the branch `rust-xlsxwriter-0.108`, which pins the crate to a
+  commit: rebase it, replace the pin with the release, run `cargo update`, regenerate
+  `THIRD-PARTY-LICENSES.md` and run every gate and the Excel checks again. Keep `src/apply/filters.rs` and the number check for charts, margins and font sizes.
   Measured in `dev-docs/upstream-rust-xlsxwriter.md`, "The check of #249-#254".
 - [ ] When [#260](https://github.com/jmcnamara/rust_xlsxwriter/issues/260) is fixed, remove `reject_long_number` for charts and margins, and measure
   font sizes separately. When [#259](https://github.com/jmcnamara/rust_xlsxwriter/issues/259) is fixed, measure the filters again; constant memory
