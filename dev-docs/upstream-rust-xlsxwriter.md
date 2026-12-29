@@ -876,6 +876,30 @@ plain cell link to the same destination in F2:
 - xlsxturbo gives the right links and one record on 0.107.0, with its workaround, and on the
   branch without it.
 
+#### Typed results, object links and rich text names (2026-12-29)
+
+Measured at [4c7656e](https://github.com/jmcnamara/rust_xlsxwriter/commit/4c7656e53e250cea07273a72746017145b940134)
+against xlsxturbo 1.20.0 from PyPI (crate 0.107.0).
+
+- **Formula results have a type** ([#256](https://github.com/jmcnamara/rust_xlsxwriter/issues/256), commit ce93934): `set_result_typed` with
+  `FormulaResult::String` keeps `007`, `1e5`, `nan` and `TRUE` as texts, also for a dynamic formula.
+  The branch uses it for every text that does not start with `#`; those stay inferred, because the
+  eight error codes are wanted as errors. An empty text still counts as no result.
+- **Links of objects** (commit fcf7aba, XlsxWriter #1253). In 0.107.0 a textbox link loses its
+  `#anchor`, and images that link to different anchors of one page all get the first link. Both are
+  right at 4c7656e for web and internal links.
+- **A link to a place in another workbook is still wrong**, not filed yet. Read with Excel's
+  `Hyperlinks`, beside a cell link to the same place, which is right in every case:
+
+  | Link | Image, 0.107.0 | Textbox, 0.107.0 | Both at 4c7656e |
+  |---|---|---|---|
+  | absolute path with `#Sheet1!A3` | file name `other.xlsx#Sheet1!A3` | the file, no place | file name `other.xlsx#Sheet1!A3` |
+  | relative path with `#Sheet1!A3` | not read | not read | the file, no place |
+
+  The 0.107.0 column is from the stored target: `%23` for the image, no anchor for the textbox.
+- **Names of a chart from a rich text cell** (commit 4c7656e, XlsxWriter #1254) are in the chart's
+  cache now; 0.107.0 leaves them empty.
+
 ## Outline groups: two crate defects
 
 Measured 2026-12-11; neither changes what Excel shows.
