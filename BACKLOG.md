@@ -60,6 +60,8 @@ numbers refer to jmcnamara/rust_xlsxwriter, and the full account of each is in
   commit: rebase it, replace the pin with the release, run `cargo update`, regenerate
   `THIRD-PARTY-LICENSES.md` and run every gate and the Excel checks again. Keep `src/apply/filters.rs` and the number check for charts, margins and font sizes.
   Measured in `dev-docs/upstream-rust-xlsxwriter.md`, "The check of #249-#254".
+  Take the default column widths of 88, 128 and 136 px as well: the change to `src/look.rs` is
+  in its subsection "Later commits", and it narrows the limit named in `docs/formatting.md`.
 - [ ] When [#260](https://github.com/jmcnamara/rust_xlsxwriter/issues/260) is fixed, remove `reject_long_number` for charts and margins, and measure
   font sizes separately. When [#259](https://github.com/jmcnamara/rust_xlsxwriter/issues/259) is fixed, measure the filters again; constant memory
   still needs our own.

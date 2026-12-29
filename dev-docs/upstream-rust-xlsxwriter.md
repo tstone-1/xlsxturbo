@@ -787,6 +787,68 @@ except one test, which pins `a:pPr` in a label with a font alone.
 Neither gap was part of #252 or #253. Filed on 2026-12-28 as [#259](https://github.com/jmcnamara/rust_xlsxwriter/issues/259) (filters) and
 [#260](https://github.com/jmcnamara/rust_xlsxwriter/issues/260) (chart and margin numbers).
 
+#### Later commits: widths, tiny results, shared pictures (2026-12-29)
+
+Three questions the check of 2026-12-28 left open, measured at
+[5d7713e](https://github.com/jmcnamara/rust_xlsxwriter/commit/5d7713e52247ec5af858d7a65dc313415d4b8401)
+with Excel 16.0 build 20729 at 96 dpi, with plain Rust programs for `main` and the published 0.107.0,
+and with xlsxturbo. No new defect was found. The branch `rust-xlsxwriter-0.108`, moved to that commit
+in a scratch worktree, passed its suite unchanged (4713 passed, 34 skipped).
+
+**Default column widths of 88, 128 and 136 pixels**
+([#257](https://github.com/jmcnamara/rust_xlsxwriter/issues/257), commit 5dc4c04). Excel's width of a text box written
+with 300 pixels, by the default column width handed to `set_default_format`:
+
+| Font | Excel's column | Right width | Other widths |
+|---|---|---|---|
+| Calibri 11 (control) | 64 | 64: 300 | |
+| Calibri 14 | 88 | 88: 300 | 80: 324, 96: 276 |
+| Calibri 20 | 128 | 128: 300 | 120: 316, 136: 284 |
+| Arial 20 | 136 | 136: 300 | 120: 332, 128: 316 |
+| Courier New 20 | 144 | refused | 120: 348, 136: 316 |
+| Georgia 20 | 152 | refused | 120: 364, 136: 332 |
+
+0.107.0 refuses 88, 128 and 136 and gives the same widths for the others. So xlsxturbo writes the
+boxes 324, 316 and 332 pixels wide today, which `docs/formatting.md` names as a limit, and the
+branch does the same until `src/look.rs` changes: `supported_digit` becomes `digit.clamp(6, 15)`, and
+`default_column_px` takes `(8 * digit + 9).next_multiple_of(8)` from 13 up. With that all three are
+300 wide, and Courier New 20 and Georgia 20 improve to 316 and 332. The fallback stays for digits
+below 6 and above 15 pixels. `autofit` numbers were never cut; they were 1 or 2 pixels too wide in
+the three fonts and are now as wide as Excel's own fit. The suite passed with the change (4719
+passed, 34 skipped), and its six new cases include a Calibri 11 control; the five for the other
+fonts fail without it.
+
+**Stored formula results of `5e-324` and `1e-300`.** Written with manual calculation as the result of
+`=1+1`, so that a recalculation would show 2, and read with openpyxl (`data_only=True`) before and
+after Excel saved the file. The plain cells were written by `main`:
+
+| Written | Formula, before | Formula, after | Plain, before | Plain, after |
+|---|---|---|---|---|
+| `5e-324` | 5e-324 | **0** | 5e-324 | **0** |
+| `1e-310` | 1e-310 | **0** | 1e-310 | **0** |
+| `2.2250738585072014e-308` | unchanged | unchanged | unchanged | unchanged |
+| `1e-300` | 1e-300 | 1e-300 | 1e-300 | 1e-300 |
+| `0.25` (control) | 0.25 | 0.25 | 0.25 | 0.25 |
+| `1e300` | 1e300 | 1e300 | 1e300 | 1e300 |
+
+Excel already reads the 0 when it opens the file, and 0.107.0 gives the same formula results. After
+`Calculate`, and in the same workbook with automatic calculation, every formula was 2. So a formula
+result behaves like a plain number: only the denormals are lost, the number check for cells can go
+with 0.108.0, and the check needs no exception for formula results.
+
+**One picture in D2 of two sheets, same alt text, each linked to another cell of one workbook.**
+Read from the parts before and after Excel saved the file, and from Excel's `Hyperlinks`, beside a
+plain cell link to the same destination in F2:
+
+- 0.107.0 and `main` store one image file and one image record, and both sheets use it. Control:
+  with two different alt texts `main` stores two records, 0.107.0 one (#250).
+- Each sheet keeps its own link: `First!B3` on the first, `Second!C7` on the second. On `main`, target
+  and location equal the plain link for a relative and for an absolute file path.
+- 0.107.0 does so for the relative path only. For the absolute one the target is
+  `other.xlsx%23First!B3` instead of `other.xlsx`, which is #251.
+- xlsxturbo gives the right links and one record on 0.107.0, with its workaround, and on the
+  branch without it.
+
 ## Outline groups: two crate defects
 
 Measured 2026-12-11; neither changes what Excel shows.
