@@ -28,6 +28,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ConfigurationError` in 1.20.0, because Excel could not open the file. The limit still applies
   to numbers in charts, page margins and font sizes.
 
+### Fixed
+
+- Pictures, charts and text boxes keep their width in a `default_font` whose digits are 10, 14 or
+  15 pixels wide, such as Calibri 14, Calibri 20 and Arial 20. A text box of 300 pixels came out
+  324, 316 and 332 pixels wide. `autofit` makes columns in these fonts 1 or 2 pixels narrower,
+  as wide as Excel makes them.
+
 ## [1.20.0] - 2026-12-26
 
 ### Added

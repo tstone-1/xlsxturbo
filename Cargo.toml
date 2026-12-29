@@ -85,4 +85,4 @@ codegen-units = 1
 strip = true
 
 [patch.crates-io]
-rust_xlsxwriter = { git = "https://github.com/jmcnamara/rust_xlsxwriter", rev = "a010319a7f7ecf3b9c9297320dba24c919e6dc47" }
+rust_xlsxwriter = { git = "https://github.com/jmcnamara/rust_xlsxwriter", rev = "5d7713e52247ec5af858d7a65dc313415d4b8401" }

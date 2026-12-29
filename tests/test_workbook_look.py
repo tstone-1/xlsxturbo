@@ -190,6 +190,19 @@ class TestDefaultFont:
         assert numbers == ["4", str(12 * 9525), "10", str(10 * 9525)]
 
     @pytest.mark.parametrize(
+        ("name", "size", "column"),
+        [("Calibri", 11, 64), ("Calibri", 14, 88), ("Calibri", 20, 128), ("Arial", 20, 136)],
+    )
+    def test_a_text_box_keeps_its_width(self, tmp_path: Path, name: str, size: int, column: int) -> None:
+        """The default column widths Excel shows, measured with Excel 16.0 on 2026-12-29."""
+        path = tmp_path / "o.xlsx"
+        box: Any = {"text": "box", "width": 300, "height": 150}
+        xlsxturbo.df_to_xlsx(_frame(), path, default_font={"name": name, "size": size}, textboxes={"A1": box})
+        end = _parts(path)["xl/drawings/drawing1.xml"].decode().split("<xdr:to>")[1]
+        column_and_offset = [int(n) for n in re.findall(r">([0-9]+)</xdr:", end)[:2]]
+        assert column_and_offset == [300 // column, 300 % column * 9525]
+
+    @pytest.mark.parametrize(
         ("value", "error", "message"),
         [
             ({}, xlsxturbo.ConfigurationError, "needs 'name', 'size' or both"),
@@ -287,6 +300,8 @@ class TestAutofit:
             ({"name": "Courier New", "size": 10}, 8, 7),
             ({"size": 9}, 6, 7),
             ({"name": "Arial", "size": 14}, 11, 9),
+            ({"size": 14}, 10, 9),
+            ({"size": 20}, 14, 11),
         ],
     )
     def test_numbers_fit_in_the_default_font(self, tmp_path: Path, font: Any, digit: int, margin: int) -> None:

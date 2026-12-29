@@ -258,21 +258,16 @@ fn font_metrics(name: &str, size: f64) -> (u32, u32) {
 }
 
 /// The nearest digit width the writer takes. It has no default column width
-/// for a digit of 10 pixels (Calibri 14), nor for one below 6 or above 13.
+/// for a digit below 6 pixels or above 15 (Courier New 20).
 fn supported_digit(digit: u32) -> u32 {
-    match digit {
-        0..=6 => 6,
-        10 => 9,
-        7..=12 => digit,
-        _ => 13,
-    }
+    digit.clamp(6, 15)
 }
 
 /// Excel's default column width for a supported digit width: eight digits and
 /// the margin, rounded up to a multiple of eight.
 fn default_column_px(digit: u32) -> u32 {
     match digit {
-        13 => 120,
+        13.. => (8 * digit + 9).next_multiple_of(8),
         9..=12 => (8 * digit + 7).next_multiple_of(8),
         _ => (8 * digit + 5).next_multiple_of(8),
     }
@@ -337,15 +332,18 @@ mod tests {
             (7, 64),
             (8, 72),
             (9, 80),
+            (10, 88),
             (11, 96),
             (12, 104),
             (13, 120),
+            (14, 128),
+            (15, 136),
         ];
         for (digit, px) in excel {
             assert_eq!(supported_digit(digit), digit);
             assert_eq!(default_column_px(digit), px);
         }
-        assert_eq!([5, 10, 14, 17].map(supported_digit), [6, 9, 13, 13]);
+        assert_eq!([0, 5, 16, 17].map(supported_digit), [6, 6, 15, 15]);
     }
 
     #[test]

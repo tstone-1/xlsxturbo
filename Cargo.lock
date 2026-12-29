@@ -587,7 +587,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 [[package]]
 name = "rust_xlsxwriter"
 version = "0.107.0"
-source = "git+https://github.com/jmcnamara/rust_xlsxwriter?rev=a010319a7f7ecf3b9c9297320dba24c919e6dc47#a010319a7f7ecf3b9c9297320dba24c919e6dc47"
+source = "git+https://github.com/jmcnamara/rust_xlsxwriter?rev=5d7713e52247ec5af858d7a65dc313415d4b8401#5d7713e52247ec5af858d7a65dc313415d4b8401"
 dependencies = [
  "tempfile",
  "zip",

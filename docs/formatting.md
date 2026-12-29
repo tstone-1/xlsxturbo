@@ -39,7 +39,8 @@ cells. With `theme`, a `name` replaces the font and the theme's colours stay.
   Georgia, Segoe UI, Tahoma, Times New Roman and Verdana. In another font they can come out
   slightly distorted, and a `row_heights` value equal to the estimated default height is not stored.
 - The same happens where the writer does not support the default column width: in fonts whose
-  digits are 10 pixels wide, such as Calibri 14, in many fonts from 18 points and below 8 points.
+  digits are wider than 15 pixels, such as Courier New 20 and most fonts above 22 points, or
+  narrower than 6, such as most fonts below 8 points.
 
 ## Header Styling
 
