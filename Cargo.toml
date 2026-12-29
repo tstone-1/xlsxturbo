@@ -49,8 +49,9 @@ required-features = ["cli"]
 # returns an error instead of panicking when a constant-memory row cannot be
 # written to its temporary file (`tests/test_temp_flush.py`), accepts a
 # collapsed group on the last row and marks only its summary row (#244), and
-# keeps the scale of a bar chart's secondary value axis (#245).
-rust_xlsxwriter = { version = "0.107.0", features = ["constant_memory"] }
+# keeps the scale of a bar chart's secondary value axis (#245). It also adds the
+# `streaming` feature (#246), which `src/stream.rs` is built on.
+rust_xlsxwriter = { version = "0.107.0", features = ["constant_memory", "streaming"] }
 csv = "1.4"
 clap = { version = "4.6", features = ["derive"], optional = true }
 pyo3 = { version = "0.30", features = ["abi3-py311"] }

@@ -50,7 +50,7 @@ xlsxturbo.dfs_to_xlsx(
 ```
 
 `as_sheet_options()` drops the options a per-sheet dict does not accept:
-`constant_memory`, `defined_names`, `compression_level`, `properties`, `read_only_recommended`,
+`constant_memory`, `streaming`, `defined_names`, `compression_level`, `properties`, `read_only_recommended`,
 `calculation_mode`, `tab_ratio`, `chartsheets`, `theme` and `default_font`, all of which apply to the workbook as a whole.
 Everything else passes through.
 

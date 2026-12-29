@@ -13,6 +13,44 @@ Moved verbatim from `AGENTS.md` on 2026-11-15, which keeps one index line per se
 - Prefer honest, reproducible results over flattering headline numbers, including when a fairer method reduces the reported speedup.
 - Generate measured documentation claims (benchmark results, variance, counts, and similar values) from their source script when practical; avoid hand-maintained factoids that silently become stale.
 
+### Streaming against the other modes
+
+2026-12-29, AMD Ryzen 9 (32 threads), Windows 11, Python 3.14.10, release build of the commit that
+added `streaming`. 200,000 rows x 8 columns (2 integer, 2 float, 3 text, 1 boolean), a 10 MB
+workbook, one process per run, five rotated rounds, CPU use before each run below 10 %. Medians;
+memory is the growth of the peak working set during the call.
+
+| Mode | polars, s | pandas, s | First byte (object), s | Temporary disk, MB | Peak memory, MB (polars / pandas) |
+|---|---:|---:|---:|---:|---:|
+| normal, path | 0.99 | 1.08 | | 10 | 259 / 259 |
+| normal, object | 1.00 | 1.06 | 0.99 / 1.06 | 0 | 271 / 272 |
+| `constant_memory`, path | 0.85 | 1.00 | | 81 | 40 / 63 |
+| `constant_memory`, object | 0.84 | 0.98 | 0.84 / 0.98 | 71 | 40 / 63 |
+| `streaming`, path | 0.71 | 0.85 | | 10 | 40 / 63 |
+| `streaming`, object | 0.71 | 0.84 | 0.02 / 0.05 | 0 | 40 / 63 |
+
+The 10 MB of a path are the workbook itself, beside the target. **Streaming saves no peak memory**,
+also not with 1,000,000 rows into an object (226 MB in both modes, 49 MB workbook, 360 MB against
+0 MB of temporary disk): the peak is reached while the rows are read, before the archive exists.
+
+**Threads.** Four exports in four threads as a share of the serial time, 50,000 rows x 8 columns,
+seven rotated rounds: normal 0.51 (polars) and 0.57 (pandas), `constant_memory` 0.66 and 0.67,
+`streaming` 0.37 and 0.39. The rows are read in batches with the GIL and written without it. With
+the GIL held for the writing as well the ratio was 1.09 and 1.02.
+
+**Batch size**, same frames, on a build that takes it from the environment (cells per batch, ratio
+polars / pandas): 8 gives 1.23 / 1.83, 512 0.32 / 0.35, 4,096 0.30 / 0.30, 16,384 0.27 / 0.30,
+32,768 0.26 / 0.29, 65,536 0.28 / 0.29, 131,072 0.31 / 0.33, 4,000,000 0.40 / 0.45. The serial time
+does not change. The machine did other work during this run; the order of the sizes was the same in
+both runs that compared them.
+
+**A busy Python thread is the bad case.** Taking the GIL back from a thread that computes all the
+time costs several milliseconds, once per batch and once per `write()`. One export of 50,000 rows x
+8 columns beside such a thread took 0.42 s with `constant_memory`, 0.94 s streamed in batches of
+32,768 cells and 2.06 s in batches of 4,096. Hence the largest batch that costs the parallel case
+nothing (65,536 cells) and blocks of 256 KB for `write()` instead of 64 KB. With both, on an idle machine:
+0.55 s streamed, 0.25 s with `constant_memory`.
+
 ### Cell type tracking for table totals
 
 Keep the shared cell writer. In the two five-million-cell workloads the median

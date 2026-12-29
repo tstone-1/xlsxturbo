@@ -76,7 +76,7 @@ Read [dev-docs/adding-a-feature.md](dev-docs/adding-a-feature.md) in full before
 
 ## Upstream defects belong upstream — file them
 
-- *When rust_xlsxwriter is what is wrong, file it at jmcnamara/rust_xlsxwriter alongside the local workaround* -- #185 and #186 were each fixed within a day of filing. Full text: [dev-docs/upstream-rust-xlsxwriter.md](dev-docs/upstream-rust-xlsxwriter.md#upstream-defects-belong-upstream--file-them).
+- *When rust_xlsxwriter is what is wrong, file it at jmcnamara/rust_xlsxwriter alongside the local workaround* -- #185 and #186 were each fixed within a day of filing. [Full text](dev-docs/upstream-rust-xlsxwriter.md#upstream-defects-belong-upstream--file-them).
 - *A report lands with a reproducer that needs no Excel, controls in the same program, and only what was measured* -- review the draft against what you actually ran.
 - *Pin an unreachable upstream defect in a test that fails when it is fixed* -- delete that test together with the workaround.
 - *A performance report upstream needs a real-world case first* -- #227 had none. File a speed-up only for a path somebody actually hits.
@@ -84,21 +84,22 @@ Read [dev-docs/adding-a-feature.md](dev-docs/adding-a-feature.md) in full before
 - *Have a draft audited independently before posting it* -- stated 2026-12-06; the audit of #232-#235 changed all four drafts. Verify each audit finding yourself before it goes into the text.
 - *rust_xlsxwriter 0.106.0* -- set the outline summary side in `start_sheet` before grouping or a streamed row loses its marker. [Upgrade and Excel checks (passwords, axes, panes, totals, F2 edits)](dev-docs/upstream-rust-xlsxwriter.md#rust_xlsxwriter-01060).
 - *rust_xlsxwriter 0.107.0* -- a collapsed column group ending on XFD stays refused because Excel cannot show it again; bar charts take `x2_axis`/`y2_axis` except with `combine`. [Upgrade checks](dev-docs/upstream-rust-xlsxwriter.md#rust_xlsxwriter-01070), [outline defects](dev-docs/upstream-rust-xlsxwriter.md#outline-groups-two-crate-defects), [in-cell images](dev-docs/upstream-rust-xlsxwriter.md#in-cell-images-crate-findings), [filter rows: decide them ourselves](dev-docs/upstream-rust-xlsxwriter.md#filter-conditions-the-crate-hides-other-rows-than-excel), [numbers of 255 digits](dev-docs/upstream-rust-xlsxwriter.md#numbers-with-about-255-digits-excel-does-not-open-the-file).
+- *Streaming mode* -- what has to be set before the first row: [crate behaviour](dev-docs/upstream-rust-xlsxwriter.md#streaming-mode), [measurements and batch size](dev-docs/benchmarks.md#streaming-against-the-other-modes).
 - *0.108.0 fixes #252 and #253 only in part* -- [what to keep](dev-docs/upstream-rust-xlsxwriter.md#the-check-of-249-254-against-main-2026-12-28).
 - *Excel refuses an array constant anywhere in a validation or conditional format formula* -- `types::has_array_constant` refuses it. [Excel checks](dev-docs/upstream-rust-xlsxwriter.md#the-check-of-232-239-against-main-2026-12-08).
 - *Closed by rust_xlsxwriter 0.103.0: #216, #217 and the unquoted `TRUE`/`FALSE` sheet name* -- `tests/test_attribute_escaping.py` and `tests/test_table_headers.py` pin the escaped output; `unwritable_table_header` keeps only the 255-unit length rule, for its clearer message.
 - *Filed as #221, fixed in 0.103.0: a failed `Workbook::save(path)` leaves a 0-byte file and replaces an existing workbook* -- xlsxturbo saves through `save_to_writer()` into a temporary file and renames it; keep that path.
 - *Pivot tables* -- read the [field, placement and save-time checks](dev-docs/upstream-rust-xlsxwriter.md#pivot-table-preflight) before changing `src/apply/pivot.rs`.
 
-- *`table_options` refuses what the crate's tables half-write or write unescaped* -- a label beside a function, totals without `total_row`, an operator `@` in a custom total formula, `_xHHHH_` in alt text, a cell write into the total row; the total row counts in every extent check, and a sum, average, max or min total takes its column's format through `set_cell_format`. Full text: [dev-docs/upstream-rust-xlsxwriter.md](dev-docs/upstream-rust-xlsxwriter.md).
+- *`table_options` refuses what the crate's tables half-write or write unescaped* -- a label beside a function, totals without `total_row`, an operator `@` in a custom total formula, `_xHHHH_` in alt text, a cell write into the total row; the total row counts in every extent check, and a sum, average, max or min total takes its column's format through `set_cell_format`. [Full text](dev-docs/upstream-rust-xlsxwriter.md).
 
-- *`sheet_view`'s sheet state rules exist because the crate fixes or ignores conflicts silently* -- `set_first_tab` unhides a hidden sheet (#238), a hidden first sheet is unhidden at save, two active sheets stay selected; refused in `workbook::reject_sheet_state_conflicts`. The last two are not filed. Full text: [dev-docs/upstream-rust-xlsxwriter.md](dev-docs/upstream-rust-xlsxwriter.md).
+- *`sheet_view`'s sheet state rules exist because the crate fixes or ignores conflicts silently* -- `set_first_tab` unhides a hidden sheet (#238), a hidden first sheet is unhidden at save, two active sheets stay selected; refused in `workbook::reject_sheet_state_conflicts`. The last two are not filed. [Full text](dev-docs/upstream-rust-xlsxwriter.md).
 
 - *Chart names and combined scatter charts* -- test debug and release builds and inspect the saved formulas. Excel accepts incorrect references. [Details](dev-docs/upstream-rust-xlsxwriter.md#chart-titles-and-combined-scatter-charts).
 
 ## Name validation is ours now — upstream has drawn its line
 
-Full text: [dev-docs/upstream-rust-xlsxwriter.md](dev-docs/upstream-rust-xlsxwriter.md#name-validation-is-ours-now--upstream-has-drawn-its-line). Read it before touching `reject_reference_shaped_name`, `sanitize_table_name`, `claimed_table_name` or a rust_xlsxwriter bump.
+[Full text](dev-docs/upstream-rust-xlsxwriter.md#name-validation-is-ours-now--upstream-has-drawn-its-line). Read it before touching `reject_reference_shaped_name`, `sanitize_table_name`, `claimed_table_name` or a rust_xlsxwriter bump.
 
 - *The crate's name checks are a foot-gun guard, not a specification* -- the two screens here are the layer xlsxturbo owns, not temporary workarounds.
 - *Rename what nobody points at, refuse what somebody might* -- `reject_reference_shaped_name` refuses defined names; `sanitize_table_name` rewrites table names.
@@ -121,8 +122,8 @@ Full text: [dev-docs/upstream-rust-xlsxwriter.md](dev-docs/upstream-rust-xlsxwri
 
 ## Zip compression level
 
-- *Zip compression level — measured before exposing it* -- exposed as `compression_level` in 1.12.0; the crate only warns on stderr for a level outside 1-9, so we validate it. Level 1 cut `df_to_xlsx` by 28%. Full text: [dev-docs/upstream-rust-xlsxwriter.md](dev-docs/upstream-rust-xlsxwriter.md#zip-compression-level--measured-before-exposing-it).
-- *Custom ribbon UI (`add_custom_ui()`, rust_xlsxwriter 0.104.0) is not exposed* -- ribbon buttons call VBA, and xlsxturbo writes no macros. Full text: [dev-docs/upstream-rust-xlsxwriter.md](dev-docs/upstream-rust-xlsxwriter.md#custom-ribbon-ui-is-not-exposed--xlsxturbo-writes-no-macros).
+- *Zip compression level — measured before exposing it* -- exposed as `compression_level` in 1.12.0; the crate only warns on stderr for a level outside 1-9, so we validate it. Level 1 cut `df_to_xlsx` by 28%. [Full text](dev-docs/upstream-rust-xlsxwriter.md#zip-compression-level--measured-before-exposing-it).
+- *Custom ribbon UI (`add_custom_ui()`, rust_xlsxwriter 0.104.0) is not exposed* -- ribbon buttons call VBA, and xlsxturbo writes no macros. [Full text](dev-docs/upstream-rust-xlsxwriter.md#custom-ribbon-ui-is-not-exposed--xlsxturbo-writes-no-macros).
 
 ## The bundled license notice
 

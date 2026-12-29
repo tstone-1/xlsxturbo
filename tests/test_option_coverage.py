@@ -128,6 +128,18 @@ def _check_startrow(path: str, _factory: PathFactory) -> None:
     assert [ws["A1"].value, ws["A2"].value, ws["A3"].value, ws["A4"].value] == [None, None, "Name", "Alice"]
 
 
+def _check_streaming(path: str, factory: PathFactory) -> None:
+    """streaming=True must refuse what it cannot apply, and write the frame otherwise."""
+    with pytest.raises(xlsxturbo.ConfigurationError, match="streaming=True cannot apply these options: table_style"):
+        xlsxturbo.df_to_xlsx(_base_df(), path, streaming=True, table_style="Medium9")
+    xlsxturbo.df_to_xlsx(_base_df(), path, streaming=True)
+    normal = factory()
+    xlsxturbo.df_to_xlsx(_base_df(), normal)
+    rows = [list(active_ws(load_workbook(p)).values) for p in (path, normal)]
+    assert rows[0] == rows[1]
+    assert len(rows[0]) > 1
+
+
 def _check_constant_memory(path: str, _factory: PathFactory) -> None:
     """constant_memory=True must emit a RuntimeWarning naming a skipped feature, and skip it."""
     with pytest.warns(RuntimeWarning, match="constant_memory=True disables these features"):
@@ -443,6 +455,7 @@ COVERAGE: dict[str, Callable[[str, PathFactory], None]] = {
     "tab_color": _check_tab_color,
     "compression_level": _check_compression_level,
     "constant_memory": _check_constant_memory,
+    "streaming": _check_streaming,
     "column_widths": _check_column_widths,
     "row_heights": _check_row_heights,
     "header_format": _check_header_format,

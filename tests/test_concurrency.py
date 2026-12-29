@@ -241,6 +241,7 @@ class TestConcurrentWrites:
 
 
 ENTRY_POINTS = ("df_to_xlsx", "dfs_to_xlsx", "csv_to_xlsx")
+STREAMING = "df_to_xlsx streaming"
 MAX_RATIO = 0.80
 
 
@@ -256,6 +257,11 @@ def _export_case(tmp_path: Path, entry_point: str, rows: int = ROWS) -> tuple[in
 
         def export(name: str) -> None:
             xlsxturbo.dfs_to_xlsx([(frame, "one"), (frame, "two")], str(tmp_path / name))
+    elif entry_point == STREAMING:
+        total = 12
+
+        def export(name: str) -> None:
+            xlsxturbo.df_to_xlsx(frame, str(tmp_path / name), sheet_name="S", streaming=True)
     else:
         total = 12
         source = tmp_path / "source.csv"
@@ -384,13 +390,15 @@ class TestSaveReleasesTheGil:
     passed the same assertion on 4-core runners, which is what pins the cause to the
     build rather than to the core count.
 
-    There are two detach sites, and each needs its own case. `df_to_xlsx` and
+    There are three detach sites, and each needs its own case. `df_to_xlsx` and
     `dfs_to_xlsx` both end in `finish_workbook` in `src/convert.rs`, which
     detaches for the archive write; both are measured, because the two calls reach
     that function by different routes. `csv_to_xlsx` detaches separately, in
     `src/lib.rs`, around its whole conversion. The `csv_to_xlsx` case was added
     after a review removed that wrapper and the whole suite stayed green: the two
-    DataFrame cases cannot see it, since they never pass through it.
+    DataFrame cases cannot see it, since they never pass through it. With
+    `streaming=True` the compression happens while the rows are written, which
+    `RowBatch::write` in `src/convert.rs` does detached.
 
     The two legs are **interleaved** -- serial, parallel, serial, parallel,
     serial, parallel -- rather than run as two blocks, and best-of is taken per
@@ -437,7 +445,7 @@ class TestSaveReleasesTheGil:
                 samples[leg].append(_Sample(elapsed, cpu))
         return samples["s"], samples["p"]
 
-    @pytest.mark.parametrize("entry_point", ENTRY_POINTS)
+    @pytest.mark.parametrize("entry_point", [*ENTRY_POINTS, STREAMING])
     def test_four_threads_beat_one_by_a_wide_margin(
         self,
         tmp_path: Path,

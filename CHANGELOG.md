@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `streaming=True` for `df_to_xlsx` and `dfs_to_xlsx` sends the rows to the output while the
+  frame is read. It needs no temporary disk space for the rows, a file-like output gets its first
+  bytes at once instead of at the end, and exports in several threads run side by side. In a
+  measurement with 200,000 rows it took about 15 % less time than `constant_memory`, with the same
+  peak memory. Options that need a second pass over the rows, the ones `constant_memory` skips
+  with a warning, raise `ConfigurationError`. A failed export to a path keeps the old file. **A
+  failed export to a file-like output leaves an incomplete workbook in it**: see
+  [When a streamed export fails](https://tstone-1.github.io/xlsxturbo/constant-memory/#when-a-streamed-export-fails).
+
 ## [1.20.0] - 2026-12-26
 
 ### Added

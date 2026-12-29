@@ -16,6 +16,7 @@ mod errors;
 mod extract;
 mod look;
 mod parse;
+mod stream;
 mod types;
 mod workbook;
 mod write;
@@ -41,6 +42,7 @@ use extract::{
     extract_validations,
 };
 use look::WorkbookLook;
+use stream::{stream_workbook, write_to_object, StreamTarget, StreamedFrame, StreamedSheet};
 use types::pytype_name;
 use types::ExtractedOptions;
 use types::WriteConfig;
@@ -53,7 +55,6 @@ use workbook::{
 
 use indexmap::IndexMap;
 use pyo3::prelude::*;
-use pyo3::types::PyBytes;
 use std::collections::{BTreeMap, HashMap};
 
 fn path_arg_to_string(value: &Bound<'_, PyAny>, param_name: &str) -> PyResult<String> {
@@ -126,61 +127,19 @@ impl<'py> OutputArg<'py> {
     }
 
     /// Hand a finished in-memory archive to the writer. Nothing to do for a path.
-    ///
-    /// The object is written to and left open at its new position: it belongs to
-    /// the caller, who may be about to `seek(0)` or `getvalue()` it. A `write()`
-    /// that returns a count shorter than it was given -- allowed for raw,
-    /// unbuffered streams -- is called again with the rest. One that returns
-    /// `None` means would-block for RawIOBase, but acceptance for Django's
-    /// `HttpResponse.write` and similar response bodies. An exception raised
-    /// by `write()` propagates unchanged.
     fn deliver(&self, buffer: &[u8]) -> PyResult<()> {
-        let Self::Writer(writer) = self else {
-            return Ok(());
-        };
-        let mut offset = 0;
-        let mut chunk_size = buffer.len();
-        while offset < buffer.len() {
-            let offered = chunk_size.min(buffer.len() - offset);
-            let chunk = PyBytes::new(writer.py(), &buffer[offset..offset + offered]);
-            let returned = writer.call_method1("write", (chunk,))?;
-            let written = if returned.is_none() {
-                let raw_io = writer.py().import("io")?.getattr("RawIOBase")?;
-                if writer.is_instance(&raw_io)? {
-                    return Err(errors::file(errors::FileFailure {
-                        message: format!(
-                            "Failed to write workbook to {}: write() would block with {} bytes remaining",
-                            pytype_name(writer),
-                            buffer.len() - offset
-                        ),
-                        errno: Some(writer.py().import("errno")?.getattr("EAGAIN")?.extract()?),
-                    }));
-                }
-                offered
-            } else {
-                returned.extract::<usize>()?
-            };
-            if written == 0 {
-                return Err(errors::file(errors::FileFailure {
-                    message: format!(
-                        "Failed to write workbook to {}: write() accepted 0 of the remaining {} bytes",
-                        pytype_name(writer),
-                        buffer.len() - offset
-                    ),
-                    errno: None,
-                }));
-            }
-            let accepted = written.min(offered);
-            offset += accepted;
-            // Retry at the observed capacity. Grow again after a full write
-            // so temporary backpressure doesn't cap every subsequent call.
-            chunk_size = if accepted == offered {
-                offered.saturating_mul(2)
-            } else {
-                accepted
-            };
+        match self {
+            Self::Writer(writer) => write_to_object(writer, buffer),
+            Self::Path(_) => Ok(()),
         }
-        Ok(())
+    }
+
+    /// The same target for a streamed export, which writes to it row by row.
+    fn stream(&self) -> StreamTarget<'_, 'py> {
+        match self {
+            Self::Path(path) => StreamTarget::Path(path),
+            Self::Writer(writer) => StreamTarget::Object(writer),
+        }
     }
 }
 
@@ -356,6 +315,42 @@ fn require_supported_dataframe(df: &Bound<'_, PyAny>, sheet: Option<&str>) -> Py
             None => e,
         })
     })
+}
+
+/// The two options that keep no rows, which exclude each other.
+#[derive(Clone, Copy)]
+struct RowMode {
+    constant_memory: bool,
+    streaming: bool,
+}
+
+impl RowMode {
+    fn from_kwargs(constant_memory: bool, streaming: bool) -> PyResult<Self> {
+        if constant_memory && streaming {
+            return Err(errors::configuration(
+                "streaming=True and constant_memory=True are two ways to write rows without \
+                 keeping them: constant_memory stages them in a temporary file, streaming sends \
+                 them straight to the output. Set one of them",
+            ));
+        }
+        Ok(RowMode {
+            constant_memory,
+            streaming,
+        })
+    }
+
+    /// Whether a row is gone once the next one starts.
+    fn keeps_no_rows(self) -> bool {
+        self.constant_memory || self.streaming
+    }
+
+    fn name(self) -> &'static str {
+        if self.streaming {
+            "streaming"
+        } else {
+            "constant_memory"
+        }
+    }
 }
 
 struct RawOptions<'a, 'py> {
@@ -566,7 +561,7 @@ impl SheetEntry<'_> {
         &'a self,
         look: &'a WorkbookLook,
         row_heights: Option<&'a HashMap<u32, f64>>,
-        constant_memory: bool,
+        mode: RowMode,
     ) -> WriteConfig<'a> {
         WriteConfig {
             look,
@@ -579,7 +574,8 @@ impl SheetEntry<'_> {
             startrow: self.startrow,
             table_name: self.table_name.as_deref(),
             row_heights,
-            constant_memory,
+            constant_memory: mode.keeps_no_rows(),
+            streaming: mode.streaming,
             table_options_from_keyword: self.config.table_options.is_none(),
             formula_columns_from_keyword: self.config.formula_columns.is_none(),
         }
@@ -622,14 +618,15 @@ fn reject_whole_sheet_options(
 
 /// Check the layout of every sheet that holds more than one frame, before a
 /// cell is written: the frames may not overlap, at most one may carry the
-/// plain-range autofilter, and under `constant_memory` they are listed from top
-/// to bottom.
+/// plain-range autofilter, and under `constant_memory` or `streaming` they are
+/// listed from top to bottom.
 fn check_frame_layout(
     entries: &[SheetEntry<'_>],
     sheet_members: &[Vec<usize>],
     opts: &ExtractedOptions,
-    constant_memory: bool,
+    mode: RowMode,
 ) -> PyResult<()> {
+    let constant_memory = mode.keeps_no_rows();
     for members in sheet_members.iter().filter(|members| members.len() >= 2) {
         let lead = &entries[members[0]];
         let filtered: Vec<usize> = members
@@ -673,7 +670,8 @@ fn check_frame_layout(
         }
         reject_overlapping_frames(&lead.name, &spans).map_err(errors::frame_overlap)?;
         if constant_memory {
-            reject_frames_out_of_order(&lead.name, &spans).map_err(errors::configuration)?;
+            reject_frames_out_of_order(&lead.name, &spans, mode.name())
+                .map_err(errors::configuration)?;
         }
     }
     Ok(())
@@ -826,6 +824,12 @@ fn csv_to_xlsx(
 ///                      Plain column_widths, header_format, header_formats, column_formats, pivot_tables,
 ///                      page_setup, sheet_view, protection, freeze_panes, autofilter, filters, tab_color and
 ///                      every option of the whole workbook, such as properties, remain supported.
+///     streaming: Send every row to output_path as it is written (default: False).
+///                Needs no temporary worksheet file and no finished file in memory, and a
+///                file-like object gets its first bytes at once. Refuses with a
+///                ConfigurationError the options that constant_memory skips, and
+///                constant_memory itself. A failed export keeps the old file at a path, but
+///                leaves an incomplete file in a file-like object.
 ///     column_formats: Dict mapping column name patterns to format dicts (default: None)
 ///                     Supports wildcards: "prefix*", "*suffix", "*contains*", or exact match.
 ///                     Format options: bg_color, font_color, num_format, bold, italic, underline, border.
@@ -1148,6 +1152,7 @@ fn csv_to_xlsx(
     chartsheets = None,
     theme = None,
     default_font = None,
+    streaming = false,
 ))]
 #[allow(clippy::too_many_arguments)]
 fn df_to_xlsx<'py>(
@@ -1201,8 +1206,11 @@ fn df_to_xlsx<'py>(
     chartsheets: Option<&Bound<'py, PyAny>>,
     theme: Option<&Bound<'py, PyAny>>,
     default_font: Option<&Bound<'py, PyAny>>,
+    streaming: bool,
 ) -> PyResult<(u32, u16)> {
     let output = OutputArg::from_py(output_path)?;
+    let mode = RowMode::from_kwargs(constant_memory, streaming)?;
+    let constant_memory = mode.keeps_no_rows();
     require_supported_dataframe(df, None)?;
     let compression_level = extract_compression_level_kwarg(compression_level)?;
     let calculation_mode = extract_calculation_mode_kwarg(calculation_mode)?;
@@ -1319,9 +1327,35 @@ fn df_to_xlsx<'py>(
         table_name: table_name.as_deref(),
         row_heights: row_heights.as_ref(),
         constant_memory,
+        streaming,
         table_options_from_keyword: false,
         formula_columns_from_keyword: false,
     };
+    let workbook_options = WorkbookOptions {
+        defined_names: defined_names.as_ref(),
+        compression_level,
+        properties: properties.as_ref(),
+        read_only_recommended,
+        calculation_mode,
+        tab_ratio,
+        chartsheets: chartsheets.as_ref(),
+    };
+
+    if streaming {
+        let effective = opts.as_effective();
+        let sheet = StreamedSheet {
+            name: sheet_name,
+            frames: vec![StreamedFrame {
+                entry: 0,
+                label: None,
+                df,
+                config,
+                opts: &effective,
+            }],
+        };
+        let written = stream_workbook(py, &look, &[sheet], workbook_options, &output.stream())?;
+        return Ok((written[0].rows, written[0].total_cols));
+    }
 
     let mut buffer = Vec::new();
     let result = convert_dataframe_to_xlsx(
@@ -1331,15 +1365,7 @@ fn df_to_xlsx<'py>(
         sheet_name,
         &config,
         &opts,
-        WorkbookOptions {
-            defined_names: defined_names.as_ref(),
-            compression_level,
-            properties: properties.as_ref(),
-            read_only_recommended,
-            calculation_mode,
-            tab_ratio,
-            chartsheets: chartsheets.as_ref(),
-        },
+        workbook_options,
     )?;
     output.deliver(&buffer)?;
     Ok(result)
@@ -1419,6 +1445,12 @@ fn version() -> &'static str {
 ///                      Plain column_widths, header_format, header_formats, column_formats, pivot_tables,
 ///                      page_setup, sheet_view, protection, freeze_panes, autofilter, filters, tab_color and
 ///                      every option of the whole workbook, such as properties, remain supported.
+///     streaming: Send every row to output_path as it is written (default: False).
+///                Needs no temporary worksheet file and no finished file in memory, and a
+///                file-like object gets its first bytes at once. Refuses with a
+///                ConfigurationError the options that constant_memory skips, and
+///                constant_memory itself. A failed export keeps the old file at a path, but
+///                leaves an incomplete file in a file-like object.
 ///     column_formats: Dict mapping column name patterns to format dicts (default: None)
 ///                     Supports wildcards: "prefix*", "*suffix", "*contains*", or exact match.
 ///                     Format options: bg_color, font_color, num_format, bold, italic, underline, border.
@@ -1722,6 +1754,7 @@ fn version() -> &'static str {
     chartsheets = None,
     theme = None,
     default_font = None,
+    streaming = false,
 ))]
 #[allow(clippy::too_many_arguments)]
 fn dfs_to_xlsx<'py>(
@@ -1774,6 +1807,7 @@ fn dfs_to_xlsx<'py>(
     chartsheets: Option<&Bound<'py, PyAny>>,
     theme: Option<&Bound<'py, PyAny>>,
     default_font: Option<&Bound<'py, PyAny>>,
+    streaming: bool,
 ) -> PyResult<Vec<(u32, u16)>> {
     let output = OutputArg::from_py(output_path)?;
     if sheets.is_empty() {
@@ -1781,6 +1815,8 @@ fn dfs_to_xlsx<'py>(
             "dfs_to_xlsx requires at least one sheet, got an empty list",
         ));
     }
+    let mode = RowMode::from_kwargs(constant_memory, streaming)?;
+    let constant_memory = mode.keeps_no_rows();
     let row_heights = extract_row_heights_kwarg(row_heights)?;
     let startrow = extract_startrow_kwarg(startrow)?;
     let freeze_panes = extract_freeze_panes_kwarg(freeze_panes)?;
@@ -1941,7 +1977,7 @@ fn dfs_to_xlsx<'py>(
         }
     }
 
-    check_frame_layout(&entries, &sheet_members, &opts, constant_memory)?;
+    check_frame_layout(&entries, &sheet_members, &opts, mode)?;
 
     // Merge per-sheet complex options with global defaults (references, no
     // cloning needed). A second or later frame on a sheet keeps the frame-bound
@@ -2050,8 +2086,42 @@ fn dfs_to_xlsx<'py>(
     let write_config = |index: usize| {
         let entry = &entries[index];
         let sheet_row_heights = entry.config.row_heights.as_ref().or(row_heights.as_ref());
-        entry.write_config(&look, sheet_row_heights, constant_memory)
+        entry.write_config(&look, sheet_row_heights, mode)
     };
+    let workbook_options = WorkbookOptions {
+        defined_names: defined_names.as_ref(),
+        compression_level,
+        properties: properties.as_ref(),
+        read_only_recommended,
+        calculation_mode,
+        tab_ratio,
+        chartsheets: chartsheets.as_ref(),
+    };
+
+    if streaming {
+        // Sheet by sheet: a streamed sheet is finished when the next one
+        // starts, so entries that alternate between sheets are brought together.
+        let sheets: Vec<StreamedSheet<'_, '_>> = sheet_members
+            .iter()
+            .enumerate()
+            .filter(|(_, members)| !members.is_empty())
+            .map(|(first, members)| StreamedSheet {
+                name: &entries[first].name,
+                frames: members
+                    .iter()
+                    .map(|&index| StreamedFrame {
+                        entry: index,
+                        label: Some(&entries[index].name),
+                        df: &entries[index].df,
+                        config: write_config(index),
+                        opts: &effective[index],
+                    })
+                    .collect(),
+            })
+            .collect();
+        let written = stream_workbook(py, &look, &sheets, workbook_options, &output.stream())?;
+        return Ok(written.iter().map(|f| (f.rows, f.total_cols)).collect());
+    }
 
     // Second pass: write the frames in list order, and finish a sheet as soon
     // as its last frame is on it.
@@ -2153,15 +2223,7 @@ fn dfs_to_xlsx<'py>(
     finish_workbook(
         py,
         &mut workbook,
-        WorkbookOptions {
-            defined_names: defined_names.as_ref(),
-            compression_level,
-            properties: properties.as_ref(),
-            read_only_recommended,
-            calculation_mode,
-            tab_ratio,
-            chartsheets: chartsheets.as_ref(),
-        },
+        workbook_options,
         output.destination(&mut buffer),
     )?;
     output.deliver(&buffer)?;

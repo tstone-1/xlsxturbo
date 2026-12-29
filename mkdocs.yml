@@ -82,7 +82,7 @@ nav:
       - Document properties: document-properties.md
       - Sheet protection: protection.md
       - CSV conversion: csv-conversion.md
-      - Constant memory mode: constant-memory.md
+      - Constant memory and streaming: constant-memory.md
       - Reusable option bundles: export-options.md
   - Reference:
       - API reference: api-reference.md

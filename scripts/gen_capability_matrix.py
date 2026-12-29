@@ -6,8 +6,8 @@ script derives the table instead:
 
 * `SHEET_OPTION_NAMES` (`src/extract.rs`) -- options overridable per sheet.
 * `define_options!` (`src/types.rs`) -- the "complex" feature options.
-* `CONSTANT_MEMORY_SAFE_OPTIONS` and `warn_constant_memory_skips`
-  (`src/convert.rs`) -- what survives `constant_memory=True`.
+* `CONSTANT_MEMORY_SAFE_OPTIONS` and `constant_memory_skips`
+  (`src/convert.rs`) -- what survives `constant_memory=True` and `streaming=True`.
 * The `#[pyo3(signature = ...)]` blocks (`src/lib.rs`) -- what each entry point
   actually accepts.
 
@@ -33,6 +33,9 @@ DOC_PATH = REPO_ROOT / "docs" / "capability-matrix.md"
 
 #: Entry points whose signatures are documented, in presentation order.
 ENTRY_POINTS = ("df_to_xlsx", "dfs_to_xlsx", "csv_to_xlsx")
+
+#: The two ways to write rows without keeping them, which exclude each other.
+ROW_MODES = ("constant_memory", "streaming")
 
 #: Parameters that carry data or a destination rather than configuring output.
 #: Excluded from the matrix because "does df_to_xlsx accept df" is not a
@@ -136,19 +139,19 @@ def parse_constant_memory_disabled_scalars() -> list[str]:
         Flag names in the order they are checked.
 
     Raises:
-        ParseError: If the warning function is absent or pushes no scalar names.
+        ParseError: If the function is absent or pushes no scalar names.
     """
     source = _read("src/convert.rs")
     match = re.search(
-        r"fn warn_constant_memory_skips\b.*?\n\}",
+        r"fn constant_memory_skips\b.*?\n\}",
         source,
         re.DOTALL,
     )
     if match is None:
-        raise ParseError("src/convert.rs: could not locate `fn warn_constant_memory_skips`")
+        raise ParseError("src/convert.rs: could not locate `fn constant_memory_skips`")
     names = re.findall(r'disabled\.push\("([^"]+)"\)', match.group(0))
     if not names:
-        raise ParseError("src/convert.rs: `warn_constant_memory_skips` pushes zero literal names")
+        raise ParseError("src/convert.rs: `constant_memory_skips` pushes zero literal names")
     return names
 
 
@@ -257,14 +260,15 @@ def build_matrix() -> str:
         "- **constant_memory** -- whether it still applies when `constant_memory=True`. Options",
         "  marked `skipped` are ignored with a `RuntimeWarning` naming them. `applies (inert)`",
         "  means it is applied but has no observable effect, because what it configures is",
-        "  itself skipped.",
+        "  itself skipped. `streaming=True` applies the same options and refuses the ones marked",
+        "  `skipped` with a `ConfigurationError`.",
         "",
         "| Option | df_to_xlsx | dfs_to_xlsx | csv_to_xlsx | Per sheet | constant_memory |",
         "|---|---|---|---|---|---|",
     ]
 
     for option in ordered:
-        if option == "constant_memory" or not any(
+        if option in ROW_MODES or not any(
             option in params and "constant_memory" in params for params in signatures.values()
         ):
             # A CSV-only option cannot be combined with this switch.
@@ -301,7 +305,7 @@ def build_matrix() -> str:
         f"`constant_memory=True` keeps {len(cm_safe)} of the feature options "
         f"({', '.join(f'`{o}`' for o in cm_safe)}) and skips",
         f"{len(cm_disabled)}. None of the kept options needs to revisit a cell that was already written;",
-        "everything else does, which streaming output cannot do. A new option defaults to skipped,",
+        "everything else does, which neither this mode nor `streaming=True` can do. A new option defaults to skipped,",
         "so this list only grows deliberately.",
         "",
         f"Of the {len(multi_options)} options accepted by `dfs_to_xlsx`, {len(per_sheet & multi_options)} can be",

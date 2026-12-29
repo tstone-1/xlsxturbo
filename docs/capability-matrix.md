@@ -11,7 +11,8 @@ drift from the implementation -- see `scripts/gen_capability_matrix.py`.
 - **constant_memory** -- whether it still applies when `constant_memory=True`. Options
   marked `skipped` are ignored with a `RuntimeWarning` naming them. `applies (inert)`
   means it is applied but has no observable effect, because what it configures is
-  itself skipped.
+  itself skipped. `streaming=True` applies the same options and refuses the ones marked
+  `skipped` with a `ConfigurationError`.
 
 | Option | df_to_xlsx | dfs_to_xlsx | csv_to_xlsx | Per sheet | constant_memory |
 |---|---|---|---|---|---|
@@ -62,6 +63,7 @@ drift from the implementation -- see `scripts/gen_capability_matrix.py`.
 | `chartsheets` | yes | yes | -- | -- | applies |
 | `theme` | yes | yes | -- | -- | applies |
 | `default_font` | yes | yes | -- | -- | applies |
+| `streaming` | yes | yes | -- | -- | n/a |
 | `parallel` | -- | -- | yes | -- | n/a |
 | `date_order` | -- | -- | yes | -- | n/a |
 
@@ -74,8 +76,8 @@ DataFrame and use `df_to_xlsx`.
 
 `constant_memory=True` keeps 12 of the feature options (`column_widths`, `header_format`, `header_formats`, `column_formats`, `pivot_tables`, `page_setup`, `sheet_view`, `protection`, `row_groups`, `column_groups`, `ignore_errors`, `filters`) and skips
 18. None of the kept options needs to revisit a cell that was already written;
-everything else does, which streaming output cannot do. A new option defaults to skipped,
+everything else does, which neither this mode nor `streaming=True` can do. A new option defaults to skipped,
 so this list only grows deliberately.
 
-Of the 46 options accepted by `dfs_to_xlsx`, 36 can be
-overridden per sheet. The other 10 apply workbook-wide.
+Of the 47 options accepted by `dfs_to_xlsx`, 36 can be
+overridden per sheet. The other 11 apply workbook-wide.

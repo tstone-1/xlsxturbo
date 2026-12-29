@@ -25,8 +25,8 @@ use crate::types::{
 };
 use crate::workbook::{apply_defined_names, apply_properties, save_to, Destination};
 use crate::write::{
-    write_cell, write_error, write_py_value_with_format, CellContent, CellFormat, WrittenAs,
-    DATETIME_NUM_FORMAT, DATE_NUM_FORMAT,
+    read_cell_value, write_cell, write_content, write_error, write_py_value_with_format,
+    CellContent, CellFormat, WrittenAs, DATETIME_NUM_FORMAT, DATE_NUM_FORMAT,
 };
 use csv::ReaderBuilder;
 use indexmap::IndexMap;
@@ -34,7 +34,7 @@ use pyo3::prelude::*;
 use rayon::prelude::*;
 use rust_xlsxwriter::{CalculationMode, Color, Format, Table, TableColumn, Workbook, Worksheet};
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 
 /// A conversion failure, tagged with whether it came from the filesystem.
@@ -428,6 +428,94 @@ fn write_row_cell(
     )
 }
 
+/// Hide a row that the autofilter's conditions exclude.
+fn hide_filtered_row(worksheet: &mut Worksheet, row: u32) -> Result<(), ConvertError> {
+    worksheet
+        .set_row_hidden(row)
+        .map(|_| ())
+        .map_err(|e| write_error("Failed to hide a filtered row".into(), e))
+}
+
+/// Rows of a streamed frame, read with the GIL and written without it.
+///
+/// Streaming compresses while it writes, which is most of the work of an
+/// export. Doing that cell by cell in the loop that reads the frame would keep
+/// every other Python thread waiting, parallel exports included.
+#[derive(Default)]
+struct RowBatch {
+    contents: Vec<CellContent>,
+    /// Per row its index, and whether the autofilter's conditions show it.
+    rows: Vec<(u32, bool)>,
+    text_bytes: usize,
+}
+
+impl RowBatch {
+    /// A batch ends after the row that reaches one of these. Taking the GIL
+    /// back can cost many milliseconds when another thread is busy, and a much
+    /// larger batch makes parallel exports wait for each other: the sizes
+    /// measured are in `dev-docs/benchmarks.md`.
+    const MAX_CELLS: usize = 65_536;
+    const MAX_TEXT_BYTES: usize = 2 * 1024 * 1024;
+
+    fn read(
+        &mut self,
+        value: &Bound<'_, PyAny>,
+        row: u32,
+        col: u16,
+    ) -> Result<&CellContent, ConvertError> {
+        let content = read_cell_value(value, row, col)?;
+        if let CellContent::Text(text) = &content {
+            self.text_bytes += text.len();
+        }
+        self.contents.push(content);
+        Ok(&self.contents[self.contents.len() - 1])
+    }
+
+    fn end_row(&mut self, row: u32, shown: bool) {
+        self.rows.push((row, shown));
+    }
+
+    fn is_full(&self) -> bool {
+        self.contents.len() >= Self::MAX_CELLS || self.text_bytes >= Self::MAX_TEXT_BYTES
+    }
+
+    /// Write the rows and empty the batch.
+    fn write(
+        &mut self,
+        py: Python<'_>,
+        worksheet: &mut Worksheet,
+        date_format: &Format,
+        datetime_format: &Format,
+        col_formats: &[Option<CellFormat>],
+    ) -> Result<(), ConvertError> {
+        let width = self.contents.len() / self.rows.len().max(1);
+        let (rows, contents) = (&self.rows, &self.contents);
+        py.detach(|| {
+            for (index, &(row, shown)) in rows.iter().enumerate() {
+                for (col, content) in contents[index * width..][..width].iter().enumerate() {
+                    write_content(
+                        worksheet,
+                        row,
+                        col as u16,
+                        content,
+                        date_format,
+                        datetime_format,
+                        col_formats.get(col).and_then(Option::as_ref),
+                    )?;
+                }
+                if !shown {
+                    hide_filtered_row(worksheet, row)?;
+                }
+            }
+            Ok(())
+        })?;
+        self.contents.clear();
+        self.rows.clear();
+        self.text_bytes = 0;
+        Ok(())
+    }
+}
+
 /// The table name a sheet claims, as it reaches the workbook, or `None` when
 /// the sheet creates no table.
 ///
@@ -803,6 +891,82 @@ fn frame_area(sheet: &str, startrow: u32, frame: &FrameOutcome) -> Option<FrameA
     })
 }
 
+/// Refuse a frame whose `rows_needed` rows, header and total row included, do
+/// not fit below `startrow`.
+fn reject_rows_past_the_grid(
+    config: &WriteConfig<'_>,
+    row_count: usize,
+    rows_needed: u64,
+    total_row: bool,
+) -> Result<(), String> {
+    if u64::from(config.startrow) + rows_needed <= u64::from(MAX_ROW_1BASED) {
+        return Ok(());
+    }
+    Err(format!(
+        "startrow={} leaves room for {} rows, but the frame needs {} ({} data rows{}{})",
+        config.startrow,
+        u64::from(MAX_ROW_1BASED) - u64::from(config.startrow),
+        rows_needed,
+        row_count,
+        if config.include_header {
+            " plus the header"
+        } else {
+            ""
+        },
+        if total_row { " and the total row" } else { "" }
+    ))
+}
+
+/// Check what [`write_frame`] checks of a streamed frame before its first row,
+/// and work out what it will write from the frame's shape and column names.
+///
+/// A streamed sheet is laid out by these numbers before its rows exist, and
+/// the checks come before the target is touched.
+pub(crate) fn plan_streamed_frame(
+    py: Python<'_>,
+    df: &Bound<'_, PyAny>,
+    config: &WriteConfig<'_>,
+    opts: &EffectiveOpts<'_>,
+) -> Result<FrameOutcome, ConvertError> {
+    let plan = || {
+        reject_autofilter_conflicts(config, opts)?;
+        let columns = extract_columns(df, is_polars_dataframe(df)?)?;
+        let total_cols = excel_column_count(columns.len())?;
+        let font = config.look.base();
+        let names: Vec<&str> = columns.iter().map(String::as_str).collect();
+        build_header_formats(py, &names, opts.header_format, opts.header_formats, font)?;
+        if let Some(formats) = opts.column_formats {
+            build_column_formats(py, &columns, formats, font)?;
+        }
+        let row_count = dataframe_row_count(df)?;
+        let rows_needed = row_count as u64 + u64::from(config.include_header);
+        reject_rows_past_the_grid(config, row_count, rows_needed, false)?;
+        Ok(FrameOutcome {
+            rows: rows_needed as u32, // bounded by the check above
+            total_rows: 0,
+            total_cols,
+            content_widths: Vec::new(),
+            content_px: Vec::new(),
+            header_names: columns,
+        })
+    };
+    plan().map_err(ConvertError::Config)
+}
+
+/// Set a streamed frame's autofilter before the rows of its sheet:
+/// `<sheetPr filterMode>` is stored ahead of them.
+pub(crate) fn lay_out_filters(
+    py: Python<'_>,
+    worksheet: &mut Worksheet,
+    config: &WriteConfig<'_>,
+    opts: &EffectiveOpts<'_>,
+    plan: &FrameOutcome,
+) -> Result<(), String> {
+    let filters = FrameFilters::plan(py, &plan.header_names, opts)?;
+    let end = config.startrow + plan.rows;
+    apply_autofilter(worksheet, config, end, plan.total_cols, filters.as_ref())
+}
+
 /// Write one frame to a worksheet: its header, its data and the features bound
 /// to its position (table, formula columns, conditional formats, validations,
 /// autofilter).
@@ -935,21 +1099,8 @@ pub(crate) fn write_frame(
 
     let total_row = table_options.is_some_and(TableOptions::has_total_row) && has_table;
     let rows_needed = row_count as u64 + u64::from(config.include_header) + u64::from(total_row);
-    if u64::from(config.startrow) + rows_needed > u64::from(MAX_ROW_1BASED) {
-        return Err(ConvertError::Config(format!(
-            "startrow={} leaves room for {} rows, but the frame needs {} ({} data rows{}{})",
-            config.startrow,
-            u64::from(MAX_ROW_1BASED) - u64::from(config.startrow),
-            rows_needed,
-            row_count,
-            if config.include_header {
-                " plus the header"
-            } else {
-                ""
-            },
-            if total_row { " and the total row" } else { "" }
-        )));
-    }
+    reject_rows_past_the_grid(config, row_count, rows_needed, total_row)
+        .map_err(ConvertError::Config)?;
     // Cannot overflow: bounded by the check above.
     let total_row_idx = config.startrow + u32::from(config.include_header) + row_count as u32;
     if total_row {
@@ -1093,6 +1244,7 @@ pub(crate) fn write_frame(
     }
     .map_err(|e| format!("Failed to iterate DataFrame rows: {}", e))
     .map_err(ConvertError::Config)?;
+    let mut batch = config.streaming.then(RowBatch::default);
     let iter = rows
         .try_iter()
         .map_err(|e| format!("Failed to create DataFrame row iterator: {}", e))
@@ -1123,22 +1275,26 @@ pub(crate) fn write_frame(
             let value = value
                 .map_err(|e| format!("Failed to read DataFrame cell: {}", e))
                 .map_err(ConvertError::Config)?;
-            let written = write_row_cell(
-                worksheet,
-                row_idx,
-                col_idx,
-                &value,
-                &date_format,
-                &datetime_format,
-                &col_formats,
-                track_widths,
-                &mut max_lens,
-            )?;
+            let written = if let Some(batch) = &mut batch {
+                batch.read(&value, row_idx, col_idx as u16)?
+            } else {
+                &write_row_cell(
+                    worksheet,
+                    row_idx,
+                    col_idx,
+                    &value,
+                    &date_format,
+                    &datetime_format,
+                    &col_formats,
+                    track_widths,
+                    &mut max_lens,
+                )?
+            };
             if let Some(filters) = &filters {
-                row_shown &= filters.shows(col_idx, &written)?;
+                row_shown &= filters.shows(col_idx, written)?;
             }
             if let Some(px) = content_px.get_mut(col_idx) {
-                *px = (*px).max(config.look.content_px(&written));
+                *px = (*px).max(config.look.content_px(written));
             }
             if let Some(unit) = units.get_mut(col_idx) {
                 *unit = unit.add(written.written_as());
@@ -1149,11 +1305,9 @@ pub(crate) fn write_frame(
                 }
             }
         }
-        if !row_shown {
+        if !row_shown && batch.is_none() {
             // Before the next row, which flushes this one under constant memory.
-            worksheet
-                .set_row_hidden(row_idx)
-                .map_err(|e| write_error("Failed to hide a filtered row".into(), e))?;
+            hide_filtered_row(worksheet, row_idx)?;
         }
         if width != columns.len() {
             return Err(ConvertError::Config(format!(
@@ -1161,9 +1315,18 @@ pub(crate) fn write_frame(
                 row_idx + 1
             )));
         }
+        if let Some(batch) = &mut batch {
+            batch.end_row(row_idx, row_shown);
+            if batch.is_full() {
+                batch.write(py, worksheet, &date_format, &datetime_format, &col_formats)?;
+            }
+        }
         row_idx = row_idx
             .checked_add(1)
             .ok_or_else(|| ConvertError::Config("Row count exceeds u32 limit".into()))?;
+    }
+    if let Some(batch) = &mut batch {
+        batch.write(py, worksheet, &date_format, &datetime_format, &col_formats)?;
     }
 
     if row_idx != total_row_idx {
@@ -1484,10 +1647,28 @@ pub(crate) fn add_named_worksheet<'w>(
     } else {
         workbook.add_worksheet()
     };
+    name_worksheet(worksheet, sheet_name)
+}
+
+/// Add a worksheet whose rows go straight to the workbook's output, which has
+/// to be started. Adding one writes the rest of the previous one.
+pub(crate) fn add_streaming_worksheet<'w>(
+    workbook: &'w mut Workbook,
+    sheet_name: &str,
+) -> Result<&'w mut Worksheet, ConvertError> {
+    let worksheet = workbook
+        .add_worksheet_with_streaming()
+        .map_err(|e| write_error(format!("Failed to start sheet '{sheet_name}'"), e))?;
+    name_worksheet(worksheet, sheet_name)
+}
+
+fn name_worksheet<'w>(
+    worksheet: &'w mut Worksheet,
+    sheet_name: &str,
+) -> Result<&'w mut Worksheet, ConvertError> {
     worksheet.set_name(sheet_name).map_err(|e| {
         ConvertError::Config(format!("Failed to set sheet name '{}': {}", sheet_name, e))
-    })?;
-    Ok(worksheet)
+    })
 }
 
 /// Classify a failure to create a `constant_memory` worksheet's temporary file.
@@ -1640,17 +1821,13 @@ const CONSTANT_MEMORY_SAFE_OPTIONS: &[&str] = &[
     "filters",
 ];
 
-/// Emit a `RuntimeWarning` listing the features that `constant_memory` mode
-/// skips. The complex-feature list is derived from
-/// `EffectiveOpts::present_complex_options` (single source of truth, generated
-/// with the option fields), so adding a feature can never silently drop it from
-/// this warning — only the handful of scalar flags are listed by hand.
-fn warn_constant_memory_skips(
-    py: Python<'_>,
-    sheet_name: &str,
-    config: &WriteConfig<'_>,
-    opts: &EffectiveOpts<'_>,
-) -> Result<(), String> {
+/// The options of a frame that need a second pass over the rows, which
+/// `constant_memory` skips and `streaming` refuses. The complex-feature list is
+/// derived from `EffectiveOpts::present_complex_options` (single source of
+/// truth, generated with the option fields), so adding a feature can never
+/// silently drop it from the warning or the error — only the handful of scalar
+/// flags are listed by hand.
+fn constant_memory_skips(config: &WriteConfig<'_>, opts: &EffectiveOpts<'_>) -> Vec<&'static str> {
     let mut disabled: Vec<&str> = Vec::new();
     // Scalar config flags disabled by constant_memory.
     if config.table_style.is_some() {
@@ -1670,6 +1847,43 @@ fn warn_constant_memory_skips(
             disabled.push(name);
         }
     }
+    disabled
+}
+
+/// Refuse the options of a frame that `streaming` cannot apply.
+///
+/// `streaming` refuses what `constant_memory` skips with a warning, because it
+/// is new: `constant_memory` keeps its warning for the calls that rely on it.
+/// `row_heights` describes the sheet, so it is the first frame's; on a later
+/// one it is only the workbook-wide keyword, which nothing applies there.
+pub(crate) fn reject_streaming_skips(
+    config: &WriteConfig<'_>,
+    opts: &EffectiveOpts<'_>,
+    first_on_sheet: bool,
+) -> Result<(), String> {
+    let mut refused = constant_memory_skips(config, opts);
+    if !first_on_sheet || config.row_heights.is_none_or(HashMap::is_empty) {
+        refused.retain(|&name| name != "row_heights");
+    }
+    if refused.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "streaming=True cannot apply these options: {}. It writes every row once, straight to \
+         the output, and they need the finished rows. Leave them out, or leave out streaming",
+        refused.join(", ")
+    ))
+}
+
+/// Emit a `RuntimeWarning` listing the features that `constant_memory` mode
+/// skips.
+fn warn_constant_memory_skips(
+    py: Python<'_>,
+    sheet_name: &str,
+    config: &WriteConfig<'_>,
+    opts: &EffectiveOpts<'_>,
+) -> Result<(), String> {
+    let disabled = constant_memory_skips(config, opts);
     if disabled.is_empty() {
         return Ok(());
     }
@@ -1707,8 +1921,12 @@ fn apply_frame_features(
 ) -> Result<u16, String> {
     // Warn about every skipped feature right here, next to the skip.
     if config.constant_memory {
-        warn_constant_memory_skips(py, sheet_name, config, opts)?;
-        apply_autofilter(worksheet, config, last_row_idx, col_count, filters)?;
+        // A streamed sheet got its autofilter before its rows (`lay_out_filters`),
+        // and what it cannot apply was refused before them.
+        if !config.streaming {
+            warn_constant_memory_skips(py, sheet_name, config, opts)?;
+            apply_autofilter(worksheet, config, last_row_idx, col_count, filters)?;
+        }
         return Ok(col_count);
     }
 
@@ -2045,6 +2263,18 @@ pub(crate) struct WorkbookOptions<'a> {
     pub(crate) chartsheets: Option<&'a IndexMap<String, ChartsheetConfig>>,
 }
 
+impl WorkbookOptions<'_> {
+    /// The same options for the trial run of a streamed export, except the
+    /// calculation mode, which cannot fail and which the writer does not let
+    /// us copy.
+    pub(crate) fn for_rehearsal(&self) -> Self {
+        WorkbookOptions {
+            calculation_mode: None,
+            ..*self
+        }
+    }
+}
+
 /// Apply the workbook-level options and write the archive.
 ///
 /// Everything that happens once per *workbook* rather than once per sheet lives
@@ -2064,22 +2294,7 @@ pub(crate) fn finish_workbook(
     options: WorkbookOptions<'_>,
     output: Destination<'_>,
 ) -> Result<(), ConvertError> {
-    // Every other sheet exists by now, the ones a pivot table creates included.
-    if let Some(chartsheets) = options.chartsheets {
-        add_chartsheets(py, workbook, chartsheets).map_err(ConvertError::Config)?;
-    }
-    apply_defined_names(workbook, options.defined_names).map_err(ConvertError::Config)?;
-    apply_properties(workbook, options.properties).map_err(ConvertError::Config)?;
-    set_compression_level(workbook, options.compression_level);
-    if options.read_only_recommended {
-        workbook.read_only_recommended();
-    }
-    if let Some(mode) = options.calculation_mode {
-        workbook.set_calculation_mode(mode);
-    }
-    if let Some(ratio) = options.tab_ratio {
-        workbook.set_tab_ratio(ratio);
-    }
+    apply_workbook_options(py, workbook, options)?;
 
     // Serialising and compressing the archive touches no Python object, so the
     // GIL is dead weight for what measured as ~58% of a `df_to_xlsx` call.
@@ -2097,11 +2312,37 @@ pub(crate) fn finish_workbook(
     Ok(())
 }
 
+/// Apply the workbook-level options, once every data sheet and pivot table is
+/// in place.
+pub(crate) fn apply_workbook_options(
+    py: Python<'_>,
+    workbook: &mut Workbook,
+    options: WorkbookOptions<'_>,
+) -> Result<(), ConvertError> {
+    // Every other sheet exists by now, the ones a pivot table creates included.
+    if let Some(chartsheets) = options.chartsheets {
+        add_chartsheets(py, workbook, chartsheets).map_err(ConvertError::Config)?;
+    }
+    apply_defined_names(workbook, options.defined_names).map_err(ConvertError::Config)?;
+    apply_properties(workbook, options.properties).map_err(ConvertError::Config)?;
+    set_compression_level(workbook, options.compression_level);
+    if options.read_only_recommended {
+        workbook.read_only_recommended();
+    }
+    if let Some(mode) = options.calculation_mode {
+        workbook.set_calculation_mode(mode);
+    }
+    if let Some(ratio) = options.tab_ratio {
+        workbook.set_tab_ratio(ratio);
+    }
+    Ok(())
+}
+
 /// Set the zip compression level of the saved file; `None` keeps the writer's
 /// default, 6. The level is validated where it is read (1 to 9), because
 /// rust_xlsxwriter only prints a warning to stderr for a level outside that
 /// range and keeps the default.
-fn set_compression_level(workbook: &mut Workbook, level: Option<u8>) {
+pub(crate) fn set_compression_level(workbook: &mut Workbook, level: Option<u8>) {
     if let Some(level) = level {
         workbook.set_zip_compression_level(level);
     }

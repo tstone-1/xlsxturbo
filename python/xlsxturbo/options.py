@@ -120,6 +120,7 @@ _UNSET: Any = _Unset.TOKEN
 _WORKBOOK_ONLY = frozenset(
     {
         "constant_memory",
+        "streaming",
         "defined_names",
         "compression_level",
         "properties",
@@ -266,6 +267,7 @@ class ExportOptions:
     chartsheets: Mapping[str, ChartsheetOptions] | None = _UNSET
     theme: WorkbookTheme | None = _UNSET
     default_font: DefaultFontOptions | None = _UNSET
+    streaming: bool = _UNSET
 
     def __repr__(self) -> str:
         """The dataclass repr, with the passwords inside ``protection`` shown as ``'***'``.

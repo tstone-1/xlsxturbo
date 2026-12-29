@@ -153,6 +153,6 @@ Which entry an option belongs to depends on what the option describes:
   table has its own.
 - The cell-addressed options are applied after every frame is written, so a `cells`
   entry can overwrite a value of any frame on the sheet.
-- With `constant_memory=True` rows are written once and in order. List the frames of a
+- With `constant_memory=True` or `streaming=True` rows are written once and in order. List the frames of a
   sheet from top to bottom; any other order raises `ConfigurationError`. In normal mode
   the order in the list is free.

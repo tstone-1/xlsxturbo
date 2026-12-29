@@ -85,6 +85,7 @@ SAMPLE_VALUES: dict[str, Any] = {
     "protection": {"autofilter": True, "unprotected_ranges": ["B2:B3"]},
     "table_options": {"banded_columns": True},
     "constant_memory": False,
+    "streaming": False,
     "defined_names": {"MyName": "Sheet1!$A$1"},
     "properties": {"title": "Report", "custom": {"Revision": 3}},
 }

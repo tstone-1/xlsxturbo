@@ -322,6 +322,7 @@ def df_to_xlsx(
     chartsheets: Mapping[str, ChartsheetOptions] | None = None,
     theme: WorkbookTheme | None = None,
     default_font: DefaultFontOptions | None = None,
+    streaming: bool = False,
 ) -> tuple[int, int]:
     """Convert a pandas or polars DataFrame to XLSX format.
 
@@ -361,7 +362,7 @@ def df_to_xlsx(
             the first match wins. Its keys go on top of header_format; None keeps the
             base value. Example: {'in_*': {'bg_color': '#DDEBF7'}}
         row_heights: Dict mapping row index to height in points.
-        constant_memory: Use streaming mode for minimal RAM usage (default: False).
+        constant_memory: Stage the rows in a temporary file for minimal RAM usage (default: False).
             When enabled, emits RuntimeWarning and disables: table_style,
             row_heights, autofit, column_widths with autofit cap, conditional_formats,
             formula_columns, merged_ranges, hyperlinks, comments, validations, rich_text,
@@ -370,6 +371,12 @@ def df_to_xlsx(
             header_format, header_formats, column_formats, pivot_tables, page_setup, sheet_view,
             protection, freeze_panes, autofilter, filters, tab_color and every option of the whole
             workbook, such as properties, remain supported.
+        streaming: Send every row to output_path as it is written (default: False).
+            Needs no temporary worksheet file and no finished file in memory, and a
+            file-like object gets its first bytes at once. Refuses with a
+            ConfigurationError the options that constant_memory skips, and
+            constant_memory itself. A failed export keeps the old file at a path, but
+            leaves an incomplete file in a file-like object.
         column_formats: Dict mapping column name patterns to format options.
             Patterns: 'prefix*', '*suffix', '*contains*', or exact match.
             First matching pattern wins (order preserved).
@@ -681,6 +688,7 @@ def dfs_to_xlsx(
     chartsheets: Mapping[str, ChartsheetOptions] | None = None,
     theme: WorkbookTheme | None = None,
     default_font: DefaultFontOptions | None = None,
+    streaming: bool = False,
 ) -> list[tuple[int, int]]:
     """Write multiple DataFrames to separate sheets in a single workbook.
 
@@ -724,7 +732,7 @@ def dfs_to_xlsx(
             the first match wins. Its keys go on top of header_format; None keeps the
             base value. Example: {'in_*': {'bg_color': '#DDEBF7'}}
         row_heights: Dict mapping row index to height in points.
-        constant_memory: Use streaming mode (default: False).
+        constant_memory: Stage the rows in a temporary file (default: False).
             When enabled, emits RuntimeWarning and disables: table_style,
             row_heights, autofit, column_widths with autofit cap, conditional_formats,
             formula_columns, merged_ranges, hyperlinks, comments, validations, rich_text,
@@ -733,6 +741,12 @@ def dfs_to_xlsx(
             header_format, header_formats, column_formats, pivot_tables, page_setup, sheet_view,
             protection, freeze_panes, autofilter, filters, tab_color and every option of the whole
             workbook, such as properties, remain supported.
+        streaming: Send every row to output_path as it is written (default: False).
+            Needs no temporary worksheet file and no finished file in memory, and a
+            file-like object gets its first bytes at once. Refuses with a
+            ConfigurationError the options that constant_memory skips, and
+            constant_memory itself. A failed export keeps the old file at a path, but
+            leaves an incomplete file in a file-like object.
         column_formats: Dict mapping column name patterns to format options.
             Patterns: 'prefix*', '*suffix', '*contains*', or exact match.
             Every pattern must match at least one column or ValueError is raised.

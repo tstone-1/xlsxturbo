@@ -108,6 +108,7 @@ tool.
 - **Multi-sheet workbooks** - write multiple DataFrames to one file
 - **Per-sheet options** - override settings per sheet in multi-sheet workbooks
 - **Constant memory mode** - minimize RAM usage for very large files
+- **Streaming** - send the workbook to a file or a file-like object while the rows are read, without temporary files
 - **Parallel CSV processing** - optional multi-core parsing for large files
 - **Automatic type detection** from CSV strings and Python objects:
   - Integers and floats → Excel numbers

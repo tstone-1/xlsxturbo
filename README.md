@@ -87,7 +87,8 @@ data = buffer.getvalue()  # the complete .xlsx file
 ```
 
 The finished file is held in memory before it is written out, including with
-`constant_memory=True`. A FastAPI example and the full rules are under
+`constant_memory=True`. With `streaming=True` it is sent in blocks while the rows are read,
+without temporary files. A failed export then leaves a partial file in the object. A FastAPI example and the full rules are under
 [Writing to memory](https://tstone-1.github.io/xlsxturbo/dataframe-export/#writing-to-memory-instead-of-a-file).
 
 ## What it can do
@@ -105,7 +106,7 @@ The finished file is held in memory before it is written out, including with
 - **Cell-level extras** — arbitrary cell writes, hyperlinks, comments, checkboxes,
   images, textboxes
 - **Multi-sheet workbooks** with per-sheet option overrides
-- **Constant memory mode** for very large exports, and optional parallel CSV parsing
+- **Constant memory and streaming modes** for very large exports, and optional parallel CSV parsing
 - **Atomic writes** — a failed export never truncates the file already at that path
 
 The [capability matrix](https://tstone-1.github.io/xlsxturbo/capability-matrix/) is the

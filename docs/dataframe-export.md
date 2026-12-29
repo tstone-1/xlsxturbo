@@ -208,8 +208,11 @@ What to expect:
 
 - **The whole file is held in memory** before it is written, compressed. With
   `constant_memory=True` the worksheet data is still staged on disk while rows are
-  written, but the finished archive is not.
-- **Conversion and workbook-save failures write nothing** into the object.
+  written, but the finished archive is not. With
+  [`streaming=True`](constant-memory.md#streaming) neither is: the object gets the archive in
+  blocks while the rows are read.
+- **Conversion and workbook-save failures write nothing** into the object, except with
+  `streaming=True`, where they leave the part already sent.
   A failure while delivering the finished archive can leave partial bytes in the
   object; unlike a path export, an arbitrary writer cannot be rolled back.
 - **The object stays open, at its new position.** Call `buffer.getvalue()`, or

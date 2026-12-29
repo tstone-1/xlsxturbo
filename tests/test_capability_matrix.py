@@ -205,5 +205,6 @@ class TestGeneratorParsers:
         for line in page.splitlines():
             if line.startswith("| `"):
                 name = line.split("`")[1]
-                assert (line.split("|")[-2].strip() == "n/a") == (name in csv_only or name == "constant_memory")
+                not_applicable = csv_only | {"constant_memory", "streaming"}
+                assert (line.split("|")[-2].strip() == "n/a") == (name in not_applicable)
         assert f"Of the {len(multi)} options accepted by `dfs_to_xlsx`" in page

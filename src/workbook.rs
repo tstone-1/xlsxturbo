@@ -9,7 +9,8 @@ use crate::types::{
 use indexmap::IndexMap;
 use rust_xlsxwriter::{DocProperties, ExcelDateTime, Workbook, XlsxError};
 use std::collections::{BTreeMap, HashMap};
-use std::path::Path;
+use std::fs::File;
+use std::path::{Path, PathBuf};
 use tempfile::NamedTempFile;
 
 /// Preserve an existing export's mode. For a new export, let the filesystem
@@ -63,7 +64,7 @@ fn set_output_permissions(_tmp: &NamedTempFile, _dest: &Path, _dir: &Path) {}
 /// Resolving before the staging directory is chosen is load-bearing: the
 /// temporary file has to be created beside the resolved target, or the rename
 /// crosses filesystems and stops being atomic.
-fn resolve_symlink_dest(dest: &Path) -> std::io::Result<Option<std::path::PathBuf>> {
+fn resolve_symlink_dest(dest: &Path) -> std::io::Result<Option<PathBuf>> {
     use std::io::ErrorKind;
     match std::fs::symlink_metadata(dest) {
         Ok(metadata) if metadata.file_type().is_symlink() => match std::fs::canonicalize(dest) {
@@ -94,29 +95,65 @@ fn resolve_symlink_dest(dest: &Path) -> std::io::Result<Option<std::path::PathBu
 ///
 /// A symlink destination is written *through* — see [`resolve_symlink_dest`].
 fn save_workbook(workbook: &mut Workbook, output_path: &str) -> Result<(), FileFailure> {
-    let requested = Path::new(output_path);
-    let context = format!("Failed to save workbook to '{}'", output_path);
-    let resolved =
-        resolve_symlink_dest(requested).map_err(|e| FileFailure::from_io(&context, &e))?;
-    let dest = resolved.as_deref().unwrap_or(requested);
-    let dir = match dest.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => parent,
-        _ => Path::new("."),
-    };
-
-    let mut tmp =
-        NamedTempFile::new_in(dir).map_err(|e| FileFailure::from_io(context.clone(), &e))?;
-
+    let mut staged = StagedFile::beside(output_path)?;
     workbook
-        .save_to_writer(tmp.as_file_mut())
-        .map_err(|e| save_failure(&context, &e))?;
+        .save_to_writer(staged.tmp.as_file_mut())
+        .map_err(|e| save_failure(&staged.context, &e))?;
+    staged.persist()
+}
 
-    set_output_permissions(&tmp, dest, dir);
+/// What a failure to save to `output_path` starts with.
+pub(crate) fn save_context(output_path: &str) -> String {
+    format!("Failed to save workbook to '{}'", output_path)
+}
 
-    tmp.persist(dest)
-        .map_err(|e| FileFailure::from_io(context, &e.error))?;
+/// The temporary file beside a destination, for the reasons [`save_workbook`]
+/// gives. Dropping it without [`StagedFile::persist`] deletes it and leaves the
+/// destination as it was.
+pub(crate) struct StagedFile {
+    tmp: NamedTempFile,
+    dest: PathBuf,
+    dir: PathBuf,
+    context: String,
+}
 
-    Ok(())
+impl StagedFile {
+    pub(crate) fn beside(output_path: &str) -> Result<Self, FileFailure> {
+        let requested = Path::new(output_path);
+        let context = save_context(output_path);
+        let resolved =
+            resolve_symlink_dest(requested).map_err(|e| FileFailure::from_io(&context, &e))?;
+        let dest = resolved.unwrap_or_else(|| requested.to_path_buf());
+        let dir = match dest.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
+            _ => PathBuf::from("."),
+        };
+        let tmp =
+            NamedTempFile::new_in(&dir).map_err(|e| FileFailure::from_io(context.clone(), &e))?;
+        Ok(StagedFile {
+            tmp,
+            dest,
+            dir,
+            context,
+        })
+    }
+
+    /// Another handle on the file, for a writer that has to own its output.
+    pub(crate) fn second_handle(&self) -> Result<File, FileFailure> {
+        self.tmp
+            .as_file()
+            .try_clone()
+            .map_err(|e| FileFailure::from_io(self.context.as_str(), &e))
+    }
+
+    /// Put the finished file in the destination's place.
+    pub(crate) fn persist(self) -> Result<(), FileFailure> {
+        set_output_permissions(&self.tmp, &self.dest, &self.dir);
+        self.tmp
+            .persist(&self.dest)
+            .map_err(|e| FileFailure::from_io(self.context, &e.error))?;
+        Ok(())
+    }
 }
 
 /// Classify a failed serialisation as a [`FileFailure`] under `context`.
@@ -125,7 +162,7 @@ fn save_workbook(workbook: &mut Workbook, output_path: &str) -> Result<(), FileF
 /// disk-full or permissions failure keeps its number instead of arriving as an
 /// opaque library error. The in-memory save can still hit the filesystem:
 /// `constant_memory` stages worksheet data in temporary files.
-fn save_failure(context: &str, error: &XlsxError) -> FileFailure {
+pub(crate) fn save_failure(context: &str, error: &XlsxError) -> FileFailure {
     let io = match error {
         XlsxError::IoError(io) => Some(io),
         // ZIP headers and finalization wrap writer errors one level deeper.
@@ -743,18 +780,23 @@ pub(crate) fn reject_overlapping_frames(sheet: &str, spans: &[FrameSpan]) -> Res
 }
 
 /// Refuse frames on one sheet that are not listed from top to bottom, which
-/// `constant_memory` needs: it writes each row once, in order, and cannot go
-/// back above a row it has written.
-pub(crate) fn reject_frames_out_of_order(sheet: &str, spans: &[FrameSpan]) -> Result<(), String> {
+/// `constant_memory` and `streaming` need: they write each row once, in order,
+/// and cannot go back above a row they have written. `mode` is the one in use.
+pub(crate) fn reject_frames_out_of_order(
+    sheet: &str,
+    spans: &[FrameSpan],
+    mode: &str,
+) -> Result<(), String> {
     let mut lowest: Option<FrameSpan> = None;
     for span in spans.iter().filter(|span| !span.is_empty()) {
         if let Some(above) = lowest {
             if span.start < above.end {
                 return Err(format!(
-                    "sheet '{}': constant_memory=True writes rows in order, so sheets[{}] \
+                    "sheet '{}': {}=True writes rows in order, so sheets[{}] \
                      ({}) cannot follow sheets[{}] ({}). List the frames of a sheet from \
                      top to bottom.",
                     sheet,
+                    mode,
                     span.entry,
                     span.rows(),
                     above.entry,
@@ -814,13 +856,25 @@ mod frame_layout_tests {
     #[test]
     fn an_empty_frame_overlaps_nothing() {
         assert!(reject_overlapping_frames("S", &[span(0, 0, 5), span(1, 2, 2)]).is_ok());
-        assert!(reject_frames_out_of_order("S", &[span(0, 4, 8), span(1, 2, 2)]).is_ok());
+        assert!(reject_frames_out_of_order(
+            "S",
+            &[span(0, 4, 8), span(1, 2, 2)],
+            "constant_memory"
+        )
+        .is_ok());
     }
 
     #[test]
     fn frames_listed_bottom_first_are_out_of_order() {
-        assert!(reject_frames_out_of_order("S", &[span(0, 0, 3), span(1, 3, 6)]).is_ok());
-        let message = reject_frames_out_of_order("S", &[span(0, 5, 8), span(1, 0, 3)]).unwrap_err();
+        assert!(reject_frames_out_of_order(
+            "S",
+            &[span(0, 0, 3), span(1, 3, 6)],
+            "constant_memory"
+        )
+        .is_ok());
+        let message =
+            reject_frames_out_of_order("S", &[span(0, 5, 8), span(1, 0, 3)], "constant_memory")
+                .unwrap_err();
         assert!(
             message.contains("sheets[1] (rows 1-3) cannot follow sheets[0] (rows 6-8)"),
             "{message}"

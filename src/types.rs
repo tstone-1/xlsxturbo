@@ -1230,7 +1230,11 @@ pub(crate) struct WriteConfig<'a> {
     pub(crate) startrow: u32,
     pub(crate) table_name: Option<&'a str>,
     pub(crate) row_heights: Option<&'a HashMap<u32, f64>>,
+    /// Each row is written once and not kept: `constant_memory` or `streaming`.
     pub(crate) constant_memory: bool,
+    /// The rows go straight to the target, so what is stored before them is
+    /// already written (`crate::stream`). Set together with `constant_memory`.
+    pub(crate) streaming: bool,
     /// The frame's `table_options` is `dfs_to_xlsx`'s workbook-wide keyword,
     /// not its sheet's own: a refusal then names the switch for one sheet.
     pub(crate) table_options_from_keyword: bool,

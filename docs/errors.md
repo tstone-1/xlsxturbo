@@ -206,7 +206,7 @@ conversion and arrived as a plain `TypeError`. It is read by an extractor now, l
 `column_widths` and `row_heights`, and the same mistake is a `ConfigurationTypeError` that
 names the entry. That class is a `TypeError`, so an existing `except TypeError` still
 catches it. The scalar options the signature types (`header`, `autofit`, `table_style`,
-`table_name`, `autofilter`, `constant_memory`, `read_only_recommended`, `sheet_name`) still raise the plain one, so
+`table_name`, `autofilter`, `constant_memory`, `streaming`, `read_only_recommended`, `sheet_name`) still raise the plain one, so
 catch `(XlsxTurboError, TypeError)` if you need to treat all option-type mistakes alike.
 
 `row_heights` was on the binding's side of the line until 1.3.x, and moving it fixed
@@ -240,6 +240,11 @@ serialised once every option has been applied. Two consequences:
   target only once it is complete. Re-exporting over yesterday's report can therefore
   never leave you with neither.
 
+The one exception is `streaming=True` with a file-like target: an error in the data, or in the
+target itself, leaves the part already sent in the object. See
+[When a streamed export fails](constant-memory.md#when-a-streamed-export-fails). To a path,
+streaming keeps both promises.
+
 Because the staging file is created beside the destination, that directory must exist and
 be writable — a path into a directory that does not exist is a save failure, not a
 silently created tree. On Unix, replacement tries to retain the existing file's read,
@@ -262,7 +267,8 @@ table_style, autofit, conditional_formats
 New options default to skipped-and-warned, which is the safe direction: a feature that
 turns out to be compatible gets promoted deliberately, rather than a new one being
 silently ignored. The [capability matrix](capability-matrix.md) lists which options
-survive constant-memory mode.
+survive constant-memory mode. `streaming=True` refuses the same options with a
+`ConfigurationError`.
 
 An image or textbox `alt_text` over 255 characters, Excel's limit, is also left out with a
 `RuntimeWarning` naming the cell. Comments, charts and tables refuse one with

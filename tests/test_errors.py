@@ -494,6 +494,7 @@ SIGNATURE_CONVERTED = frozenset(
         "table_style",
         "table_name",
         "constant_memory",
+        "streaming",
         "read_only_recommended",
         "autofilter",
         # No dict option is listed here any more. `row_heights` and

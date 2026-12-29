@@ -113,6 +113,6 @@ xlsxturbo.dfs_to_xlsx([
 
 ## Constant memory mode
 
-Pivot tables work under `constant_memory=True`. A constant-memory sheet does not keep its
+Pivot tables work under `constant_memory=True` and `streaming=True`. A constant-memory sheet does not keep its
 header row once it is written, so xlsxturbo hands the column names to the pivot table
 itself.

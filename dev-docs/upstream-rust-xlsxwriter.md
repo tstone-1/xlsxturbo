@@ -632,7 +632,34 @@ one a fix listed below. Excel 16.0.20625 on Windows gave the answers about behav
 - #247: `<c:marker>` now follows `<c:spPr>` in scatter series, as the schema requires. Excel
   opened the old order without a repair prompt.
 - XlsxWriter #1244: no `_xlfn.` inside a quoted sheet name.
-- Not used here: streaming mode (#246) and the `log` feature.
+- Streaming mode (#246) is behind `streaming=True`, see below. The `log` feature is not used.
+
+### Streaming mode
+
+`src/stream.rs` uses `save_to_writer_start`, `add_worksheet_with_streaming` and
+`save_to_writer_finish`. What the crate does there, and how we meet it:
+
+- **What `<sheetData>` follows has to be set before the first row.** A later change is dropped
+  with a line on stderr and no error. `stream.rs` lays the sheet out first. `filter_column()` is
+  one of them, because `<sheetPr filterMode>` stands at the top; `set_active()` too, because of
+  `tabSelected`. The first streamed sheet is active unless it is told otherwise.
+- **Adding a sheet finishes the previous one.** `dfs_to_xlsx` therefore writes sheet by sheet,
+  also when the entries alternate, and gives the results back in the caller's order.
+- **The compression level is fixed by `save_to_writer_start`.**
+- **`<dimension>` is missing** unless `set_used_range()` is called, which we do from the shapes.
+  Measured with the element removed (2026-12-29): openpyxl 3.1.5, pandas 3.1.2, polars 2.2.0
+  (fastexcel) and python-calamine read the same values, and Excel 16.0 opens the file with the
+  right used range. openpyxl's `read_only` mode reads the values but has no `max_row` and
+  `max_column`, and `calculate_dimension()` raises. The range counts blank cells at the edge of a
+  frame, which the other modes leave out.
+- **Dropping the workbook completes the archive.** The `ZipWriter` writes the central directory
+  in its `Drop`, so a broken export would look like a complete workbook, and it prints to stderr
+  when that write fails. Our writer is closed first and then swallows everything.
+- **An error of the writer arrives as an I/O error.** The exception of a caller's `write()` is
+  kept aside and raised instead.
+- A frame's options are checked by writing the whole workbook without rows to nowhere. It goes
+  the same way as the real export: a first version used a normal workbook for it, and the crate
+  then refused every pivot table, because the header cells it compares were not there.
 
 ## In-cell images: crate findings
 
