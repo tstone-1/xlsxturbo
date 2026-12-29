@@ -888,15 +888,21 @@ against xlsxturbo 1.20.0 from PyPI (crate 0.107.0).
 - **Links of objects** (commit fcf7aba, XlsxWriter #1253). In 0.107.0 a textbox link loses its
   `#anchor`, and images that link to different anchors of one page all get the first link. Both are
   right at 4c7656e for web and internal links.
-- **A link to a place in another workbook is still wrong**, not filed yet. Read with Excel's
+- **A link to a place in another workbook is still wrong**, filed as [#262](https://github.com/jmcnamara/rust_xlsxwriter/issues/262). Read with Excel's
   `Hyperlinks`, beside a cell link to the same place, which is right in every case:
 
   | Link | Image, 0.107.0 | Textbox, 0.107.0 | Both at 4c7656e |
   |---|---|---|---|
   | absolute path with `#Sheet1!A3` | file name `other.xlsx#Sheet1!A3` | the file, no place | file name `other.xlsx#Sheet1!A3` |
-  | relative path with `#Sheet1!A3` | not read | not read | the file, no place |
+  | relative path with `#Sheet1!A3` | the file, no place | the file, no place | the file, no place |
 
-  The 0.107.0 column is from the stored target: `%23` for the image, no anchor for the textbox.
+  The textbox column is for a textbox alone. When an image on the same sheet has the same link,
+  0.107.0 gives both one relationship, and the textbox gets the image's `%23` target.
+
+  Excel itself stores a plain `#` (`file:///C:\temp\other.xlsx#Sheet1!A3`, `other.xlsx#Sheet1!A3`)
+  when the place is given apart from the address. It stores `%23` only for an absolute path with
+  the place written into the address, and then reads no place back. The links in the reference
+  file of upstream's `test_image61` read the same way, so a fix has to change that test.
 - **Names of a chart from a rich text cell** (commit 4c7656e, XlsxWriter #1254) are in the chart's
   cache now; 0.107.0 leaves them empty.
 
