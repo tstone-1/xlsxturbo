@@ -114,7 +114,7 @@ upload when it is left would publish the broken file.
 All options are checked before the first byte is sent, so a wrong option leaves the target empty.
 What can still fail later:
 
-- a value in the data, such as [a number Excel cannot open](dataframe-export.md#numbers-excel-cannot-open);
+- a value in the data, such as a text of more than 32,767 characters;
 - the target. An exception raised by its `write()` reaches you unchanged and is not wrapped in
   `FileError`, and `write()` is not called again.
 

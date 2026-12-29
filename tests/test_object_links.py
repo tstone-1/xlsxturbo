@@ -1,0 +1,44 @@
+"""The links of images and textboxes, as the drawing's relationships store them."""
+
+from __future__ import annotations
+
+import base64
+import io
+import re
+import zipfile
+from typing import Any
+
+import pandas as pd
+import pytest
+import xlsxturbo
+
+PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg=="
+)
+
+
+def _links(option: str, urls: list[str]) -> list[str]:
+    """The target of each object's link, in the order of ``urls``."""
+    entry: dict[str, Any] = {"text": "t"} if option == "textboxes" else {"data": PNG}
+    objects = {f"D{1 + 10 * i}": {**entry, "url": url} for i, url in enumerate(urls)}
+    out = io.BytesIO()
+    options: dict[str, Any] = {option: objects}
+    xlsxturbo.df_to_xlsx(pd.DataFrame({"a": [1]}), out, **options)
+    with zipfile.ZipFile(out) as package:
+        rels = package.read("xl/drawings/_rels/drawing1.xml.rels").decode()
+        drawing = package.read("xl/drawings/drawing1.xml").decode()
+    targets = dict(re.findall(r'Id="(\w+)"[^>]*?/hyperlink" Target="([^"]*)"', rels))
+    return [targets[used] for used in re.findall(r'<a:hlinkClick[^>]*r:id="(\w+)"', drawing)]
+
+
+@pytest.mark.parametrize("option", ["images", "textboxes"])
+def test_each_object_keeps_the_place_in_the_page(option: str) -> None:
+    """Up to rust_xlsxwriter 0.107.0 a textbox lost it, and images of one page shared the first."""
+    urls = ["https://example.com/a#top", "https://example.com/a#end", "https://example.com/a", "internal:Sheet1!A2"]
+    assert _links(option, urls) == [*urls[:3], "#Sheet1!A2"]
+
+
+@pytest.mark.parametrize("option", ["images", "textboxes"])
+def test_the_same_link_is_stored_once(option: str) -> None:
+    """Two objects with one link share its relationship."""
+    assert _links(option, ["https://example.com/a#top"] * 2) == ["https://example.com/a#top"] * 2

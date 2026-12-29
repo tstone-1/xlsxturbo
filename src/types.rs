@@ -279,11 +279,29 @@ pub(crate) struct SheetView {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct FormulaColumn {
     pub(crate) formula: String,
-    /// The stored result per data row, spelled as the writer takes it (see
-    /// `extract::formula_result`). `None` leaves the writer's 0.
-    pub(crate) results: Option<Vec<String>>,
+    /// The stored result per data row. `None` leaves the writer's 0.
+    pub(crate) results: Option<Vec<StoredResult>>,
     /// Whether the column belongs to the frame's Excel table.
     pub(crate) in_table: bool,
+}
+
+/// One stored formula result, as `extract::formula_result` reads it.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum StoredResult {
+    /// A number, a Boolean or an error code, in the spelling from which the
+    /// writer finds its type.
+    Inferred(String),
+    /// A text, also one that reads as a number or a Boolean, such as "007".
+    Text(String),
+}
+
+impl StoredResult {
+    /// The result as its cell shows it, for the width of the column.
+    pub(crate) fn as_str(&self) -> &str {
+        match self {
+            Self::Inferred(text) | Self::Text(text) => text,
+        }
+    }
 }
 
 /// A declared array output rectangle; dynamic arrays may spill further in Excel.

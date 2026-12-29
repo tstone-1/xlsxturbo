@@ -21,7 +21,7 @@ use crate::parse::{
 use crate::types::{
     extract_columns, is_polars_dataframe, CellValue, ChartsheetConfig, ComplexOptionValue,
     DateOrder, DocumentProperties, EffectiveOpts, ExtractedOptions, FormulaColumn,
-    PivotTableConfig, TableColumnTotal, TableOptions, TotalFunction, WriteConfig,
+    PivotTableConfig, StoredResult, TableColumnTotal, TableOptions, TotalFunction, WriteConfig,
 };
 use crate::workbook::{apply_defined_names, apply_properties, save_to, Destination};
 use crate::write::{
@@ -1498,14 +1498,16 @@ pub(crate) fn write_frame(
 /// The width of a formula column's widest stored result, 0 without results. A
 /// stored 0 counts as none: it is what a formula without a result holds.
 fn widest_result(look: &WorkbookLook, column: &FormulaColumn) -> u32 {
-    let results = column.results.iter().flatten().filter(|r| *r != "0");
-    results.map(|r| look.text_px(r)).max().unwrap_or(0)
+    let results = column.results.iter().flatten().map(StoredResult::as_str);
+    let shown = results.filter(|&r| r != "0");
+    shown.map(|r| look.text_px(r)).max().unwrap_or(0)
 }
 
 /// The length of a formula column's longest stored result, 0 without results.
 fn longest_result(column: &FormulaColumn) -> usize {
     let results = column.results.iter().flatten();
-    results.map(|r| r.chars().count()).max().unwrap_or(0)
+    let lengths = results.map(|r| r.as_str().chars().count());
+    lengths.max().unwrap_or(0)
 }
 
 /// Whether the header cells of this sheet carry filter buttons: a plain-range

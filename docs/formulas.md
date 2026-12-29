@@ -63,14 +63,14 @@ xlsxturbo.df_to_xlsx(df, "sales.xlsx",
 assert pd.read_excel("sales.xlsx")['Total'].tolist() == [30, 80, 150]
 ```
 
-- A result is a number, a text, `True`, `False`, or `None` for an empty text. The texts
+- A result is a number, a text, `True`, `False`, or `None` for an empty text. A text stays a
+  text, also one that reads as a number or a Boolean, such as `'007'` or `'TRUE'`. The texts
   `'#N/A'`, `'#DIV/0!'`, `'#NAME?'`, `'#NULL!'`, `'#NUM!'`, `'#REF!'`, `'#VALUE!'` and
   `'#GETTING_DATA'` are stored as the error.
 - xlsxturbo does not check the results against the formula. Excel replaces them with its own
   when it calculates.
-- The list needs one value per data row. `NaN`, infinity, a date and a text that reads as a
-  number or a Boolean (`'007'`, `'1e5'`, `'TRUE'`) raise `ConfigurationError`. For a date,
-  give its Excel serial number.
+- The list needs one value per data row. `NaN`, infinity and a date raise
+  `ConfigurationError`. For a date, give its Excel serial number.
 - With `column_widths={'_all': ...}` and `autofit=True` the results count for the width of
   the column.
 

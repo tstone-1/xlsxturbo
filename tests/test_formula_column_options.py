@@ -91,6 +91,14 @@ class TestResults:
             ("1,5", ' t="str"', "1,5"),
             ("", ' t="str"', ""),
             (None, ' t="str"', ""),
+            ("007", ' t="str"', "007"),
+            ("1e5", ' t="str"', "1e5"),
+            ("0", ' t="str"', "0"),
+            ("nan", ' t="str"', "nan"),
+            ("inf", ' t="str"', "inf"),
+            ("TRUE", ' t="str"', "TRUE"),
+            ("FALSE", ' t="str"', "FALSE"),
+            ("#7", ' t="str"', "#7"),
             ("#N/A", ' t="e"', "#N/A"),
             ("#DIV/0!", ' t="e"', "#DIV/0!"),
             ("#GETTING_DATA", ' t="e"', "#GETTING_DATA"),
@@ -121,12 +129,6 @@ class TestResults:
             (pd.Timestamp("2026-01-02"), "got 2026-01-02 00:00:00 (Timestamp)"),
             (2**60, "got 1152921504606846976 (int)"),
             ([1], "got [1] (list)"),
-            ("007", "the text '007' would be stored as a number or a Boolean"),
-            ("1e5", "the text '1e5' would be stored"),
-            ("nan", "the text 'nan' would be stored"),
-            ("inf", "the text 'inf' would be stored"),
-            ("TRUE", "the text 'TRUE' would be stored"),
-            ("FALSE", "the text 'FALSE' would be stored"),
             ("x" * 32768, "the text is 32768 characters long and Excel allows 32767"),
             ("\U0001f600" * 16384, "the text is 32768 characters long"),
             ("\ud800", "lone surrogate"),
@@ -186,6 +188,14 @@ class TestResults:
         assert 't="array"' in _cell(path, "C2")
         assert "<v>60</v>" in _cell(path, "C2")
         assert "<v></v>" in _cell(path, "C3")
+
+    def test_a_dynamic_formula_takes_a_text_that_reads_as_a_number(self, tmp_path: Path) -> None:
+        """Array formulas are written by a function of their own."""
+        entry = {"formula": '=TEXT(SUM(FILTER(A$2:A$4,A$2:A$4>=A{row})),"000")', "results": ["060", "050", "TRUE"]}
+        path = _write(tmp_path / "t.xlsx", {"T": entry})
+        cells = [_cell(path, f"C{row}") for row in (2, 3, 4)]
+        assert all('t="str"' in cell and 't="array"' in cell for cell in cells)
+        assert [c.value for c in active_ws(load_workbook(path, data_only=True))["C"]] == ["T", "060", "050", "TRUE"]
 
     @pytest.mark.parametrize("in_table", [False, True])
     def test_the_results_count_for_the_capped_width(self, tmp_path: Path, in_table: bool) -> None:

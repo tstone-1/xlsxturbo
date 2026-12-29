@@ -12,8 +12,8 @@ use crate::types::{
     CustomPropertyValue, DocumentProperties, FilterTest, FormulaColumn, FreezePanes, HeaderFooter,
     Hyperlink, ImageConfig, ImageSource, MergedRange, Order, OutlineGroup, PageSetup, PageView,
     PivotTableConfig, RichTextSegment, SheetConfig, SheetProtection, SheetView, SheetVisibility,
-    SparklineConfig, TableColumnTotal, TableOptions, TextPlace, TextboxConfig, TotalFunction,
-    UnprotectedRange, UtcSecond, ValidationConfig, PRINT_SECTIONS,
+    SparklineConfig, StoredResult, TableColumnTotal, TableOptions, TextPlace, TextboxConfig,
+    TotalFunction, UnprotectedRange, UtcSecond, ValidationConfig, PRINT_SECTIONS,
 };
 use crate::write::{read_py_value, CellContent};
 use indexmap::IndexMap;
@@ -1060,26 +1060,17 @@ fn formula_column_options(
 /// The most characters a cell holds, in UTF-16 units.
 const MAX_CELL_TEXT_UTF16: usize = 32_767;
 
-/// One stored formula result, spelled as the writer takes it.
+/// One stored formula result.
 ///
-/// The writer takes every result as text and decides its type from that text:
-/// whatever parses as a number is one, `TRUE` and `FALSE` are Booleans, and
-/// eight error codes are errors. A text of that form would reach the file as
-/// another type, and `nan` or `inf` as a number Excel refuses to open, so both
-/// are refused here. An error code is wanted as an error.
-fn formula_result(value: &Bound<'_, PyAny>, context: &str) -> PyResult<String> {
+/// A text stays a text, whatever it looks like. The exception is a text that
+/// starts with `#`: the writer stores its eight error codes as errors, which is
+/// what they are wanted as, and any other as a text.
+fn formula_result(value: &Bound<'_, PyAny>, context: &str) -> PyResult<StoredResult> {
     if value.is_none() {
-        return Ok(String::new());
+        return Ok(StoredResult::Text(String::new()));
     }
     if value.is_instance_of::<pyo3::types::PyString>() {
         let text = option_text(value, context, "the text")?;
-        if text.parse::<f64>().is_ok() || text == "TRUE" || text == "FALSE" {
-            return Err(crate::errors::configuration(format!(
-                "{context}: the text '{text}' would be stored as a number or a Boolean. Give the \
-                 number, True or False if the formula returns one; a text result of this form \
-                 cannot be stored"
-            )));
-        }
         let units = text.encode_utf16().count();
         if units > MAX_CELL_TEXT_UTF16 {
             return Err(crate::errors::configuration(format!(
@@ -1087,12 +1078,16 @@ fn formula_result(value: &Bound<'_, PyAny>, context: &str) -> PyResult<String> {
                  {MAX_CELL_TEXT_UTF16} in a cell"
             )));
         }
-        return Ok(text);
+        return Ok(if text.starts_with('#') {
+            StoredResult::Inferred(text)
+        } else {
+            StoredResult::Text(text)
+        });
     }
     match read_py_value(value).map_err(crate::errors::configuration)? {
-        CellContent::Bool(true) => Ok("TRUE".to_string()),
-        CellContent::Bool(false) => Ok("FALSE".to_string()),
-        CellContent::Number(number) => Ok(number_text(number)),
+        CellContent::Bool(true) => Ok(StoredResult::Inferred("TRUE".to_string())),
+        CellContent::Bool(false) => Ok(StoredResult::Inferred("FALSE".to_string())),
+        CellContent::Number(number) => Ok(StoredResult::Inferred(number_text(number))),
         _ => Err(crate::errors::configuration(format!(
             "{context}: expected a finite number, a text, True, False or None, got {} ({})",
             value

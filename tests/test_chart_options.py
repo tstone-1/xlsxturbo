@@ -22,7 +22,7 @@ import xlsxturbo
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from xlsxturbo.types import ChartOptions
+    from xlsxturbo.types import ChartOptions, RichTextFormat
 
 DF = pd.DataFrame(
     {
@@ -2159,3 +2159,24 @@ def test_empty_sheet_prefix_is_literal(tmp_xlsx: str, title: str) -> None:
     """No sheet means the writer displays the title as plain text."""
     _write(tmp_xlsx, plain_chart("column", title=title))
     assert f"<a:t>{title}</a:t>" in _part(tmp_xlsx, CHART)
+
+
+def test_rich_text_cells_name_a_series_and_its_categories(tmp_path: Path) -> None:
+    """The names a chart stores for programs that do not calculate; 0.107.0 left these empty."""
+    path = str(tmp_path / "rich.xlsx")
+    bold: RichTextFormat = {"bold": True}
+    xlsxturbo.df_to_xlsx(
+        pd.DataFrame({"name": ["n1", "n2"], "v": [1, 2]}),
+        path,
+        rich_text={"B1": [("Rich", bold), " head"], "A2": [("Bold", bold), " one"]},
+        charts={
+            "D2": {
+                "type": "column",
+                "data_range": "Sheet1!B2:B3",
+                "categories_range": "Sheet1!A2:A3",
+                "series_name": "=Sheet1!$B$1",
+            }
+        },
+    )
+    cached = re.findall(r"<c:strCache>.*?</c:strCache>", _part(path, "xl/charts/chart1.xml"))
+    assert [re.findall(r"<c:v>(.*?)</c:v>", cache) for cache in cached] == [["Rich head"], ["Bold one", "n2"]]

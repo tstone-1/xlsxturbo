@@ -24,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   each. That raised `ConfigurationError` before.
 - An image in a cell without `alt_text` stays without one beside images that have a text. It got
   a blank before.
+- The `results` of a formula column take every text. `'007'`, `'1e5'` or `'TRUE'` is stored as a
+  text; these raised `ConfigurationError` before.
 - A cell takes every number, such as `1e300` or a p-value of `1e-300`. These raised
   `ConfigurationError` in 1.20.0, because Excel could not open the file. The limit still applies
   to numbers in charts, page margins and font sizes.
@@ -34,6 +36,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   15 pixels wide, such as Calibri 14, Calibri 20 and Arial 20. A text box of 300 pixels came out
   324, 316 and 332 pixels wide. `autofit` makes columns in these fonts 1 or 2 pixels narrower,
   as wide as Excel makes them.
+- The link of a textbox keeps its `#anchor`, and images that link to different places of one page
+  keep their own link each. The images all got the link of the first one.
+- A chart shows the text of a `rich_text` cell as the name of a series or a category in programs
+  that do not read the cells themselves. The name was empty there.
 
 ## [1.20.0] - 2026-12-26
 
