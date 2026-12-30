@@ -19,19 +19,13 @@ numbers refer to jmcnamara/rust_xlsxwriter, and the full account of each is in
 ## When rust_xlsxwriter 0.108.0 is released
 
 - [ ] Take it and remove the workarounds for #249, #250, #251 and #254, and the number check
-  (#253, #260). Done on the branch `rust-xlsxwriter-0.108`, which pins the crate to 173a7f6 since
+  (#253, #260). Done on the branch `rust-xlsxwriter-0.108`, which pins the crate to 8aab3c8 since
   2026-12-30: rebase it, replace the pin with the release, run `cargo update`, regenerate
   `THIRD-PARTY-LICENSES.md` and run every gate and the Excel checks again. Keep
   `src/apply/filters.rs`: #259 is closed, and the crate documents list filters on dates and
   formatted numbers, and error values, as differences from Excel that stay.
   Measured in `dev-docs/upstream-rust-xlsxwriter.md`, "The check of #249-#254" and its
-  subsections, the last one "Extreme numbers and object links at 173a7f6".
-- [ ] Watch [#262](https://github.com/jmcnamara/rust_xlsxwriter/issues/262) (closed): reported there on 2026-12-30 that the `%23` form of an absolute path does not
-  open when it is clicked. The branch works around it with an upper-case scheme (`drawing_url` in
-  `src/apply/media.rs`); remove that when the crate writes a plain `#`.
-- [ ] Reported on #262 on 2026-12-30, with the question whether it needs an issue of its own: the place in an object link is written with `%20` for a space
-  (`other.xlsx#'My%20Sheet'!C7`), and Excel then opens the file at its first sheet. A plain space
-  works. Measured at 173a7f6; not checked for a link inside the same workbook.
+  subsections, the last one "Object links at 8aab3c8".
 - [ ] File upstream, measured with 0.107.0 and untouched on `main` since: the font of a trendline
   label that shows R-squared alone, the total row that ignores the default font, and the first
   rich text run that loses a font equal to `Format::default()`.

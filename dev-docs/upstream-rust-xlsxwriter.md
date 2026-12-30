@@ -938,12 +938,9 @@ the same files with the target changed by hand:
 | `file:///C:\...\other.xlsx%23Second!C7` (as written) | "Cannot open the specified file." |
 | `file:///C:\...\other.xlsx#Second!C7` (control) | `Second!C7` |
 
-The maintainer keeps `%23` for an absolute path, because his Excel writes it, and says that the link
-works when it is clicked in Excel 365. Clicked in Excel 16.0 build 20729 it does not: "Windows cannot
-find" a file whose name ends in `other.xlsx%23Second!C7`. The crate escapes the `#` only for a scheme
-in lower case, so the branch hands it `FILE:///` for an absolute path with a place
-(`drawing_url` in `src/apply/media.rs`), and Excel then goes to the cell, also when a folder name has a
-space. An image in a cell has a cell link, which was right before, and keeps `file:///`.
+Clicked in Excel 16.0 build 20729, the `%23` link shows "Windows cannot find" with a file name that
+ends in `other.xlsx%23Second!C7`. Both wrong forms were reported on #262 and fixed the same day, see
+"Object links at 8aab3c8" below. An image in a cell has a cell link, which was right before.
 
 The same in Excel for Mac 16.118 (macOS 27.3), with a textbox link followed by AppleScript (`follow`) and
 the target set by hand. The target file existed in each case:
@@ -965,6 +962,23 @@ textbox link all go to the right cell. So this is a convention to document, not 
 How to repeat it: put the files in Excel's container folder, open each with `open -g -a`
 (`open workbook` through AppleScript hung), and close every dialog before the next file. A dialog
 left open makes each following case fail.
+
+#### Object links at 8aab3c8 (2026-12-30)
+
+[8aab3c8](https://github.com/jmcnamara/rust_xlsxwriter/commit/8aab3c89e65599fc852e8ab350ceef733b304760)
+replaced 173a7f6 on `main` by a force push; the commits before it are the same. The crate now writes the
+place after a plain `#` and escapes only control characters in it, for relative and absolute paths. The `%23` came from
+test files made with Excel 2007; saved again by a current Excel, they have `#`.
+
+Followed with `Hyperlink.Follow` in Excel 16.0 build 20729, every image, textbox and cell link reached
+its cell: relative, absolute and network (`file:///\\server\share\...`) paths, a folder name with a
+space, and sheet names with a space, `'`, `#`, `%`, `%20`, `&` and umlauts, also for links inside the
+same workbook. Not repeated in Excel for Mac, where the same target forms worked when set by hand (table
+above). Not measured: a `#` in the name of the other workbook.
+
+The branch `rust-xlsxwriter-0.108` pins this commit. It had handed the crate an upper-case `FILE:///`
+for absolute paths, which kept the `#`; that workaround is removed, and 48 links written by xlsxturbo
+without it all reached their cells. `tests/test_object_links.py` pins the stored targets.
 
 ## Outline groups: two crate defects
 
