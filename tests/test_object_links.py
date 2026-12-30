@@ -45,6 +45,15 @@ def test_a_relative_path_keeps_the_place_in_the_workbook(option: str) -> None:
 
 
 @pytest.mark.parametrize("option", ["images", "textboxes"])
+@pytest.mark.parametrize("path", ["file:///C:/a dir/other.xlsx", "file:///C:\\data\\other.xlsx"])
+def test_an_absolute_path_keeps_the_place_in_the_workbook(option: str, path: str) -> None:
+    """Excel looks for a file named ``other.xlsx%23Sheet1!A3`` when the ``#`` is escaped."""
+    with_place, without = _links(option, [f"{path}#Sheet1!A3", path])
+    assert with_place == path.replace("file", "FILE").replace(" ", "%20") + "#Sheet1!A3"
+    assert without == path.replace(" ", "%20")
+
+
+@pytest.mark.parametrize("option", ["images", "textboxes"])
 def test_the_same_link_is_stored_once(option: str) -> None:
     """Two objects with one link share its relationship."""
     assert _links(option, ["https://example.com/a#top"] * 2) == ["https://example.com/a#top"] * 2

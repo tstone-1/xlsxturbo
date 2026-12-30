@@ -43,8 +43,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   file.
 - A number closer to zero than about 2.2e-308 is written as 0 in a conditional format cell rule
   and a `decimal` validation. Excel could not open the file; in a cell it reads such a number as 0.
-- The link of an image or a textbox to a place in another workbook keeps the place when the path
-  is relative.
+- The link of an image or a textbox to a place in another workbook, such as
+  `file:///C:/data/other.xlsx#Sheet1!A3`, opens that place. An image link with an absolute path
+  could not be opened, and the other links opened the file without going to the place.
 - A chart shows the text of a `rich_text` cell as the name of a series or a category in programs
   that do not read the cells themselves. The name was empty there.
 
