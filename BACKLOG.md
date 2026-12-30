@@ -29,7 +29,7 @@ numbers refer to jmcnamara/rust_xlsxwriter, and the full account of each is in
 - [ ] Watch [#262](https://github.com/jmcnamara/rust_xlsxwriter/issues/262) (closed): reported there on 2026-12-30 that the `%23` form of an absolute path does not
   open when it is clicked. The branch works around it with an upper-case scheme (`drawing_url` in
   `src/apply/media.rs`); remove that when the crate writes a plain `#`.
-- [ ] File upstream: the place in an object link is written with `%20` for a space
+- [ ] Reported on #262 on 2026-12-30, with the question whether it needs an issue of its own: the place in an object link is written with `%20` for a space
   (`other.xlsx#'My%20Sheet'!C7`), and Excel then opens the file at its first sheet. A plain space
   works. Measured at 173a7f6; not checked for a link inside the same workbook.
 - [ ] File upstream, measured with 0.107.0 and untouched on `main` since: the font of a trendline
