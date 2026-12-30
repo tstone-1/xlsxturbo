@@ -205,42 +205,13 @@ fn refuse_together(view: &OptionMap<'_, '_>, key: &str, other: &str) -> Result<(
     Ok(())
 }
 
-/// `url` in the form that opens the place behind its `#`, for an object on the
-/// drawing layer (not for an image in a cell, whose link is a cell link).
-///
-/// For `file://` with an absolute path rust_xlsxwriter writes that `#` as `%23`,
-/// and Excel looks for a file named `other.xlsx%23Sheet1!A3` (clicked in Excel
-/// 16.0 on 2026-12-30). It keeps this form on purpose (#262). It matches the
-/// scheme in lower case only and leaves any other address as it is, and Excel
-/// reads `FILE:` like `file:`.
-fn drawing_url(url: String) -> String {
-    let Some(rest) = url.strip_prefix("file://") else {
-        return url;
-    };
-    let path = rest.strip_prefix('/').unwrap_or(rest);
-    let is_absolute = path.starts_with(r"\\") || path.as_bytes().get(1) == Some(&b':');
-    if is_absolute && path.contains('#') {
-        format!("FILE://{rest}")
-    } else {
-        url
-    }
-}
-
-/// Build the link of an image or textbox on the drawing layer.
+/// Build the link of an image or textbox from `url` and `tip`.
 fn object_url(view: &OptionMap<'_, '_>) -> Result<Option<Url>, String> {
-    link_from(view, drawing_url)
-}
-
-/// Build a link from `url`, passed through `address`, and `tip`.
-fn link_from(
-    view: &OptionMap<'_, '_>,
-    address: fn(String) -> String,
-) -> Result<Option<Url>, String> {
     let url = view.string("url")?;
     let tip = view.string("tip")?;
     match (url, tip) {
         (Some(url), tip) => {
-            let mut link = Url::new(address(url));
+            let mut link = Url::new(url);
             if let Some(tip) = tip {
                 link = link.set_tip(tip);
             }
@@ -359,7 +330,7 @@ fn place_in_cell(
         image = image.set_alt_text(text);
     }
     image = image.set_decorative(view.bool("decorative")?.unwrap_or(false));
-    if let Some(link) = link_from(view, |url| url)? {
+    if let Some(link) = object_url(view)? {
         image = image
             .set_url(link)
             .map_err(|e| format!("{context}: 'url': {e}"))?;

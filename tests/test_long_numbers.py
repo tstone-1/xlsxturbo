@@ -133,12 +133,13 @@ class TestOptions:
     @staticmethod
     def _bounds(path: str, value: float, rule: dict[str, Any]) -> str:
         """The sheet with ``value`` in two rules, a validation and a sparkline."""
+        rules: dict[str, Any] = {
+            "A": {**rule, "criteria": ">", "value": value},
+            "B": {**rule, "criteria": "between", "min_value": value, "max_value": 1},
+        }
         xlsxturbo.df_to_xlsx(
             pd.DataFrame({"A": [1.0], "B": [1.0], "C": [1.0]}), path,
-            conditional_formats={
-                "A": {**rule, "criteria": ">", "value": value},
-                "B": {**rule, "criteria": "between", "min_value": value, "max_value": 1},
-            },
+            conditional_formats=rules,
             validations={"C": {"type": "decimal", "min": value}},
             sparklines={"E2": {
                 "range": "Sheet1!A2:C2", "custom_max": value, "custom_min": value, "line_weight": abs(value),

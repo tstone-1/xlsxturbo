@@ -49,8 +49,17 @@ def test_a_relative_path_keeps_the_place_in_the_workbook(option: str) -> None:
 def test_an_absolute_path_keeps_the_place_in_the_workbook(option: str, path: str) -> None:
     """Excel looks for a file named ``other.xlsx%23Sheet1!A3`` when the ``#`` is escaped."""
     with_place, without = _links(option, [f"{path}#Sheet1!A3", path])
-    assert with_place == path.replace("file", "FILE").replace(" ", "%20") + "#Sheet1!A3"
+    assert with_place == path.replace(" ", "%20") + "#Sheet1!A3"
     assert without == path.replace(" ", "%20")
+
+
+@pytest.mark.parametrize("option", ["images", "textboxes"])
+@pytest.mark.parametrize("path", ["file:///other.xlsx", "file:///C:/data/other.xlsx"])
+@pytest.mark.parametrize("sheet", ["My Sheet", "A#B", "50% off", "A%20B", "It''s", "Zo\u00eb"])
+def test_the_place_is_stored_as_it_is_written(option: str, path: str, sheet: str) -> None:
+    """Excel opens the first sheet when a space in the sheet name is stored as ``%20`` (#262)."""
+    stored = path if ":/" in path.removeprefix("file:///") else path.removeprefix("file:///")
+    assert _links(option, [f"{path}#'{sheet}'!C7"]) == [f"{stored}#'{sheet}'!C7"]
 
 
 @pytest.mark.parametrize("option", ["images", "textboxes"])
