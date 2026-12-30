@@ -63,6 +63,13 @@ def test_the_place_is_stored_as_it_is_written(option: str, path: str, sheet: str
 
 
 @pytest.mark.parametrize("option", ["images", "textboxes"])
+def test_four_slashes_make_a_posix_path_absolute(option: str) -> None:
+    """With three, ``Users/me/other.xlsx`` is a path relative to the workbook."""
+    urls = ["file:////Users/me/other.xlsx#Sheet1!A3", "file:///Users/me/other.xlsx#Sheet1!A3"]
+    assert _links(option, urls) == ["/Users/me/other.xlsx#Sheet1!A3", "Users/me/other.xlsx#Sheet1!A3"]
+
+
+@pytest.mark.parametrize("option", ["images", "textboxes"])
 def test_the_same_link_is_stored_once(option: str) -> None:
     """Two objects with one link share its relationship."""
     assert _links(option, ["https://example.com/a#top"] * 2) == ["https://example.com/a#top"] * 2
