@@ -1,9 +1,10 @@
 """Numbers and font sizes that make Excel reject the whole file.
 
-The writer puts every digit of a chart or margin number in the file, and Excel does not
-open a file with one of more than 254 characters, or with a cell font outside 1 to 409.55
-points. Both limits were measured with Excel 16.0 on 2026-12-26. A cell takes any number:
-the writer uses the exponent form there (#253).
+Excel does not open a file with a chart, margin, cell or font number of more than 254
+characters. The writer uses the exponent form since 0.108.0 (#253, #260), so each of them
+takes any number. What Excel still refuses, measured with Excel 16.0 on 2026-12-26 and -30:
+a cell font outside 1 to 409.55 points, a denormal in a cell rule, a validation or a
+sparkline, a cell rule beyond Excel's largest number, and a line weight over 1584 points.
 """
 from __future__ import annotations
 
@@ -87,26 +88,87 @@ class TestOptions:
 
     @pytest.mark.parametrize("key", CHART_NUMBERS)
     def test_chart_numbers(self, tmp_xlsx: str, key: str) -> None:
-        """Every number of a chart is written up to the limit and refused beyond it."""
+        """Every number of a chart is written in the short form."""
         df = pd.DataFrame({"A": [1.0, 2.0, 3.0]})
-        good: Any = {"D2": self._chart(CHART_NUMBERS[key](1e-252))}
-        xlsxturbo.df_to_xlsx(df, tmp_xlsx, charts=good)
-        assert f'"{1e-252:.252f}"' in _part(tmp_xlsx, "xl/charts/chart1.xml")
-        bad: Any = {"D2": self._chart(CHART_NUMBERS[key](1e-300))}
-        with pytest.raises(xlsxturbo.ConfigurationError, match=rf"'{key}': the number 1e-300"):
-            xlsxturbo.df_to_xlsx(df, tmp_xlsx, charts=bad)
+        for value in (1e-300, 1e300, 1.7976931348623157e308, 5e-324):
+            chart: Any = {"D2": self._chart(CHART_NUMBERS[key](value))}
+            xlsxturbo.df_to_xlsx(df, tmp_xlsx, charts=chart)
+            texts = re.findall(r'val="([^"]*E[-+][^"]*)"', _part(tmp_xlsx, "xl/charts/chart1.xml"))
+            assert [float(text) for text in texts] == [value]
+            assert len(texts[0]) < 30
 
     def test_chart_layout_and_margin(self, tmp_xlsx: str) -> None:
-        """The two options whose own range check lets a tiny number through."""
+        """The two options with a range of their own take a tiny number, too."""
         df = pd.DataFrame({"A": [1.0]})
         chart: Any = {
             "type": "column", "data_range": "Sheet1!$A$2:$A$2", "title": "T",
             "title_layout": {"x": 1e-300, "y": 0.1},
         }
-        with pytest.raises(xlsxturbo.ConfigurationError, match="'x': the number 1e-300"):
-            xlsxturbo.df_to_xlsx(df, tmp_xlsx, charts={"D2": chart})
-        with pytest.raises(xlsxturbo.ConfigurationError, match="'left': the number 1e-300"):
-            xlsxturbo.df_to_xlsx(df, tmp_xlsx, page_setup={"margins": {"left": 1e-300}})
+        xlsxturbo.df_to_xlsx(df, tmp_xlsx, charts={"D2": chart}, page_setup={"margins": {"left": 1e-300}})
+        x = re.search(r'<c:x val="([^"]*)"', _part(tmp_xlsx, "xl/charts/chart1.xml"))
+        left = re.search(r'<pageMargins left="([^"]*)"', _part(tmp_xlsx, "xl/worksheets/sheet1.xml"))
+        assert x
+        assert left
+        assert (x[1], left[1]) == ("1E-300", "1E-300")
+
+    @pytest.mark.parametrize("value", [5e-324, -1e-310, 2.225e-308])
+    def test_a_denormal_is_written_as_zero(self, tmp_xlsx: str, value: float) -> None:
+        """Excel does not open a rule, a validation or a sparkline with one."""
+        rule: Any = {"type": "cell", "format": {"bold": True}}
+        sheet = self._bounds(tmp_xlsx, value, rule)
+        assert re.findall(r"<formula>([^<]*)", sheet) == ["0", "0", "1"]
+        assert re.findall(r"<formula1>([^<]*)", sheet) == ["0"]
+        assert 'manualMax="0"' in sheet
+        assert 'manualMin="0"' in sheet
+        assert 'lineWeight="0"' in sheet
+
+    def test_the_smallest_normal_number_is_kept(self, tmp_xlsx: str) -> None:
+        """The control: Excel opens it in each of these places."""
+        value = 2.2250738585072014e-308
+        sheet = self._bounds(tmp_xlsx, value, {"type": "cell", "format": {"bold": True}})
+        texts = re.findall(r"<formula>([^<]*)", sheet) + re.findall(r"<formula1>([^<]*)", sheet)
+        texts += re.findall(r'(?:manualMax|manualMin|lineWeight)="([^"]*)"', sheet)
+        assert [float(text) for text in texts] == [value, value, 1, value, value, value, value]
+
+    @staticmethod
+    def _bounds(path: str, value: float, rule: dict[str, Any]) -> str:
+        """The sheet with ``value`` in two rules, a validation and a sparkline."""
+        xlsxturbo.df_to_xlsx(
+            pd.DataFrame({"A": [1.0], "B": [1.0], "C": [1.0]}), path,
+            conditional_formats={
+                "A": {**rule, "criteria": ">", "value": value},
+                "B": {**rule, "criteria": "between", "min_value": value, "max_value": 1},
+            },
+            validations={"C": {"type": "decimal", "min": value}},
+            sparklines={"E2": {
+                "range": "Sheet1!A2:C2", "custom_max": value, "custom_min": value, "line_weight": abs(value),
+            }},
+        )
+        return _part(path, "xl/worksheets/sheet1.xml")
+
+    @pytest.mark.parametrize("rule", [
+        {"criteria": ">", "value": 1e308},
+        {"criteria": "between", "min_value": 0, "max_value": 1e308},
+        {"criteria": "not_between", "min_value": -1e308, "max_value": 0},
+    ])
+    def test_a_rule_beyond_excels_largest_number_is_refused(self, tmp_xlsx: str, rule: dict[str, Any]) -> None:
+        """The largest number itself is written."""
+        df = pd.DataFrame({"A": [1.0]})
+        entry: Any = {"type": "cell", "format": {"bold": True}, **rule}
+        with pytest.raises(xlsxturbo.ConfigurationError, match="beyond Excel's largest number"):
+            xlsxturbo.df_to_xlsx(df, tmp_xlsx, conditional_formats={"A": entry})
+        entry = {k: 9.99999999999999e307 if v == 1e308 else -9.99999999999999e307 if v == -1e308 else v
+                 for k, v in entry.items()}
+        xlsxturbo.df_to_xlsx(df, tmp_xlsx, conditional_formats={"A": entry})
+        assert "E+307</formula>" in _part(tmp_xlsx, "xl/worksheets/sheet1.xml")
+
+    def test_line_weight(self, tmp_xlsx: str) -> None:
+        """Excel opens a sparkline of up to 1584 points."""
+        df = pd.DataFrame({"A": [1.0]})
+        xlsxturbo.df_to_xlsx(df, tmp_xlsx, sparklines={"E2": {"range": "Sheet1!A2:A2", "line_weight": 1584}})
+        assert 'lineWeight="1584"' in _part(tmp_xlsx, "xl/worksheets/sheet1.xml")
+        with pytest.raises(xlsxturbo.ConfigurationError, match="'line_weight' must be at most 1584 points"):
+            xlsxturbo.df_to_xlsx(df, tmp_xlsx, sparklines={"E2": {"range": "Sheet1!A2:A2", "line_weight": 1584.5}})
 
     def test_options_excel_reads_stay_allowed(self, tmp_xlsx: str) -> None:
         """Excel opens a rule, a sparkline, a filter and a formula result of this size."""
@@ -150,7 +212,7 @@ class TestFontSize:
             xlsxturbo.df_to_xlsx(pd.DataFrame({"A": [1.0]}), tmp_xlsx, **kwargs)
 
     def test_rich_text_and_notes(self, tmp_xlsx: str) -> None:
-        """Excel opens any size there, but not a long number."""
+        """Excel opens any size there."""
         df = pd.DataFrame({"A": [1.0]})
         for size in (0.5, 500, 1e-300):
             options: dict[str, Any] = {
@@ -159,11 +221,10 @@ class TestFontSize:
             }
             for key, value in options.items():
                 kwargs: Any = {key: value}
-                if size == 1e-300:
-                    with pytest.raises(xlsxturbo.ConfigurationError, match="the number 1e-300"):
-                        xlsxturbo.df_to_xlsx(df, tmp_xlsx, **kwargs)
-                else:
-                    xlsxturbo.df_to_xlsx(df, tmp_xlsx, **kwargs)
+                xlsxturbo.df_to_xlsx(df, tmp_xlsx, **kwargs)
+                part = "xl/comments1.xml" if key == "comments" else "xl/sharedStrings.xml"
+                sizes = [float(text) for text in re.findall(r'<sz val="([^"]*)"', _part(tmp_xlsx, part))]
+                assert size in sizes
 
     @pytest.mark.parametrize(("size", "opens"), [
         (0, True), (0.99, False), (1, True), (4000, True), (4001, False),

@@ -553,24 +553,19 @@ pub(crate) fn reject_array_constant(
     Ok(())
 }
 
-/// The longest number Excel reads in a chart or a page margin, in characters.
-const MAX_NUMBER_LENGTH: usize = 254;
+/// Excel's largest number, as Excel itself displays it.
+pub(crate) const EXCEL_MAX_NUMBER: f64 = 9.99999999999999e307;
 
-/// Refuse a number that makes Excel reject the whole file.
+/// `number`, with a denormal (closer to zero than about 2.2e-308) replaced by 0.
 ///
-/// rust_xlsxwriter writes every digit of a number in a chart, a margin or a font
-/// size, 1e300 as 301 of them, and Excel does not open a file with one of more
-/// than 254 characters, the sign and the decimal point included. Cells are
-/// written in the exponent form and need no check (rust_xlsxwriter #253).
-pub(crate) fn reject_long_number(number: f64) -> Result<(), String> {
-    let length = number.to_string().len();
-    if length > MAX_NUMBER_LENGTH {
-        return Err(format!(
-            "the number {number:e} takes {length} characters written out, and Excel does not \
-             open a file with a number of more than {MAX_NUMBER_LENGTH}"
-        ));
+/// Excel has no denormals: it reads one in a cell as 0, and does not open a file
+/// with one in a cell rule, a validation or a sparkline (measured 2026-12-30).
+pub(crate) fn flush_denormal(number: f64) -> f64 {
+    if number.is_subnormal() {
+        0.0
+    } else {
+        number
     }
-    Ok(())
 }
 
 /// Infallible variant of `PyAny::get_type().name()` returning "unknown" on failure.
@@ -753,17 +748,6 @@ impl<'py, 'm> OptionMap<'py, 'm> {
                 "{}: '{}' must be a finite number, got {}",
                 self.context, key, v
             ));
-        }
-        Ok(value)
-    }
-
-    /// [`Self::finite_f64`], also refusing a number Excel does not open (see
-    /// [`reject_long_number`]). For a value that reaches a chart or a
-    /// font; Excel reads a long number in a rule, a validation or a sparkline.
-    pub(crate) fn short_f64(&self, key: &str) -> Result<Option<f64>, String> {
-        let value = self.finite_f64(key)?;
-        if let Some(v) = value {
-            reject_long_number(v).map_err(|e| format!("{}: '{}': {}", self.context, key, e))?;
         }
         Ok(value)
     }

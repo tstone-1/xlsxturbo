@@ -4,7 +4,10 @@ use crate::parse::{
     is_excel_date_serial, matches_pattern, naive_datetime_to_excel, NaiveDate, NaiveDateTime,
     NaiveTime,
 };
-use crate::types::{pytype_name, reject_array_constant, OptionMap, ValidationConfig};
+use crate::types::{
+    flush_denormal, pytype_name, reject_array_constant, OptionMap, ValidationConfig,
+    EXCEL_MAX_NUMBER,
+};
 use indexmap::IndexMap;
 use pyo3::prelude::*;
 use pyo3::types::{PyDate, PyDateTime, PyString, PyTime};
@@ -96,9 +99,6 @@ fn validation_i32_field(view: &OptionMap<'_, '_>, key: &str) -> Result<Option<i3
     ))
 }
 
-/// Excel's largest number, as Excel itself displays it.
-const EXCEL_MAX_NUMBER: f64 = 9.99999999999999e307;
-
 /// Extract a finite `f64` for `decimal` validation's `min`/`max` that Excel
 /// can hold.
 ///
@@ -120,7 +120,7 @@ fn validation_decimal_field(view: &OptionMap<'_, '_>, key: &str) -> Result<Optio
             ));
         }
     }
-    Ok(value)
+    Ok(value.map(flush_denormal))
 }
 
 /// The rule for a `min`/`max` pair: `Between` when both are given, a one-sided

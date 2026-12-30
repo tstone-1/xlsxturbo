@@ -272,12 +272,9 @@ number.
 ### Very large and very small numbers
 
 A cell takes every number a float can hold, such as `1e300` or a p-value of `1e-300`. Excel
-reads a number below about `2.2e-308` as 0; the file holds the exact value.
-
-A chart option (an axis bound, a unit, a trendline or an error bar), a page margin and a font
-size are written with every digit, and Excel does not open a file with one of more than 254
-characters. Such a number raises `ConfigurationError` and no file is written. The limit lies near
-`1e253` and `1e-252`.
+reads a number below about `2.2e-308` as 0; the file holds the exact value. In a conditional
+format, a validation or a sparkline such a number is written as 0, because Excel does not open
+the file otherwise.
 
 ### Complex numbers
 

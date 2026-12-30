@@ -39,6 +39,12 @@ def test_each_object_keeps_the_place_in_the_page(option: str) -> None:
 
 
 @pytest.mark.parametrize("option", ["images", "textboxes"])
+def test_a_relative_path_keeps_the_place_in_the_workbook(option: str) -> None:
+    """Up to rust_xlsxwriter 0.107.0 the place was lost (#262)."""
+    assert _links(option, ["file:///other.xlsx#Sheet1!A3"]) == ["other.xlsx#Sheet1!A3"]
+
+
+@pytest.mark.parametrize("option", ["images", "textboxes"])
 def test_the_same_link_is_stored_once(option: str) -> None:
     """Two objects with one link share its relationship."""
     assert _links(option, ["https://example.com/a#top"] * 2) == ["https://example.com/a#top"] * 2

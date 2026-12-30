@@ -27,8 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The `results` of a formula column take every text. `'007'`, `'1e5'` or `'TRUE'` is stored as a
   text; these raised `ConfigurationError` before.
 - A cell takes every number, such as `1e300` or a p-value of `1e-300`. These raised
-  `ConfigurationError` in 1.20.0, because Excel could not open the file. The limit still applies
-  to numbers in charts, page margins and font sizes.
+  `ConfigurationError` in 1.20.0, because Excel could not open the file. The same goes for the
+  numbers of a chart, a page margin and the font size of a rich text or a comment.
 
 ### Fixed
 
@@ -38,6 +38,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as wide as Excel makes them.
 - The link of a textbox keeps its `#anchor`, and images that link to different places of one page
   keep their own link each. The images all got the link of the first one.
+- A `conditional_formats` threshold beyond Excel's largest number (9.99999999999999E+307) and a
+  sparkline `line_weight` over 1584 points raise `ConfigurationError`. Excel could not open the
+  file.
+- A number closer to zero than about 2.2e-308 is written as 0 in a conditional format cell rule
+  and a `decimal` validation. Excel could not open the file; in a cell it reads such a number as 0.
+- The link of an image or a textbox to a place in another workbook keeps the place when the path
+  is relative.
 - A chart shows the text of a `rich_text` cell as the name of a series or a category in programs
   that do not read the cells themselves. The name was empty there.
 

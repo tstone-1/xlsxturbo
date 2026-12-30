@@ -186,7 +186,8 @@ conditional_formats={'score': {'type': 'cell', 'criteria': 'between', 'min_value
 ```
 
 Numeric comparison thresholds must be finite. NaN and positive or negative infinity
-raise `ConfigurationError`; string comparison values remain supported. A `value` of
+raise `ConfigurationError`, and so does a threshold beyond Excel's largest number,
+9.99999999999999E+307; string comparison values remain supported. A `value` of
 `True` or `False` is not a number here and raises `ConfigurationError` too.
 
 String comparisons use the literal text supplied in Python. For `equal_to`,

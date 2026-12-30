@@ -164,7 +164,7 @@ pub(super) fn pixel_size(view: &OptionMap<'_, '_>, key: &str) -> Result<Option<u
 
 /// A finite number above zero (a font size).
 pub(super) fn positive_f64(view: &OptionMap<'_, '_>, key: &str) -> Result<Option<f64>, String> {
-    let value = view.short_f64(key)?;
+    let value = view.finite_f64(key)?;
     if let Some(v) = value.filter(|&v| v <= 0.0) {
         return Err(format!(
             "{}: '{}' must be greater than 0, got {}",

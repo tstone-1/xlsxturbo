@@ -462,7 +462,7 @@ xlsxturbo.df_to_xlsx(df, "sparklines.xlsx",
 - `show_axis` (bool): Show a horizontal axis line
 - `color` (str): Sparkline series color (`'#RRGGBB'` or named)
 - `high_point_color`, `low_point_color`, `first_point_color`, `last_point_color`, `negative_points_color`, `markers_color` (str): Per-feature colors
-- `line_weight` (float): Line weight in points (line sparklines)
+- `line_weight` (float, at most 1584): Line weight in points (line sparklines)
 - `custom_max`, `custom_min` (float): Fixed vertical-axis bounds
 - `group_max`, `group_min` (bool): Share a common max/min across a grouped sparkline
 - `date_range` (str): Sheet-qualified range supplying X-axis date values
