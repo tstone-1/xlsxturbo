@@ -983,11 +983,16 @@ reached their cells too: relative paths and absolute ones with four slashes, to 
 `My Sheet`, `A#B` and `50% off`.
 
 **A `#` in the name of the other workbook** works in Excel when the target has `%23`
-(`a%23b.xlsx#Second!C7`, relative and absolute, for cell and image links). The crate splits the URL at the
+(`a%23b.xlsx#Second!C7`, relative and absolute, for cell and image links). At 8aab3c8 the crate splits the URL at the
 first `#`, so the name has to be passed as `a%23b.xlsx`, and that is stored as `a%2523b.xlsx`, which Excel
 cannot open. Its documentation says that a URL with `%xx` escapes is passed on unchanged, but
 `Url::is_escaped` knows a fixed list of escapes without `%23`. A path that also has a listed escape is
-passed on: `my%20dir/a%23b.xlsx#Second!C7` opens `a#b.xlsx` at the cell. Not reported yet.
+passed on: `my%20dir/a%23b.xlsx#Second!C7` opens `a#b.xlsx` at the cell.
+
+No separate report needed. At 948492d, `Url::is_escaped` includes `%23`. With the same
+relative and absolute links to `a%23b.xlsx#Second!C7`, the cell and image targets in the
+saved XML contain `%23` at 948492d and `%2523` at 8aab3c8. Both keep `Second!C7` and
+the control link to `other.xlsx` unchanged. Recheck these paths on the release build.
 
 The branch `rust-xlsxwriter-0.108` pins this commit. It had handed the crate an upper-case `FILE:///`
 for absolute paths, which kept the `#`; that workaround is removed, and 48 links written by xlsxturbo
