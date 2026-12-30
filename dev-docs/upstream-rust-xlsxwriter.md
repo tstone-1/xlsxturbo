@@ -906,6 +906,41 @@ against xlsxturbo 1.20.0 from PyPI (crate 0.107.0).
 - **Names of a chart from a rich text cell** (commit 4c7656e, XlsxWriter #1254) are in the chart's
   cache now; 0.107.0 leaves them empty.
 
+#### Extreme numbers and object links at 173a7f6 (2026-12-30)
+
+Measured at [173a7f6](https://github.com/jmcnamara/rust_xlsxwriter/commit/173a7f632b9a446498cb132cba81bba6032c5fe4),
+which closes #206, #259, #260 and #262, with Excel 16.0 build 20729 and `scripts/excel_open_check.ps1`.
+
+**Numbers (#260).** Every number of a chart, a margin and a rich text or note font now has the
+exponent form. Excel opened each of them with 1e254, 1e300, 1.7976931348623157e308, 1e-300, 5e-324 and
+-1e300, where the option takes the value. `types::reject_long_number` is gone on the branch. What
+Excel still refuses has nothing to do with the length:
+
+| Place | Refused | 1.20.0 |
+|---|---|---|
+| cell rule of a conditional format | denormals (5e-324, 1e-310), above 9.99999999999999e307 | the same |
+| `decimal` validation | denormals | the same |
+| sparkline maximum, minimum, line weight | denormals, 2.225e-308 included | maximum opens, the others not measured |
+| sparkline line weight | above 1584 points (1585 is refused) | the same |
+
+Colour scales, data bars, filters and row heights open with all of them. The branch writes 0 for a
+denormal in the first three places (`types::flush_denormal`), because Excel reads one in a cell as 0
+as well, and raises for the other two limits.
+
+**Links (#262).** The link was followed with `Hyperlink.Follow` in a hidden Excel. The controls are
+the same files with the target changed by hand:
+
+| Target | Excel goes to |
+|---|---|
+| `other.xlsx#Second!C7` (as written) | `Second!C7` |
+| `other.xlsx#'My%20Sheet'!C7` (as written) | the first sheet, A1 |
+| `other.xlsx#'My Sheet'!C7` (control) | `My Sheet!C7` |
+| `file:///C:\...\other.xlsx%23Second!C7` (as written) | "Cannot open the specified file." |
+| `file:///C:\...\other.xlsx#Second!C7` (control) | `Second!C7` |
+
+The maintainer keeps `%23` for an absolute path, because his Excel writes it, and says that the link
+works when it is clicked in Excel 365. `Follow` is not a click, so that is still to be checked.
+
 ## Outline groups: two crate defects
 
 Measured 2026-12-11; neither changes what Excel shows.
