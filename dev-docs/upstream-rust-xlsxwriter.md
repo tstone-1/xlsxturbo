@@ -939,7 +939,11 @@ the same files with the target changed by hand:
 | `file:///C:\...\other.xlsx#Second!C7` (control) | `Second!C7` |
 
 The maintainer keeps `%23` for an absolute path, because his Excel writes it, and says that the link
-works when it is clicked in Excel 365. `Follow` is not a click, so that is still to be checked.
+works when it is clicked in Excel 365. Clicked in Excel 16.0 build 20729 it does not: "Windows cannot
+find" a file whose name ends in `other.xlsx%23Second!C7`. The crate escapes the `#` only for a scheme
+in lower case, so the branch hands it `FILE:///` for an absolute path with a place
+(`drawing_url` in `src/apply/media.rs`), and Excel then goes to the cell, also when a folder name has a
+space. An image in a cell has a cell link, which was right before, and keeps `file:///`.
 
 ## Outline groups: two crate defects
 
