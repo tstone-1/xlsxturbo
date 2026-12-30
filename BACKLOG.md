@@ -26,6 +26,9 @@ numbers refer to jmcnamara/rust_xlsxwriter, and the full account of each is in
   formatted numbers, and error values, as differences from Excel that stay.
   Measured in `dev-docs/upstream-rust-xlsxwriter.md`, "The check of #249-#254" and its
   subsections, the last one "Object links at 8aab3c8".
+- [ ] File upstream: a link to a workbook with a `#` in its name cannot be written, because `%23` is
+  stored as `%2523` (`Url::is_escaped` does not list it). Measured at 8aab3c8 in "Object links at
+  8aab3c8". Low priority: a rare file name.
 - [ ] File upstream, measured with 0.107.0 and untouched on `main` since: the font of a trendline
   label that shows R-squared alone, the total row that ignores the default font, and the first
   rich text run that loses a font equal to `Format::default()`.

@@ -973,8 +973,16 @@ test files made with Excel 2007; saved again by a current Excel, they have `#`.
 Followed with `Hyperlink.Follow` in Excel 16.0 build 20729, every image, textbox and cell link reached
 its cell: relative, absolute and network (`file:///\\server\share\...`) paths, a folder name with a
 space, and sheet names with a space, `'`, `#`, `%`, `%20`, `&` and umlauts, also for links inside the
-same workbook. Not repeated in Excel for Mac, where the same target forms worked when set by hand (table
-above). Not measured: a `#` in the name of the other workbook.
+same workbook. In Excel for Mac 16.118, 16 image and textbox links written by xlsxturbo at this commit
+reached their cells too: relative paths and absolute ones with four slashes, to sheets named `Second`,
+`My Sheet`, `A#B` and `50% off`.
+
+**A `#` in the name of the other workbook** works in Excel when the target has `%23`
+(`a%23b.xlsx#Second!C7`, relative and absolute, for cell and image links). The crate splits the URL at the
+first `#`, so the name has to be passed as `a%23b.xlsx`, and that is stored as `a%2523b.xlsx`, which Excel
+cannot open. Its documentation says that a URL with `%xx` escapes is passed on unchanged, but
+`Url::is_escaped` knows a fixed list of escapes without `%23`. A path that also has a listed escape is
+passed on: `my%20dir/a%23b.xlsx#Second!C7` opens `a#b.xlsx` at the cell. Not reported yet.
 
 The branch `rust-xlsxwriter-0.108` pins this commit. It had handed the crate an upper-case `FILE:///`
 for absolute paths, which kept the `#`; that workaround is removed, and 48 links written by xlsxturbo
