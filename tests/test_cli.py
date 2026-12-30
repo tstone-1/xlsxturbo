@@ -12,6 +12,7 @@ import os
 import re
 import subprocess
 import sys
+import zipfile
 from importlib.metadata import entry_points
 from pathlib import Path
 
@@ -39,6 +40,14 @@ def csv_file(tmp_path: Path) -> Path:
 
 class TestConversion:
     """What the command does when asked correctly."""
+
+    def test_streaming(self, csv_file: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+        """Check the actual worksheet so dropping the flag at dispatch fails."""
+        target = tmp_path / "out.xlsx"
+        assert cli.main([str(csv_file), str(target), "--streaming", "--parallel"]) == 0
+        assert capsys.readouterr().out.strip() == "OK 2 2"
+        with zipfile.ZipFile(target) as book:
+            assert b'inlineStr' in book.read("xl/worksheets/sheet1.xml")
 
     def test_success_prints_ok_and_writes_the_file(
         self, csv_file: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]

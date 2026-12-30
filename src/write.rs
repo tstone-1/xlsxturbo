@@ -196,7 +196,8 @@ pub(crate) fn write_cell(
     value: CellValue,
     date_format: &Format,
     datetime_format: &Format,
-) -> Result<(), String> {
+) -> Result<(), ConvertError> {
+    let context = || format!("Write error at row {}, column {}", row + 1, col + 1);
     let written = match value {
         CellValue::Empty => {
             // rust_xlsxwriter emits nothing for an empty string, so this leaves
@@ -213,7 +214,9 @@ pub(crate) fn write_cell(
             }
         }
         CellValue::Float(v) => {
-            reject_long_number(v).map_err(|e| format!("{e}; {LONG_NUMBER_ADVICE}"))?;
+            reject_long_number(v).map_err(|e| {
+                ConvertError::Config(format!("{}: {e}; {LONG_NUMBER_ADVICE}", context()))
+            })?;
             worksheet.write_number(row, col, v)
         }
         CellValue::Boolean(v) => worksheet.write_boolean(row, col, v),
@@ -221,7 +224,7 @@ pub(crate) fn write_cell(
         CellValue::DateTime(v) => worksheet.write_number_with_format(row, col, v, datetime_format),
         CellValue::String(v) => worksheet.write_string(row, col, &v),
     };
-    written.map(|_| ()).map_err(|e| e.to_string())
+    written.map(|_| ()).map_err(|e| write_error(context(), e))
 }
 
 /// Read a Python value as the content of a cell.

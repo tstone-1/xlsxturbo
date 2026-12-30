@@ -21,6 +21,9 @@ xlsxturbo.csv_to_xlsx("data.csv", "report.xlsx", sheet_name="Sales Data")
 # (see the performance page)
 xlsxturbo.csv_to_xlsx("big_data.csv", "output.xlsx", parallel=True)
 
+# Keep memory bounded for large files
+xlsxturbo.csv_to_xlsx("big_data.csv", "output.xlsx", streaming=True)
+
 # Handle ambiguous dates (01-02-2024: is it Jan 2 or Feb 1?)
 xlsxturbo.csv_to_xlsx("us_data.csv", "output.xlsx", date_order="us")   # January 2
 xlsxturbo.csv_to_xlsx("eu_data.csv", "output.xlsx", date_order="eu")   # February 1
@@ -33,7 +36,17 @@ xlsxturbo.csv_to_xlsx("eu_data.csv", "output.xlsx", date_order="eu")   # Februar
 
 The worksheet can hold up to 1,048,576 records and 16,384 fields per record,
 including empty fields. Parallel conversion parses 10,000 rows at a time.
-The workbook retains populated cells in memory until the save.
+By default, the workbook retains populated cells in memory until the save.
+
+Use `streaming=True` to count records and find the widest row first, then write the
+rows directly to the workbook. The input must be seekable and stay unchanged during
+both passes. The range includes trailing empty fields. Text is stored inline.
+You can combine streaming with `parallel=True` to parse in batches of 10,000 rows.
+
+A path is replaced only after the workbook is complete. A binary file-like object
+receives blocks as they are compressed. If a later cell or write fails, discard the
+partial output. Invalid UTF-8 and rows beyond the worksheet limits fail on the
+first pass, before the object receives any bytes.
 
 ## Formula Injection
 
@@ -65,6 +78,7 @@ codes, for machines without Python: `cargo build --release` writes
   - `mdy` or `us`: US format (01-02-2024 = January 2)
   - `dmy` or `eu`: European format (01-02-2024 = February 1)
 - `-p, --parallel`: Use multi-core CSV processing (faster for large files, uses more memory)
+- `--streaming`: Count records first, then write rows with bounded memory
 - `-c, --compression-level <LEVEL>`: Zip compression level, 1 (fastest, largest file) to 9
   (default: 6). See [Compression level](performance.md#compression-level).
 - `-v, --verbose`: Show progress information on stderr

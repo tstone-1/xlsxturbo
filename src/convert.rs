@@ -115,46 +115,145 @@ fn open_csv_reader(input_path: &str) -> Result<csv::Reader<File>, ConvertError> 
         .from_reader(file))
 }
 
-/// Run one CSV-to-XLSX conversion, calling `write_rows` for the part that
-/// differs between the sequential and parallel pipelines.
-///
-/// Those two entry points differ only in how they get records from the reader
-/// onto the worksheet; everything around that — opening the input, naming the
-/// worksheet, the cell formats, saving — was written out twice, with nothing
-/// coupling the copies. It lives here once instead, which is also what fixes
-/// the [`ConvertError`] tagging in one place: `File` for the filesystem at both
-/// ends, `Config` for anything traceable to the input.
-///
-/// `write_rows` returns the `(rows, columns)` it wrote.
 fn convert_csv(
     input_path: &str,
     output: Destination<'_>,
     sheet_name: &str,
+    date_order: DateOrder,
     compression_level: Option<u8>,
-    write_rows: impl FnOnce(
-        &mut Worksheet,
-        &mut csv::Reader<File>,
-        &Format,
-        &Format,
-    ) -> Result<(u32, u16), ConvertError>,
+    parallel: bool,
 ) -> Result<(u32, u16), ConvertError> {
-    let mut csv_reader = open_csv_reader(input_path)?;
-
-    let mut workbook = rust_xlsxwriter::Workbook::new();
+    let mut reader = open_csv_reader(input_path)?;
+    let mut workbook = Workbook::new();
     set_compression_level(&mut workbook, compression_level);
     let worksheet = workbook.add_worksheet();
     worksheet
         .set_name(sheet_name)
         .map_err(|e| ConvertError::Config(format!("Failed to set sheet name: {}", e)))?;
-
-    // Formats for dates and datetimes.
-    let date_format = Format::new().set_num_format(DATE_NUM_FORMAT);
-    let datetime_format = Format::new().set_num_format(DATETIME_NUM_FORMAT);
-
-    let counts = write_rows(worksheet, &mut csv_reader, &date_format, &datetime_format)?;
-
+    let counts = write_csv_rows(worksheet, &mut reader, input_path, date_order, parallel)?;
     save_to(&mut workbook, output).map_err(ConvertError::File)?;
+    Ok(counts)
+}
 
+/// Both workbook modes use the same type detection, row limits and chunk size.
+fn write_csv_rows(
+    worksheet: &mut Worksheet,
+    csv_reader: &mut csv::Reader<File>,
+    input_path: &str,
+    date_order: DateOrder,
+    parallel: bool,
+) -> Result<(u32, u16), ConvertError> {
+    let date_format = &Format::new().set_num_format(DATE_NUM_FORMAT);
+    let datetime_format = &Format::new().set_num_format(DATETIME_NUM_FORMAT);
+    let mut row_count: u32 = 0;
+    let mut col_count: u16 = 0;
+    let mut chunk = Vec::new();
+    for (index, result) in csv_reader.records().enumerate() {
+        let (record, num_cols) = checked_csv_record(result, index + 1, input_path)?;
+        col_count = col_count.max(num_cols);
+        if parallel {
+            chunk.push(record.iter().map(str::to_owned).collect());
+            if chunk.len() == PARALLEL_CHUNK_ROWS {
+                flush_parallel_chunk(
+                    worksheet,
+                    &mut chunk,
+                    &mut row_count,
+                    date_order,
+                    date_format,
+                    datetime_format,
+                )?;
+            }
+        } else {
+            for (col, value) in record.iter().enumerate() {
+                write_cell(
+                    worksheet,
+                    row_count,
+                    col as u16,
+                    parse_value(value, date_order),
+                    date_format,
+                    datetime_format,
+                )?;
+            }
+            // checked_csv_record bounds both dimensions before the casts and increment.
+            row_count += 1;
+        }
+    }
+    if !chunk.is_empty() {
+        flush_parallel_chunk(
+            worksheet,
+            &mut chunk,
+            &mut row_count,
+            date_order,
+            date_format,
+            datetime_format,
+        )?;
+    }
+    Ok((row_count, col_count))
+}
+
+/// Write a CSV to a staged path without retaining the worksheet in memory.
+/// Keep the standalone command independent of the Python output adapter.
+pub fn stream_csv_to_path(
+    input_path: &str,
+    output_path: &str,
+    sheet_name: &str,
+    date_order: DateOrder,
+    compression_level: Option<u8>,
+    parallel: bool,
+) -> Result<(u32, u16), ConvertError> {
+    use crate::workbook::{save_context, save_failure, StagedFile};
+    let staged = StagedFile::beside(output_path).map_err(ConvertError::File)?;
+    let context = save_context(output_path);
+    let mut workbook = Workbook::new();
+    set_compression_level(&mut workbook, compression_level);
+    workbook
+        .save_to_writer_start(staged.second_handle().map_err(ConvertError::File)?)
+        .map_err(|e| ConvertError::File(save_failure(&context, &e)))?;
+    let counts = stream_csv_rows(&mut workbook, input_path, sheet_name, date_order, parallel)?;
+    workbook
+        .save_to_writer_finish()
+        .map_err(|e| ConvertError::File(save_failure(&context, &e)))?;
+    drop(workbook);
+    staged.persist().map_err(ConvertError::File)?;
+    Ok(counts)
+}
+
+/// The sheet header precedes its rows. Count parsed records (including quoted
+/// newlines and ragged rows) on the same handle before sending any cells.
+pub(crate) fn stream_csv_rows(
+    workbook: &mut Workbook,
+    input_path: &str,
+    sheet_name: &str,
+    date_order: DateOrder,
+    parallel: bool,
+) -> Result<(u32, u16), ConvertError> {
+    let mut reader = open_csv_reader(input_path)?;
+    let worksheet = add_streaming_worksheet(workbook, sheet_name)?;
+    let mut rows = 0u32;
+    let mut cols = 0u16;
+    for (index, result) in reader.records().enumerate() {
+        let (_, width) = checked_csv_record(result, index + 1, input_path)?;
+        rows += 1;
+        cols = cols.max(width);
+    }
+    reader
+        .seek(csv::Position::new())
+        .map_err(|e| match e.kind() {
+            csv::ErrorKind::Io(io) => ConvertError::File(FileFailure::from_io(
+                format!("Failed to rewind input file '{input_path}'"),
+                io,
+            )),
+            _ => ConvertError::Config(e.to_string()),
+        })?;
+    worksheet
+        .set_used_range(0, 0, rows.saturating_sub(1), cols.saturating_sub(1))
+        .map_err(|e| write_error("Failed to set CSV range".into(), e))?;
+    let counts = write_csv_rows(worksheet, &mut reader, input_path, date_order, parallel)?;
+    if counts != (rows, cols) {
+        return Err(ConvertError::Config(format!(
+            "CSV dimensions changed while reading '{input_path}'"
+        )));
+    }
     Ok(counts)
 }
 
@@ -225,49 +324,9 @@ pub fn convert_csv_to_xlsx(
         input_path,
         output,
         sheet_name,
+        date_order,
         compression_level,
-        |worksheet, csv_reader, date_format, datetime_format| {
-            let mut row_count: u32 = 0;
-            let mut col_count: u16 = 0;
-
-            // Each record is parsed and written straight through, with no
-            // intermediate owned copy of the row — that is the whole difference
-            // from the chunked path below, and the reason this one is not
-            // expressed as a chunk of size one.
-            for (index, result) in csv_reader.records().enumerate() {
-                let (record, num_cols) = checked_csv_record(result, index + 1, input_path)?;
-                if num_cols > col_count {
-                    col_count = num_cols;
-                }
-
-                for (col_idx, value) in record.iter().enumerate() {
-                    let cell_value = parse_value(value, date_order);
-                    let col = col_idx as u16; // checked_csv_record bounds the row width
-                    write_cell(
-                        worksheet,
-                        row_count,
-                        col,
-                        cell_value,
-                        date_format,
-                        datetime_format,
-                    )
-                    .map_err(|e| {
-                        ConvertError::Config(format!(
-                            "Write error at row {}, column {}: {}",
-                            u64::from(row_count) + 1,
-                            col_idx + 1,
-                            e
-                        ))
-                    })?;
-                }
-
-                row_count = row_count.checked_add(1).ok_or_else(|| {
-                    ConvertError::Config("Row count exceeds u32 limit".to_string())
-                })?;
-            }
-
-            Ok((row_count, col_count))
-        },
+        false,
     )
 }
 
@@ -292,46 +351,9 @@ pub fn convert_csv_to_xlsx_parallel(
         input_path,
         output,
         sheet_name,
+        date_order,
         compression_level,
-        |worksheet, csv_reader, date_format, datetime_format| {
-            let mut row_count: u32 = 0;
-            let mut col_count: u16 = 0;
-            let mut chunk: Vec<Vec<String>> = Vec::with_capacity(PARALLEL_CHUNK_ROWS);
-
-            for (index, result) in csv_reader.records().enumerate() {
-                let (record, num_cols) = checked_csv_record(result, index + 1, input_path)?;
-                if num_cols > col_count {
-                    col_count = num_cols;
-                }
-                chunk.push(record.iter().map(|s| s.to_string()).collect());
-
-                if chunk.len() >= PARALLEL_CHUNK_ROWS {
-                    flush_parallel_chunk(
-                        worksheet,
-                        &mut chunk,
-                        &mut row_count,
-                        date_order,
-                        date_format,
-                        datetime_format,
-                    )
-                    .map_err(ConvertError::Config)?;
-                }
-            }
-
-            if !chunk.is_empty() {
-                flush_parallel_chunk(
-                    worksheet,
-                    &mut chunk,
-                    &mut row_count,
-                    date_order,
-                    date_format,
-                    datetime_format,
-                )
-                .map_err(ConvertError::Config)?;
-            }
-
-            Ok((row_count, col_count))
-        },
+        true,
     )
 }
 
@@ -343,7 +365,7 @@ fn flush_parallel_chunk(
     date_order: DateOrder,
     date_format: &Format,
     datetime_format: &Format,
-) -> Result<(), String> {
+) -> Result<(), ConvertError> {
     let parsed_rows: Vec<Vec<CellValue>> = chunk
         .par_iter()
         .map(|row| {
@@ -354,9 +376,7 @@ fn flush_parallel_chunk(
         .collect();
 
     for (offset, parsed_row) in parsed_rows.into_iter().enumerate() {
-        let row_u32 = row_count
-            .checked_add(offset as u32)
-            .ok_or("Row count exceeds u32 limit")?;
+        let row_u32 = *row_count + offset as u32;
         for (col_idx, cell_value) in parsed_row.into_iter().enumerate() {
             let col_u16 = col_idx as u16; // checked_csv_record bounds the row width
             write_cell(
@@ -366,21 +386,10 @@ fn flush_parallel_chunk(
                 cell_value,
                 date_format,
                 datetime_format,
-            )
-            .map_err(|e| {
-                format!(
-                    "Write error at row {}, column {}: {}",
-                    u64::from(row_u32) + 1,
-                    col_idx + 1,
-                    e
-                )
-            })?;
+            )?;
         }
     }
-
-    *row_count = row_count
-        .checked_add(chunk.len() as u32)
-        .ok_or("Row count exceeds u32 limit")?;
+    *row_count += chunk.len() as u32;
     chunk.clear();
     Ok(())
 }

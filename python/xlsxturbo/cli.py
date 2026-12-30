@@ -109,6 +109,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Use multi-core parallel processing (faster for large files, uses more memory)",
     )
     parser.add_argument(
+        "--streaming",
+        action="store_true",
+        help="Count records first, then write rows without keeping the worksheet in memory",
+    )
+    parser.add_argument(
         "-c",
         "--compression-level",
         type=_compression_level,
@@ -148,6 +153,7 @@ def main(argv: list[str] | None = None) -> int:
             args.output,
             sheet_name=args.sheet_name,
             parallel=args.parallel,
+            streaming=args.streaming,
             date_order=args.date_order,
             compression_level=args.compression_level,
         )

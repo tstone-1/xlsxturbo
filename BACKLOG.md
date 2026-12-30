@@ -5,17 +5,6 @@ feature gaps and milestones; this file holds the follow-ups behind them. The ups
 numbers refer to jmcnamara/rust_xlsxwriter, and the full account of each is in
 `dev-docs/upstream-rust-xlsxwriter.md`.
 
-## Streaming for CSV
-
-- [ ] `streaming=True` for `csv_to_xlsx` and both command lines. Left out when the option came to
-  the DataFrame exports (2026-12-29), because `csv_to_xlsx` has no `constant_memory` to compare
-  with and shares none of that code. It would gain the most memory: the conversion keeps every
-  cell until the save, 261 MB for 200,000 rows x 8 columns and a 10 MB workbook, where the
-  DataFrame modes that keep no rows need 40 MB. To settle first: the used range is not known
-  before the last row, so `<dimension>` is missing or needs a counting pass; text moves from the
-  shared table into the cells; `parallel=True` reads the whole file anyway and would have to be
-  refused; and a malformed line in the middle of the file breaks off a file-like target.
-
 ## When rust_xlsxwriter 0.108.0 is released
 
 - [ ] Take it and remove the workarounds for #249, #250, #251 and #254, and the number check

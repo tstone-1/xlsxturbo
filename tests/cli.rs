@@ -66,6 +66,20 @@ fn convert(csv: &Path, xlsx: &Path, extra: &[&str]) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
+#[test]
+fn streaming_flag_writes_inline_text_and_the_full_range() {
+    let dir = tempfile::tempdir().unwrap();
+    let csv = dir.path().join("input.csv");
+    let xlsx = dir.path().join("out.xlsx");
+    fs::write(&csv, "title\n1,extra\n").unwrap();
+    let status = convert(&csv, &xlsx, &["--streaming", "--parallel"]);
+    assert_eq!(status.trim(), "OK 2 2");
+    let xml = read_part(&xlsx, "xl/worksheets/sheet1.xml");
+    assert!(xml.contains(r#"<dimension ref="A1:B2""#));
+    assert!(cell_xml(&xml, "B2").contains("inlineStr"));
+    assert!(cell_xml(&xml, "B2").contains("extra"));
+}
+
 /// Unique temp path for this process + tag, so parallel tests don't collide.
 fn temp_path(tag: &str, ext: &str) -> PathBuf {
     let mut p = std::env::temp_dir();

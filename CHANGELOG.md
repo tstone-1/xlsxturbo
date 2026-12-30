@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `csv_to_xlsx(..., streaming=True)` and `--streaming` in both commands count CSV records
+  first, then write the workbook without keeping all the rows in memory. Both work with
+  parallel parsing.
+
 - `streaming=True` for `df_to_xlsx` and `dfs_to_xlsx` sends the rows to the output while the
   frame is read. It needs no temporary disk space for the rows, a file-like output gets its first
   bytes at once instead of at the end, and exports in several threads run side by side. In a

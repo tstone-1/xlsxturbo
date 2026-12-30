@@ -681,3 +681,72 @@ def test_frame_that_yields_other_rows_than_its_shape() -> None:
 
     with pytest.raises(xlsxturbo.ConfigurationError, match="yielded fewer than 5 rows"):
         xlsxturbo.df_to_xlsx(Lying({"a": [1, 2]}), io.BytesIO(), streaming=True)
+
+
+@pytest.mark.parametrize("parallel", [False, True])
+def test_stream_csv(tmp_path: Path, parallel: bool) -> None:
+    """A quoted newline counts once and the widest row follows the first chunk."""
+    source = tmp_path / "ragged.csv"
+    source.write_bytes(
+        b'\xef\xbb\xbf"two\nlines",day\n' + b"1,01-02-2024\n" * 9999
+        + b"=1+1,true,9007199254740993,tail\n"
+    )
+    target = tmp_path / "stream.xlsx"
+    buffer = io.BytesIO()
+    for output in (target, buffer):
+        assert xlsxturbo.csv_to_xlsx(
+            source, output, "Data", parallel, "us", 1, streaming=True
+        ) == (10001, 4)
+        with zipfile.ZipFile(output) as archive:
+            xml = archive.read("xl/worksheets/sheet1.xml")
+            assert b'inlineStr' in xml
+            assert b'<dimension ref="A1:D10001"' in xml
+        book = load_workbook(output, read_only=True)
+        try:
+            sheet = book["Data"]
+            assert (sheet.max_row, sheet.max_column) == (10001, 4)
+            rows = sheet.iter_rows()
+            assert next(rows)[0].value == "two\nlines"
+            for index in range(9999):
+                record = next(rows)
+                assert record[0].value == 1, index
+                assert record[1].value == datetime(2024, 1, 2), index
+            last = next(rows)
+            assert last[0].data_type == "s"
+            assert [cell.value for cell in last] == ["=1+1", True, "9007199254740993", "tail"]
+            assert next(rows, None) is None
+        finally:
+            book.close()
+
+
+def test_stream_csv_failures(tmp_path: Path) -> None:
+    """Malformed records fail before delivery. A cell error never replaces a path."""
+    source = tmp_path / "bad.csv"
+    target = tmp_path / "previous.xlsx"
+    target.write_bytes(b"previous")
+    sink = io.BytesIO()
+    source.write_bytes(b"header\n" + b"value\n" * 50000 + b"\xff\n")
+    with pytest.raises(xlsxturbo.ConfigurationError, match="CSV parse error at row 50002"):
+        xlsxturbo.csv_to_xlsx(source, sink, streaming=True)
+    assert sink.getvalue() == b""
+    source.write_bytes(b"header\n" + b"value\n" * 50000 + b"x" * 32768 + b"\n")
+    with pytest.raises(xlsxturbo.ConfigurationError, match="row 50002, column 1"):
+        xlsxturbo.csv_to_xlsx(source, target, streaming=True)
+    assert target.read_bytes() == b"previous"
+    assert set(tmp_path.iterdir()) == {source, target}
+
+
+def test_stream_csv_writer_failure(tmp_path: Path) -> None:
+    """The first block reaches the caller before a later cell fails."""
+    source = tmp_path / "rows.csv"
+    source.write_bytes(b"item\n" + b"abc,123\n" * 80000 + b"x" * 32768 + b"\n")
+    calls = []
+
+    class Broken:
+        def write(self, block: bytes) -> int:
+            calls.append(len(block))
+            raise BrokenPipeError("closed by reader")
+
+    with pytest.raises(BrokenPipeError, match="closed by reader"):
+        xlsxturbo.csv_to_xlsx(source, Broken(), streaming=True)
+    assert len(calls) == 1

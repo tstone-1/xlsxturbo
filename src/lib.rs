@@ -22,7 +22,9 @@ mod workbook;
 mod write;
 
 // Re-export public API for the CLI binary (main.rs)
-pub use convert::{convert_csv_to_xlsx, convert_csv_to_xlsx_parallel, ConvertError};
+pub use convert::{
+    convert_csv_to_xlsx, convert_csv_to_xlsx_parallel, stream_csv_to_path, ConvertError,
+};
 pub use types::DateOrder;
 pub use workbook::Destination;
 
@@ -701,6 +703,8 @@ fn check_frame_layout(
 ///                 "dmy" or "eu" - European format: 01-02-2024 = February 1st
 ///     compression_level: Zip compression level of the file, 1 (fastest, largest)
 ///                        to 9 (default: None, which is level 6).
+///     streaming: Count records first, then write rows without retaining them.
+///         A late write failure can leave a file-like object incomplete.
 ///
 /// Returns:
 ///     Tuple of (rows, columns) written to the Excel file
@@ -722,7 +726,8 @@ fn check_frame_layout(
 ///     >>> # For large files, use parallel processing:
 ///     >>> rows, cols = xlsxturbo.csv_to_xlsx("big.csv", "out.xlsx", parallel=True)
 #[pyfunction]
-#[pyo3(signature = (input_path, output_path, sheet_name = "Sheet1", parallel = false, date_order = "auto", compression_level = None))]
+#[pyo3(signature = (input_path, output_path, sheet_name = "Sheet1", parallel = false, date_order = "auto", compression_level = None, streaming = false))]
+#[allow(clippy::too_many_arguments)]
 fn csv_to_xlsx(
     py: Python<'_>,
     input_path: &Bound<'_, PyAny>,
@@ -731,6 +736,7 @@ fn csv_to_xlsx(
     parallel: bool,
     date_order: &str,
     compression_level: Option<&Bound<'_, PyAny>>,
+    streaming: bool,
 ) -> PyResult<(u32, u16)> {
     let input_path = path_arg_to_string(input_path, "input_path")?;
     let output = OutputArg::from_py(output_path)?;
@@ -742,6 +748,32 @@ fn csv_to_xlsx(
         ))
     })?;
     let compression_level = extract_compression_level_kwarg(compression_level)?;
+
+    if streaming {
+        return match output {
+            OutputArg::Path(path) => py
+                .detach(|| {
+                    stream_csv_to_path(
+                        &input_path,
+                        &path,
+                        &sheet_name,
+                        order,
+                        compression_level,
+                        parallel,
+                    )
+                })
+                .map_err(Into::into),
+            OutputArg::Writer(writer) => stream::stream_csv_to_object(
+                py,
+                &writer,
+                &input_path,
+                &sheet_name,
+                order,
+                compression_level,
+                parallel,
+            ),
+        };
+    }
 
     // No Python objects are touched below this point, so release the GIL for
     // the (potentially rayon-parallel) pure-Rust conversion work.

@@ -226,6 +226,7 @@ def csv_to_xlsx(
     parallel: bool = False,
     date_order: DateOrder = "auto",
     compression_level: int | None = None,
+    streaming: bool = False,
 ) -> tuple[int, int]:
     """Convert a CSV file to XLSX format with automatic type detection.
 
@@ -244,6 +245,8 @@ def csv_to_xlsx(
         compression_level: Zip compression level of the file, from 1 to 9 (default: None,
             which is level 6). Level 1 is the fastest and gives the largest file; see the
             performance page.
+        streaming: Count records first, then write rows without retaining them.
+            A late write failure can leave a file-like object incomplete.
 
     Note:
         String cells preserve surrounding whitespace (e.g. " padded " is

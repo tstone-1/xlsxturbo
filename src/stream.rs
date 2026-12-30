@@ -237,6 +237,36 @@ impl Drop for OutputStream {
     }
 }
 
+/// CSV uses the same block writer and preserves exceptions raised by write().
+pub(crate) fn stream_csv_to_object(
+    py: Python<'_>,
+    writer: &Bound<'_, PyAny>,
+    input: &str,
+    sheet: &str,
+    order: crate::DateOrder,
+    level: Option<u8>,
+    parallel: bool,
+) -> PyResult<(u32, u16)> {
+    let mut output = OutputStream::open(&StreamTarget::Object(writer)).map_err(errors::file)?;
+    py.detach(move || {
+        let mut workbook = Workbook::new();
+        let mut write = || {
+            set_compression_level(&mut workbook, level);
+            workbook
+                .save_to_writer_start(output.writer())
+                .map_err(|e| ConvertError::File(save_failure(&output.context, &e)))?;
+            let counts =
+                crate::convert::stream_csv_rows(&mut workbook, input, sheet, order, parallel)?;
+            output.finish(&mut workbook).map_err(ConvertError::File)?;
+            Ok(counts)
+        };
+        let result = write().map_err(|e: ConvertError| output.raised().unwrap_or_else(|| e.into()));
+        // Close before the ZIP writer can finish a failed archive on drop.
+        drop(output);
+        result
+    })
+}
+
 /// One frame of a streamed workbook.
 pub(crate) struct StreamedFrame<'a, 'py> {
     /// The position of the frame's entry in the caller's list.

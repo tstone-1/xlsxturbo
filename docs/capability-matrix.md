@@ -63,13 +63,13 @@ drift from the implementation -- see `scripts/gen_capability_matrix.py`.
 | `chartsheets` | yes | yes | -- | -- | applies |
 | `theme` | yes | yes | -- | -- | applies |
 | `default_font` | yes | yes | -- | -- | applies |
-| `streaming` | yes | yes | -- | -- | n/a |
+| `streaming` | yes | yes | yes | -- | n/a |
 | `parallel` | -- | -- | yes | -- | n/a |
 | `date_order` | -- | -- | yes | -- | n/a |
 
 ## What the shape of this table says
 
-`csv_to_xlsx` takes 4 options (`sheet_name`, `parallel`, `date_order`, `compression_level`) and none of the
+`csv_to_xlsx` takes 5 options (`sheet_name`, `parallel`, `date_order`, `compression_level`, `streaming`) and none of the
 formatting or feature options. CSV conversion is a straight-through fast path, not a
 reduced-feature version of the DataFrame path: to format a CSV export, read it into a
 DataFrame and use `df_to_xlsx`.

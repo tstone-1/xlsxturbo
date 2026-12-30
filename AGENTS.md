@@ -192,8 +192,9 @@ Full text: [dev-docs/python-versions.md](dev-docs/python-versions.md#a-new-cpyth
 
 ## Benchmarks
 
-- *Cell type tracking for table totals* -- [paired release measurements](dev-docs/benchmarks.md#cell-type-tracking-for-table-totals) support keeping one writer.
-- *Benchmarks are seeded, use native-fast dtypes, rotate their run order and name the machine and method* -- suites, flags and the memory column: [dev-docs/benchmarks.md](dev-docs/benchmarks.md#benchmark-methodology).
+- [CSV streaming](dev-docs/benchmarks.md#csv-streaming) includes the counting pass.
+- [Table totals](dev-docs/benchmarks.md#cell-type-tracking-for-table-totals) support keeping one writer.
+- [Benchmark methodology](dev-docs/benchmarks.md#benchmark-methodology) covers seeds, native dtypes, run order, hardware, flags and memory.
 
 ## Documentation Sync
 

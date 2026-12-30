@@ -652,6 +652,11 @@ one a fix listed below. Excel 16.0.20625 on Windows gave the answers about behav
   right used range. openpyxl's `read_only` mode reads the values but has no `max_row` and
   `max_column`, and `calculate_dimension()` raises. The range counts blank cells at the edge of a
   frame, which the other modes leave out.
+- **CSV needs a record count before the first row.** The first pass uses the same CSV parser
+  and width checks as the second, so quoted newlines and ragged records give the right range.
+  Rewind the same file handle. Parallel parsing keeps only one chunk of 10,000 rows at a time,
+  so it also works with streaming. A path is staged, but a caller's writer can already have
+  received blocks when a later cell fails.
 - **Dropping the workbook completes the archive.** The `ZipWriter` writes the central directory
   in its `Drop`, so a broken export would look like a complete workbook, and it prints to stderr
   when that write fails. Our writer is closed first and then swallows everything.

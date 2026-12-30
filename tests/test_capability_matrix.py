@@ -185,10 +185,8 @@ class TestGeneratorParsers:
         assert "sheet_name" in df, "df_to_xlsx names its single sheet"
         assert "sheet_name" not in dfs, "dfs_to_xlsx names sheets per tuple, not globally"
         assert len(csv) < len(df), "csv_to_xlsx should have a much smaller surface than df_to_xlsx"
-        # compression_level is shared on purpose: it is a property of the saved file.
-        assert not (df & csv) - {"sheet_name", "output_path", "compression_level"}, (
-            "csv_to_xlsx unexpectedly shares feature options with df_to_xlsx"
-        )
+        # Both exports support the same output controls, including streaming.
+        assert df & csv == {"sheet_name", "output_path", "compression_level", "streaming"}
 
     def test_applicability_matches_runtime_signatures(self) -> None:
         """Compare the published combinations and totals with the installed extension."""
@@ -200,11 +198,13 @@ class TestGeneratorParsers:
         page = gen.build_matrix()
         multi = set(signature(xlsxturbo.dfs_to_xlsx).parameters) - {"sheets", "output_path"}
         options = set(signature(xlsxturbo.df_to_xlsx).parameters) | multi
-        csv_only = set(signature(xlsxturbo.csv_to_xlsx).parameters) - options - {"input_path"}
+        csv = set(signature(xlsxturbo.csv_to_xlsx).parameters)
+        csv_only = csv - options - {"input_path"}
         assert {"date_order", "parallel"} <= csv_only
         for line in page.splitlines():
             if line.startswith("| `"):
                 name = line.split("`")[1]
+                assert (line.split("|")[4].strip() == "yes") == (name in csv), name
                 not_applicable = csv_only | {"constant_memory", "streaming"}
                 assert (line.split("|")[-2].strip() == "n/a") == (name in not_applicable)
         assert f"Of the {len(multi)} options accepted by `dfs_to_xlsx`" in page

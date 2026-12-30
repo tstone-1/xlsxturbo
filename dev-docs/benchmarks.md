@@ -51,6 +51,25 @@ time costs several milliseconds, once per batch and once per `write()`. One expo
 nothing (65,536 cells) and blocks of 256 KB for `write()` instead of 64 KB. With both, on an idle machine:
 0.55 s streamed, 0.25 s with `constant_memory`.
 
+### CSV streaming
+
+2026-12-30, Windows 11, Python 3.14.10, release build. Five rounds with the starting mode
+rotated and a fresh process for each export to a path. Medians include the counting pass.
+Memory is the increase in the process peak working set during the call, in decimal MB.
+
+| CSV mode | Seconds | Peak growth (MB) |
+|---|---:|---:|
+| Default | 0.885 | 251.2 |
+| Streaming | 0.724 | 2.0 |
+| Streaming with parallel parsing | 0.809 | 11.8 |
+
+200,000 rows without headers. For zero-based row `i` the fields were `i`, `i % 721`,
+two successive `random.Random(582).random()` draws from a single generator rounded to
+6 and 7 decimal places, `part{i}`, `city{i % 35}`, `type{i % 19}` and `bool(i % 2)`.
+The last file from each mode had range A1:H200000 and the same digest of every row's
+values, types and number formats read with openpyxl. Excel 16.0 build 20729 opened both
+streamed workbooks, an empty CSV export and one with ragged rows and a quoted newline.
+
 ### Cell type tracking for table totals
 
 Keep the shared cell writer. In the two five-million-cell workloads the median

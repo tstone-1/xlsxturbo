@@ -52,6 +52,10 @@ struct Args {
     #[arg(short, long)]
     parallel: bool,
 
+    /// Count records first, then write rows without keeping the worksheet in memory
+    #[arg(long)]
+    streaming: bool,
+
     /// Zip compression level, 1 (fastest, largest file) to 9 (default: 6)
     #[arg(short, long, value_name = "LEVEL", default_value = "6", value_parser = parse_compression_level)]
     compression_level: u8,
@@ -95,7 +99,16 @@ fn main() {
 
     let start = Instant::now();
 
-    let result = if args.parallel {
+    let result = if args.streaming {
+        xlsxturbo_core::stream_csv_to_path(
+            &args.input,
+            &args.output,
+            &args.sheet_name,
+            date_order,
+            Some(args.compression_level),
+            args.parallel,
+        )
+    } else if args.parallel {
         xlsxturbo_core::convert_csv_to_xlsx_parallel(
             &args.input,
             xlsxturbo_core::Destination::Path(&args.output),
