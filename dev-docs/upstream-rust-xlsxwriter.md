@@ -945,6 +945,27 @@ in lower case, so the branch hands it `FILE:///` for an absolute path with a pla
 (`drawing_url` in `src/apply/media.rs`), and Excel then goes to the cell, also when a folder name has a
 space. An image in a cell has a cell link, which was right before, and keeps `file:///`.
 
+The same in Excel for Mac 16.118 (macOS 27.3), with a textbox link followed by AppleScript (`follow`) and
+the target set by hand. The target file existed in each case:
+
+| Target | Excel for Mac |
+|---|---|
+| `file:///<folder>/other.xlsx%23Second!C7` | "The address of this site is not valid. Check the address and try again." |
+| `file:///<folder>/other.xlsx#Second!C7`, also with `FILE:` | `Second!C7` |
+| `other.xlsx#Second!C7` | `Second!C7` |
+| `other.xlsx#'My%20Sheet'!C7` | "Reference isn't valid.", the first sheet, A1 |
+| `other.xlsx#'My Sheet'!C7` | `My Sheet!C7` |
+
+The crate reads `file:///Users/x/other.xlsx` as a relative path, `Users/x/other.xlsx`, for cell links
+too, in 0.107.0 and at 173a7f6, because `file:///` is also its prefix for a relative path. Excel for Mac
+puts the workbook's folder in front and does not find the file. A fourth slash
+(`file:////Users/x/other.xlsx`) is stored as `/Users/x/other.xlsx`, and then a cell, an image and a
+textbox link all go to the right cell. So this is a convention to document, not a defect to file.
+
+How to repeat it: put the files in Excel's container folder, open each with `open -g -a`
+(`open workbook` through AppleScript hung), and close every dialog before the next file. A dialog
+left open makes each following case fail.
+
 ## Outline groups: two crate defects
 
 Measured 2026-12-11; neither changes what Excel shows.

@@ -150,7 +150,7 @@ xlsxturbo.df_to_xlsx(df, "companies.xlsx",
 - Cell uses Excel notation: `'A1'`, `'B5'`, etc.
 - Display text is optional; if omitted, the URL is shown (a `mailto:` or `internal:` link shows the part after the prefix)
 
-**URL kinds:** `https://...` and `http://...`, `ftp://...`, `mailto:name@example.com`, `file:///C:/path/report.xlsx` (or a relative `file://` path), and `internal:Sheet2!A1` for a place in the same workbook.
+**URL kinds:** `https://...` and `http://...`, `ftp://...`, `mailto:name@example.com`, `file:///C:/path/report.xlsx` (or a relative `file://` path), and `internal:Sheet2!A1` for a place in the same workbook. An absolute path on macOS or Linux needs a fourth slash, `file:////Users/me/report.xlsx`; with three it is read as a relative path.
 
 **Dict keys:**
 - `cell` (str, required) and `url` (str, required). A dict without either raises `TypeError` (`ConfigurationTypeError`), like an entry of the wrong type; an unknown key or a bad value in a complete dict raises `ValueError` (`ConfigurationError`)

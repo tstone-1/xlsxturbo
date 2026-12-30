@@ -26,9 +26,9 @@ numbers refer to jmcnamara/rust_xlsxwriter, and the full account of each is in
   formatted numbers, and error values, as differences from Excel that stay.
   Measured in `dev-docs/upstream-rust-xlsxwriter.md`, "The check of #249-#254" and its
   subsections, the last one "Extreme numbers and object links at 173a7f6".
-- [ ] Tell upstream on [#262](https://github.com/jmcnamara/rust_xlsxwriter/issues/262) (closed) that the `%23` form of an absolute path does not open when it
-  is clicked in Excel 16.0 either. The branch works around it with an upper-case scheme
-  (`drawing_url` in `src/apply/media.rs`); remove that when the crate writes a plain `#`.
+- [ ] Watch [#262](https://github.com/jmcnamara/rust_xlsxwriter/issues/262) (closed): reported there on 2026-12-30 that the `%23` form of an absolute path does not
+  open when it is clicked. The branch works around it with an upper-case scheme (`drawing_url` in
+  `src/apply/media.rs`); remove that when the crate writes a plain `#`.
 - [ ] File upstream: the place in an object link is written with `%20` for a space
   (`other.xlsx#'My%20Sheet'!C7`), and Excel then opens the file at its first sheet. A plain space
   works. Measured at 173a7f6; not checked for a link inside the same workbook.
