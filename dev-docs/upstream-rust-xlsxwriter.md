@@ -1065,7 +1065,9 @@ Measured in Excel on 2026-12-26 with 0.107.0, 16 variants on ten chart types:
   so `layout_field` refuses it.
 - The crate writes `c:trendlineLbl` with the equation only, so the font and format of a label that
   shows R-squared alone are dropped. `label_format` therefore needs `display_equation`;
-  `label_font` keeps accepting it, as released. Not filed yet.
+  `label_font` keeps accepting it, as released. Filed as [#263](https://github.com/jmcnamara/rust_xlsxwriter/issues/263).
+  Excel showed 10 pt for R-squared alone and the requested 20 pt with the equation.
+  Reproduced on 0.107.0, 8aab3c8 and 948492d.
 
 **Chartsheets.** Measured in Excel on 2026-12-26 with 0.107.0:
 
@@ -1092,10 +1094,14 @@ Measured in Excel on 2026-12-26 with 0.107.0, 16 variants on ten chart types:
   of 14 (128). `supported_digit` takes the nearest one: the box is then 324 pixels wide. Drop it when
   the crate takes any digit width.
 - `add_table` writes the cells of a total row with `Format::default()`, so they stay Calibri 11 after
-  `set_default_format`. `write_frame` formats them again. Not filed yet.
+  `set_default_format`. `write_frame` formats them again. Filed as [#264](https://github.com/jmcnamara/rust_xlsxwriter/issues/264).
+  With a 20 pt workbook font, the data row used 20 pt and both total cells used 11 pt.
+  Reproduced on 0.107.0, 8aab3c8 and 948492d.
 - `write_rich_string` leaves out the font of a first run that equals `Format::default()`, and the run
   then takes the cell's font: with a default size of 20 an explicit 11 is lost. `apply_rich_text`
-  takes such a run out of the theme. Not filed yet.
+  takes such a run out of the theme. Filed as [#265](https://github.com/jmcnamara/rust_xlsxwriter/issues/265).
+  Excel showed the same 11 pt format at 20 pt on the first run and 11 pt on the last.
+  Reproduced on 0.107.0, 8aab3c8 and 948492d.
 - `FONT_METRICS` in `src/look.rs` holds the measured digit widths and row heights. To add a font,
   set it on the `Normal` style of a new workbook: the digit width is
   (width in pixels of `ColumnWidth` 20 - that of 10) / 10, the row height that of an empty row.
