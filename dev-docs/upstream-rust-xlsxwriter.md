@@ -1168,6 +1168,16 @@ Direct Rust exports with 0.108.0, without the Python guards:
   in page layout view. Freezing the first row as well opened in normal view with
   the row frozen. Keep refusing the ambiguous sheet settings.
 
+A five-workbook check with rust_xlsxwriter 0.108.0 found both
+`view="pageLayout"` and a frozen pane in the worksheet XML regardless of whether
+`set_view_page_layout()` came before or after `set_freeze_panes(1, 0)`. Page layout
+alone and page layout with `set_freeze_panes(0, 0)` wrote no pane. A final
+`set_view_normal()` kept the pane and removed the layout. A diagnostic in either
+setter could therefore flag a valid intermediate state. If upstream adds a
+warning, check the final view and nonzero split at save time. Excel opens the
+file without repair, so treat this as a compatibility note, not a corruption
+report. The existing xlsxturbo check already covers the final effective split.
+
 ## Pivot table preflight
 
 - *Pivot tables are `pivot_tables`, on rust_xlsxwriter 0.103.0's `PivotTable`: read the branch findings before changing `src/apply/pivot.rs`* -- the field names are always passed with `set_field_names()` (wrong ones give an empty table), and the crate checks placement in the first column only. The crate compares names and captions with the header cells only at the save, which would surface as `FileError`: `plan_pivot_tables` therefore refuses a cell-addressed write into a pivot source's header row and a caption equal to a column name; a new save-time pivot rule upstream needs the same pre-check.

@@ -25,8 +25,3 @@ numbers refer to jmcnamara/rust_xlsxwriter, and the full account of each is in
 - [ ] Image and textbox `alt_text` over 255 UTF-16 units is left out with a `RuntimeWarning`.
   Comments, charts and tables refuse it; do the same here.
 - [ ] `FrameOverlapError` still has `FileError` as a parent for compatibility.
-
-## Housekeeping
-
-- [ ] Consider an upstream diagnostic for combining page layout and frozen panes.
-  Excel drops page layout. The other conflicting sheet settings open without a repair.
