@@ -970,9 +970,9 @@ Measured in Excel on 2026-12-26 with 0.107.0, 16 variants on ten chart types:
   `data_labels`.
 - A legend or plot area whose `x` + `width` or `y` + `height` exceeds 1 is placed by Excel itself,
   so `layout_field` refuses it.
-- The crate writes `c:trendlineLbl` with the equation only, so the font and format of a label that
-  shows R-squared alone are dropped. `label_format` therefore needs `display_equation`;
-  `label_font` keeps accepting it, as released. Not filed yet.
+- In 0.107.0 the crate wrote `c:trendlineLbl` only with the equation. Since the fix for
+  [#263](https://github.com/jmcnamara/rust_xlsxwriter/issues/263), `label_font` and
+  `label_format` both work with R-squared alone. Both still require a visible label.
 
 **Chartsheets.** Measured in Excel on 2026-12-26 with 0.107.0:
 
@@ -998,17 +998,33 @@ Measured in Excel on 2026-12-26 with 0.107.0, 16 variants on ten chart types:
   digits of 6, 7, 8, 9, 11, 12 and 13 pixels. Calibri 14 has digits of 10 (88 pixels) and Calibri 20
   of 14 (128). `supported_digit` takes the nearest one: the box is then 324 pixels wide. Drop it when
   the crate takes any digit width.
-- `add_table` writes the cells of a total row with `Format::default()`, so they stay Calibri 11 after
-  `set_default_format`. `write_frame` formats them again. Not filed yet.
-- `write_rich_string` leaves out the font of a first run that equals `Format::default()`, and the run
-  then takes the cell's font: with a default size of 20 an explicit 11 is lost. `apply_rich_text`
-  takes such a run out of the theme. Not filed yet.
+- [#264](https://github.com/jmcnamara/rust_xlsxwriter/issues/264) fixed the font of table totals
+  after `set_default_format`. Keep the separate pass for column number formats in `write_frame`
+  or a total of dates displays as a serial number.
+- [#265](https://github.com/jmcnamara/rust_xlsxwriter/issues/265) fixed a first rich text run
+  that equals `Format::default()`. It no longer needs to be taken out of the theme.
 - `FONT_METRICS` in `src/look.rs` holds the measured digit widths and row heights. To add a font,
   set it on the `Normal` style of a new workbook: the digit width is
   (width in pixels of `ColumnWidth` 20 - that of 10) / 10, the row height that of an empty row.
 - A text width scales with the digit width closely enough. Not so capitals in serif fonts:
   `INVOICE NUMBER WWW` in Times New Roman 11 gets 158 pixels and needs 187. `FALSE` is cut the same
   way and then shows `####`, so `content_px` gives Booleans more room.
+
+**Font fixes at cc505e5.** All three issues are closed. On 2026-12-31 the same
+Rust examples from the reports gave these font sizes in Excel 16.0, in points,
+without any xlsxturbo workarounds.
+
+| Example | 0.107.0 | [cc505e5](https://github.com/jmcnamara/rust_xlsxwriter/commit/cc505e573d15a7cb985ed4f6bb38ee0431a56f8f) |
+| --- | --- | --- |
+| #263 R-squared alone, then with the equation | 10, 20 | 20, 20 |
+| #264 Data cell A2, total label A3, sum B3 | 20, 11, 11 | 20, 20, 20 |
+| #265 First, middle and last rich text runs | 20, 20, 11 | 11, 20, 11 |
+
+The same three checks on files written by `df_to_xlsx` with cc505e5 gave the same
+sizes as the fixed Rust examples. A solid label fill of `ABCDEF` also appears under
+`c:trendlineLbl` with R-squared alone. When the first rich text run matches the
+workbook font, the writer can omit its `rPr`. Excel showed Arial 10 for all three
+runs with only the middle one bold. Count inherited fonts as well as explicit ones.
 
 ## Pivot table preflight
 

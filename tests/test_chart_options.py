@@ -1061,11 +1061,7 @@ REFUSED: dict[str, tuple[dict[str, Any], str]] = {
     ),
     "trendline_label_format_without_label": (
         series_chart("line", trendline={"type": "linear", "label_format": {}}),
-        r"'trendline': 'label_format' needs 'display_equation'",
-    ),
-    "trendline_label_format_with_r_squared_alone": (
-        series_chart("line", trendline={"type": "linear", "display_r_squared": True, "label_format": {}}),
-        r"'trendline': 'label_format' needs 'display_equation'",
+        r"'trendline': 'label_format' needs 'display_equation' or 'display_r_squared'",
     ),
     "trendline_label_font_is_read_before_the_label": (
         series_chart("line", trendline={"type": "linear", "label_font": {"foo": 1}}),
@@ -1713,6 +1709,23 @@ class TestRefusedValues:
 
 class TestCombinations:
     """Behaviour that a single fragment cannot show."""
+
+    def test_r_squared_label_without_equation(self, tmp_xlsx: str) -> None:
+        """Both font and fill belong to the label even without an equation."""
+        chart = series_chart("line", trendline={
+            "type": "linear",
+            "display_r_squared": True,
+            "label_font": {"size": 20},
+            "label_format": {"fill": {"color": "#ABCDEF"}},
+        })
+        _write(tmp_xlsx, chart)
+        xml = _part(tmp_xlsx, CHART)
+        assert '<c:dispRSqr val="1"/>' in xml
+        assert "<c:dispEq" not in xml
+        label = re.search(r"<c:trendlineLbl>(.*?)</c:trendlineLbl>", xml)
+        assert label is not None
+        assert 'sz="2000"' in label[1]
+        assert '<a:srgbClr val="ABCDEF"/>' in label[1]
 
     @pytest.mark.parametrize("chart", [
         series_chart("line", line={"transparency": 50}),

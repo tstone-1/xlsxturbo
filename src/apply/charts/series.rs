@@ -764,9 +764,11 @@ fn parse_trendline(
             sub_context(&view, "label_format"),
             &["fill", "line", "border"],
         )?;
-        // The writer writes the format, and the font, with the equation only.
-        if !equation {
-            return Err(format!("{}: 'label_format' needs 'display_equation'", ctx));
+        if !(equation || r_squared) {
+            return Err(format!(
+                "{}: 'label_format' needs 'display_equation' or 'display_r_squared'",
+                ctx
+            ));
         }
         trendline.set_label_format(&mut format);
     }

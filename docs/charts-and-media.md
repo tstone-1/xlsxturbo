@@ -140,8 +140,8 @@ xlsxturbo.df_to_xlsx(df, "styled_series.xlsx",
   less than the number of points for a plain cell range), `name`,
   `forward`, `backward` (not for a moving average), `intercept` (linear, exponential above 0,
   or polynomial), `display_equation`, `display_r_squared` (not for a moving average),
-  `label_font` (font) and `label_format` (dict with `fill`, `line`/`border`) of the equation
-  label, which `display_r_squared` alone leaves in Excel's own look, `line`, `show_in_legend`
+  `label_font` (font) and `label_format` (dict with `fill`, `line`/`border`) for the label
+  showing the equation, R-squared or both, `line`, `show_in_legend`
 - `y_error_bars` (area, column, line, scatter and stock charts) and `x_error_bars` (bar and
   scatter charts), dicts: `type` (required: `fixed`, `percentage`, `standard_deviation`,
   `standard_error`, `custom`), `value` (required for the first three; above 0 for `fixed`),

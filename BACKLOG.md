@@ -18,27 +18,12 @@ numbers refer to jmcnamara/rust_xlsxwriter, and the full account of each is in
 
 ## When rust_xlsxwriter 0.108.0 is released
 
-- [ ] Take it and remove the workarounds for #249, #250, #251 and #254, and the number check for
-  cells (#253). Done on the branch `rust-xlsxwriter-0.108`, which pins the crate to a
-  commit: rebase it, replace the pin with the release, run `cargo update`, regenerate
-  `THIRD-PARTY-LICENSES.md` and run every gate and the Excel checks again. Keep `src/apply/filters.rs` and the number check for charts, margins and font sizes.
-  Measured in `dev-docs/upstream-rust-xlsxwriter.md`, "The check of #249-#254".
-  Take the default column widths of 88, 128 and 136 px as well: the change to `src/look.rs` is
-  in its subsection "Later commits", and it narrows the limit named in `docs/formatting.md`.
-  The branch is on 4c7656e since 2026-12-29 and stores a text such as `007` as a formula result
-  (#256). Read "Typed results, object links and rich text names" there before the release.
-- [ ] File upstream: a link from an image or a textbox to a place in another workbook. With an
-  absolute path the `#` is stored as `%23` and Excel looks for a file named
-  `other.xlsx#Sheet1!A3`; with a relative path the place is lost. In 1.20.0 the textbox link
-  still points at the file, so 0.108.0 as it stands on 4c7656e makes that case worse. If it is not
-  fixed by then, refuse such a link or leave out the place.
-- [ ] When [#260](https://github.com/jmcnamara/rust_xlsxwriter/issues/260) is fixed, remove `reject_long_number` for charts and margins, and measure
-  font sizes separately. [#259](https://github.com/jmcnamara/rust_xlsxwriter/issues/259) will be fixed only in part: the
-  maintainer calls his filter a simulation and advises own row filtering beyond it (2026-12-28), so
-  `src/apply/filters.rs` stays.
-- [ ] File upstream, measured with 0.107.0 and untouched on `main` since: the font of a trendline
-  label that shows R-squared alone, the total row that ignores the default font, and the first
-  rich text run that loses a font equal to `Format::default()`.
+- [ ] Rebase `rust-xlsxwriter-0.108`, replace the pin to cc505e5 with the release, run
+  `cargo update`, regenerate `THIRD-PARTY-LICENSES.md` and repeat all gates and Excel checks.
+  Keep `src/apply/filters.rs` for the remaining differences from Excel (#259). Check the wider
+  default columns, typed formula results (#256), relative and absolute cell and image links
+  to `a%23b.xlsx#Second!C7` (#262), and the three font cases (#263-#265). See
+  `dev-docs/upstream-rust-xlsxwriter.md`, "The check of #249-#254" and "Font fixes at cc505e5".
 
 ## Features not exposed yet
 

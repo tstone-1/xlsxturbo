@@ -153,8 +153,16 @@ class TestDefaultFont:
         """Runs with a format of their own and runs without one."""
         path = tmp_path / "o.xlsx"
         _write(path, default_font=ARIAL, rich_text={"F1": ["plain ", ("bold", {"bold": True}), " end"]})
-        fonts = re.findall(rb'<rFont val="([^"]*)"', _parts(path)["xl/sharedStrings.xml"])
-        assert fonts == [b"Arial"] * 3
+        sheet = active_ws(load_workbook(path, rich_text=True))
+        cell = sheet["F1"]
+        # A plain run inherits the cell font. The writer may omit the first run's rPr.
+        runs = []
+        for run in cell.value:
+            if isinstance(run, str):
+                runs.append((run, cell.font.name, cell.font.sz, bool(cell.font.b)))
+            else:
+                runs.append((run.text, run.font.rFont, run.font.sz, bool(run.font.b)))
+        assert runs == [("plain ", "Arial", 10, False), ("bold", "Arial", 10, True), (" end", "Arial", 10, False)]
 
     def test_a_link_on_an_image_in_a_cell(self, tmp_path: Path) -> None:
         """The cell of the image is a link, and its style names the font."""

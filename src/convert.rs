@@ -1400,18 +1400,6 @@ pub(crate) fn write_frame(
     // so the data cells and the table part stay as they are: the table
     // column's own format (`TableColumn::set_format`) would replace the
     // format of every data cell, the date formats included.
-    if total_row && config.look.changes_font() {
-        // Without a format the writer gives a total cell its own default font,
-        // not the workbook's.
-        for (col_idx, total) in column_totals.iter().enumerate() {
-            if total.is_some() {
-                worksheet
-                    .set_cell_format(total_row_idx, col_idx as u16, font)
-                    .map_err(|e| format!("Failed to format the total row: {}", e))
-                    .map_err(ConvertError::Config)?;
-            }
-        }
-    }
     for (col_idx, (total, unit)) in column_totals.iter().zip(&units).enumerate() {
         if !total.is_some_and(total_takes_column_format) {
             continue;

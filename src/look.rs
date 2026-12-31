@@ -146,12 +146,6 @@ impl WorkbookLook {
         &self.base
     }
 
-    /// Whether the base differs from the writer's own default format, which the
-    /// writer leaves out or uses in places instead of the workbook's.
-    pub(crate) fn changes_font(&self) -> bool {
-        self.base != Format::new()
-    }
-
     /// The room a filter button takes in a header cell, in characters.
     pub(crate) fn filter_button_chars(&self) -> f64 {
         f64::from(FILTER_BUTTON_PX) / f64::from(self.digit_px)

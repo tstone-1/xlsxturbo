@@ -731,7 +731,7 @@ DEALINGS IN THE SOFTWARE.
 
 Applies to:
 
-- [flate2 1.1.11](https://github.com/rust-lang/flate2-rs)
+- [flate2 1.2.0](https://github.com/rust-lang/flate2-rs)
 
 ```text
 Copyright (c) 2014-2026 Alex Crichton
@@ -1351,7 +1351,7 @@ USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 Applies to:
 
-- [tokio 1.55.0](https://github.com/tokio-rs/tokio)
+- [tokio 1.55.1](https://github.com/tokio-rs/tokio)
 
 ```text
 MIT License
@@ -1419,13 +1419,13 @@ Applies to:
 - [once_cell 1.21.4](https://github.com/matklad/once_cell)
 - [pin-project-lite 0.2.19](https://github.com/taiki-e/pin-project-lite)
 - [portable-atomic 1.15.0](https://github.com/taiki-e/portable-atomic)
-- [proc-macro2 1.0.112](https://github.com/dtolnay/proc-macro2)
+- [proc-macro2 1.0.113](https://github.com/dtolnay/proc-macro2)
 - [quote 1.0.47](https://github.com/dtolnay/quote)
 - [rustix 1.1.7](https://github.com/bytecodealliance/rustix)
 - [rustversion 1.0.23](https://github.com/dtolnay/rustversion)
 - [serde_core 1.0.230](https://github.com/serde-rs/serde)
 - [syn 2.0.119](https://github.com/dtolnay/syn)
-- [syn 3.0.10](https://github.com/dtolnay/syn)
+- [syn 3.0.12](https://github.com/dtolnay/syn)
 - [typed-path 0.13.0](https://github.com/chipsenkbeil/typed-path)
 - [unicode-ident 1.0.27](https://github.com/dtolnay/unicode-ident)
 
