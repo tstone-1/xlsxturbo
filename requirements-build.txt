@@ -11,4 +11,4 @@
 # Exact pin, kept current by Dependabot (pip entry, 3-day cooldown). It must
 # stay inside pyproject.toml's `[build-system]` range, whose floor is what puts
 # THIRD-PARTY-LICENSES.md into the wheel; `tests/test_ci_config.py` checks both.
-maturin==1.16.0
+maturin==1.17.1
