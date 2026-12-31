@@ -8,7 +8,7 @@ use crate::apply::{
     apply_merged_ranges, apply_page_setup, apply_protection, apply_rich_text, apply_row_groups,
     apply_sheet_view, apply_sparklines, apply_table_options, apply_textboxes, apply_validations,
     cell_writes, format_only_cells, plan_pivot_tables, reject_total_row_writes, row_formula,
-    table_headers, CellWriteSpan, FormatBases, FrameArea, FrameFilters, InCellImages, PivotRequest,
+    table_headers, CellWriteSpan, FormatBases, FrameArea, FrameFilters, PivotRequest,
 };
 use crate::errors::FileFailure;
 use crate::extract::same_row_columns;
@@ -21,12 +21,12 @@ use crate::parse::{
 use crate::types::{
     extract_columns, is_polars_dataframe, CellValue, ChartsheetConfig, ComplexOptionValue,
     DateOrder, DocumentProperties, EffectiveOpts, ExtractedOptions, FormulaColumn,
-    PivotTableConfig, TableColumnTotal, TableOptions, TotalFunction, WriteConfig,
+    PivotTableConfig, StoredResult, TableColumnTotal, TableOptions, TotalFunction, WriteConfig,
 };
 use crate::workbook::{apply_defined_names, apply_properties, save_to, Destination};
 use crate::write::{
-    read_cell_value, write_cell, write_content, write_error, write_py_value_with_format,
-    CellContent, CellFormat, WrittenAs, DATETIME_NUM_FORMAT, DATE_NUM_FORMAT,
+    read_py_value, write_cell, write_content, write_error, write_py_value_with_format, CellContent,
+    CellFormat, WrittenAs, DATETIME_NUM_FORMAT, DATE_NUM_FORMAT,
 };
 use csv::ReaderBuilder;
 use indexmap::IndexMap;
@@ -466,13 +466,8 @@ impl RowBatch {
     const MAX_CELLS: usize = 65_536;
     const MAX_TEXT_BYTES: usize = 2 * 1024 * 1024;
 
-    fn read(
-        &mut self,
-        value: &Bound<'_, PyAny>,
-        row: u32,
-        col: u16,
-    ) -> Result<&CellContent, ConvertError> {
-        let content = read_cell_value(value, row, col)?;
+    fn read(&mut self, value: &Bound<'_, PyAny>) -> Result<&CellContent, ConvertError> {
+        let content = read_py_value(value).map_err(ConvertError::Config)?;
         if let CellContent::Text(text) = &content {
             self.text_bytes += text.len();
         }
@@ -1285,7 +1280,7 @@ pub(crate) fn write_frame(
                 .map_err(|e| format!("Failed to read DataFrame cell: {}", e))
                 .map_err(ConvertError::Config)?;
             let written = if let Some(batch) = &mut batch {
-                batch.read(&value, row_idx, col_idx as u16)?
+                batch.read(&value)?
             } else {
                 &write_row_cell(
                     worksheet,
@@ -1414,18 +1409,6 @@ pub(crate) fn write_frame(
     // so the data cells and the table part stay as they are: the table
     // column's own format (`TableColumn::set_format`) would replace the
     // format of every data cell, the date formats included.
-    if total_row && config.look.changes_font() {
-        // Without a format the writer gives a total cell its own default font,
-        // not the workbook's.
-        for (col_idx, total) in column_totals.iter().enumerate() {
-            if total.is_some() {
-                worksheet
-                    .set_cell_format(total_row_idx, col_idx as u16, font)
-                    .map_err(|e| format!("Failed to format the total row: {}", e))
-                    .map_err(ConvertError::Config)?;
-            }
-        }
-    }
     for (col_idx, (total, unit)) in column_totals.iter().zip(&units).enumerate() {
         if !total.is_some_and(total_takes_column_format) {
             continue;
@@ -1512,14 +1495,16 @@ pub(crate) fn write_frame(
 /// The width of a formula column's widest stored result, 0 without results. A
 /// stored 0 counts as none: it is what a formula without a result holds.
 fn widest_result(look: &WorkbookLook, column: &FormulaColumn) -> u32 {
-    let results = column.results.iter().flatten().filter(|r| *r != "0");
-    results.map(|r| look.text_px(r)).max().unwrap_or(0)
+    let results = column.results.iter().flatten().map(StoredResult::as_str);
+    let shown = results.filter(|&r| r != "0");
+    shown.map(|r| look.text_px(r)).max().unwrap_or(0)
 }
 
 /// The length of a formula column's longest stored result, 0 without results.
 fn longest_result(column: &FormulaColumn) -> usize {
     let results = column.results.iter().flatten();
-    results.map(|r| r.chars().count()).max().unwrap_or(0)
+    let lengths = results.map(|r| r.as_str().chars().count());
+    lengths.max().unwrap_or(0)
 }
 
 /// Whether the header cells of this sheet carry filter buttons: a plain-range
@@ -1795,15 +1780,8 @@ pub(crate) fn write_configured_sheet(
     )?;
     finish_sheet(worksheet, config, &opts, &SheetExtent::of(&[&frame]))
         .map_err(ConvertError::Config)?;
-    apply_cell_options(
-        py,
-        worksheet,
-        config,
-        &opts,
-        &mut format_bases,
-        &mut InCellImages::for_workbook(py, opts.images),
-    )
-    .map_err(ConvertError::Config)?;
+    apply_cell_options(py, worksheet, config, &opts, &mut format_bases)
+        .map_err(ConvertError::Config)?;
     Ok(frame)
 }
 
@@ -2168,7 +2146,6 @@ pub(crate) fn apply_cell_options(
     config: &WriteConfig<'_>,
     opts: &EffectiveOpts<'_>,
     format_bases: &mut FormatBases,
-    in_cell_images: &mut InCellImages,
 ) -> Result<(), String> {
     if config.constant_memory {
         return Ok(());
@@ -2206,7 +2183,7 @@ pub(crate) fn apply_cell_options(
     // Apply images
     if let Some(imgs) = opts.images {
         if !imgs.is_empty() {
-            apply_images(py, worksheet, imgs, in_cell_images, font)?;
+            apply_images(py, worksheet, imgs, font)?;
         }
     }
 

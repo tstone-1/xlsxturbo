@@ -1,8 +1,8 @@
 //! Formula column application helpers.
 
-use crate::types::FormulaColumn;
+use crate::types::{FormulaColumn, StoredResult};
 use indexmap::IndexMap;
-use rust_xlsxwriter::{Format, Formula, Worksheet};
+use rust_xlsxwriter::{Format, Formula, FormulaResult, Worksheet};
 
 /// The formula of one row: `{row}` is its number, counted from 1.
 pub(crate) fn row_formula(template: &str, row: u32) -> String {
@@ -56,7 +56,10 @@ pub(crate) fn apply_formula_columns(
             }
             let result = column.results.as_ref().and_then(|r| r.get(data_row));
             if let Some(result) = result {
-                formula = formula.set_result(result);
+                formula = formula.set_result_typed(match result.clone() {
+                    StoredResult::Inferred(text) => FormulaResult::Inferred(text),
+                    StoredResult::Text(text) => FormulaResult::String(text),
+                });
             }
             worksheet
                 .write_formula(row, col_idx, formula)
@@ -65,8 +68,8 @@ pub(crate) fn apply_formula_columns(
                         "formula_columns['{col_name}']: failed to write the formula at row {row}: {e}"
                     )
                 })?;
-            if result.is_some_and(String::is_empty) {
-                // `set_result("")` counts as no result and leaves the 0.
+            if result.is_some_and(|result| result.as_str().is_empty()) {
+                // An empty text counts as no result and leaves the 0.
                 worksheet.set_formula_result(row, col_idx, "");
             }
         }

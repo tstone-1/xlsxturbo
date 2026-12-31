@@ -5,7 +5,7 @@ use crate::parse::{
     is_excel_date_serial, naive_date_to_excel, naive_datetime_to_excel, NaiveDate, NaiveDateTime,
     NaiveTime,
 };
-use crate::types::{reject_long_number, CellValue};
+use crate::types::CellValue;
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyComplex, PyDate, PyDateTime, PyFloat, PyInt, PyString};
 use rust_xlsxwriter::{Format, Worksheet, XlsxError};
@@ -185,9 +185,6 @@ fn extract_ymd(value: &Bound<'_, PyAny>, what: &str) -> Result<(i32, u32, u32), 
     Ok((year, month, day))
 }
 
-/// What to do about a cell that [`reject_long_number`] refuses.
-const LONG_NUMBER_ADVICE: &str = "round the number, to 0 for a very small one, or write it as text";
-
 /// Write a cell value of a CSV file to the worksheet with appropriate formatting.
 pub(crate) fn write_cell(
     worksheet: &mut Worksheet,
@@ -213,12 +210,7 @@ pub(crate) fn write_cell(
                 worksheet.write_string(row, col, v.to_string())
             }
         }
-        CellValue::Float(v) => {
-            reject_long_number(v).map_err(|e| {
-                ConvertError::Config(format!("{}: {e}; {LONG_NUMBER_ADVICE}", context()))
-            })?;
-            worksheet.write_number(row, col, v)
-        }
+        CellValue::Float(v) => worksheet.write_number(row, col, v),
         CellValue::Boolean(v) => worksheet.write_boolean(row, col, v),
         CellValue::Date(v) => worksheet.write_number_with_format(row, col, v, date_format),
         CellValue::DateTime(v) => worksheet.write_number_with_format(row, col, v, datetime_format),
@@ -448,23 +440,6 @@ pub(crate) fn read_py_value(value: &Bound<'_, PyAny>) -> Result<CellContent, Str
     Ok(CellContent::Text(s))
 }
 
-/// Read a Python value for the cell at `row` and `col`, and refuse a number
-/// whose digits Excel cannot read.
-pub(crate) fn read_cell_value(
-    value: &Bound<'_, PyAny>,
-    row: u32,
-    col: u16,
-) -> Result<CellContent, ConvertError> {
-    let content = read_py_value(value).map_err(ConvertError::Config)?;
-    if let CellContent::Number(v) = content {
-        reject_long_number(v).map_err(|e| {
-            let cell = rust_xlsxwriter::utility::row_col_to_cell(row, col);
-            ConvertError::Config(format!("cell {cell}: {e}; {LONG_NUMBER_ADVICE}"))
-        })?;
-    }
-    Ok(content)
-}
-
 /// Write a Python value to the worksheet with optional column format, and give
 /// back what was written.
 ///
@@ -479,7 +454,7 @@ pub(crate) fn write_py_value_with_format(
     datetime_format: &Format,
     cell_format: Option<&CellFormat>,
 ) -> Result<CellContent, ConvertError> {
-    let content = read_cell_value(value, row, col)?;
+    let content = read_py_value(value).map_err(ConvertError::Config)?;
     write_content(
         worksheet,
         row,
@@ -492,7 +467,7 @@ pub(crate) fn write_py_value_with_format(
     Ok(content)
 }
 
-/// Write what [`read_cell_value`] read. Touches no Python object.
+/// Write what [`read_py_value`] read. Touches no Python object.
 pub(crate) fn write_content(
     worksheet: &mut Worksheet,
     row: u32,

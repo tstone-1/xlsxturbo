@@ -3,7 +3,10 @@
 use crate::parse::{
     matches_pattern, parse_color, parse_conditional_format, parse_icon_type, WithOptionContext,
 };
-use crate::types::{pytype_name, reject_array_constant, ConditionalFormatConfigs, OptionMap};
+use crate::types::{
+    flush_denormal, pytype_name, reject_array_constant, ConditionalFormatConfigs, OptionMap,
+    EXCEL_MAX_NUMBER,
+};
 use pyo3::prelude::*;
 use rust_xlsxwriter::utility::cell_range;
 use rust_xlsxwriter::{
@@ -223,6 +226,20 @@ struct ScalePoint {
     rule: ConditionalFormatType,
     value: ConditionalFormatValue,
     number: Option<f64>,
+}
+
+/// Check a number a cell rule compares with. Excel does not open a file whose
+/// rule holds a number beyond its largest one, or a denormal.
+fn cell_rule_number(view: &OptionMap<'_, '_>, key: &str, number: f64) -> Result<f64, String> {
+    if number.abs() > EXCEL_MAX_NUMBER {
+        return Err(format!(
+            "{}: '{}' is {:e}, beyond Excel's largest number 9.99999999999999E+307",
+            view.context(),
+            key,
+            number
+        ));
+    }
+    Ok(flush_denormal(number))
 }
 
 /// Read a threshold of rule type `rule` from `key`: a finite number, between 0
@@ -816,14 +833,15 @@ fn build_cell_conditional(
     }
 
     // Range rules (require numeric min_value/max_value)
+    let range_bound = |key| cell_rule_number(view, key, view.required_finite_f64(key)?);
     if let Some(rule) = match criteria_lower.as_str() {
         "between" => Some(ConditionalFormatCellRule::Between(
-            view.required_finite_f64("min_value")?,
-            view.required_finite_f64("max_value")?,
+            range_bound("min_value")?,
+            range_bound("max_value")?,
         )),
         "not_between" | "not between" => Some(ConditionalFormatCellRule::NotBetween(
-            view.required_finite_f64("min_value")?,
-            view.required_finite_f64("max_value")?,
+            range_bound("min_value")?,
+            range_bound("max_value")?,
         )),
         _ => None,
     } {
@@ -867,6 +885,7 @@ fn build_cell_conditional(
                         v
                     ));
                 }
+                let v = cell_rule_number(view, "value", v)?;
                 ConditionalFormatCell::new().set_rule(ConditionalFormatCellRule::$variant(v))
             } else if let Ok(s) = bound.extract::<String>() {
                 // The writer accepts an already-quoted Excel operand. Encode the

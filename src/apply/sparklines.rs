@@ -7,10 +7,13 @@
 
 use super::chart_ranges::qualified_range;
 use crate::parse::{parse_cell_range, parse_cell_ref, parse_color_enum, WithOptionContext};
-use crate::types::{OptionMap, SparklineConfig};
+use crate::types::{flush_denormal, OptionMap, SparklineConfig};
 use indexmap::IndexMap;
 use pyo3::prelude::*;
 use rust_xlsxwriter::{ChartEmptyCells, Sparkline, SparklineType, Worksheet};
+
+/// The heaviest line Excel opens in a sparkline, in points (measured 2026-12-30).
+const MAX_LINE_WEIGHT: f64 = 1584.0;
 
 const SPARKLINE_KEYS: &[&str] = &[
     "range",
@@ -140,13 +143,19 @@ fn build_sparkline(
     apply_color!("markers_color", set_markers_color);
 
     if let Some(weight) = view.non_negative_f64("line_weight")? {
-        sparkline = sparkline.set_line_weight(weight);
+        if weight > MAX_LINE_WEIGHT {
+            return Err(format!(
+                "{}: 'line_weight' must be at most {MAX_LINE_WEIGHT} points, got {weight:?}",
+                view.context()
+            ));
+        }
+        sparkline = sparkline.set_line_weight(flush_denormal(weight));
     }
     if let Some(max) = view.finite_f64("custom_max")? {
-        sparkline = sparkline.set_custom_max(max);
+        sparkline = sparkline.set_custom_max(flush_denormal(max));
     }
     if let Some(min) = view.finite_f64("custom_min")? {
-        sparkline = sparkline.set_custom_min(min);
+        sparkline = sparkline.set_custom_min(flush_denormal(min));
     }
     if let Some(date_range) = view.string("date_range")? {
         let (dates, _, _) = qualified_range(view.context(), "date_range", &date_range)?;

@@ -627,13 +627,8 @@ fn parse_label(
             LabelText::Cell(range) => label.set_value(range),
         };
     }
-    // `set_value` makes the writer leave out the paragraph properties of the
-    // text, and `set_format` puts them back. Excel needs them as soon as the
-    // label has a shape of its own, which a font alone brings: without them it
-    // draws the text in large Arial. So a label with text always gets a format,
-    // and gets it last.
-    if format.is_some() || text.is_some() {
-        label.set_format(&mut format.unwrap_or_default());
+    if let Some(mut format) = format {
+        label.set_format(&mut format);
     }
     Ok(label)
 }
@@ -714,7 +709,6 @@ fn parse_trendline(
         trendline.set_name(name);
     }
     for key in ["forward", "backward"] {
-        view.short_f64(key)?;
         if let Some(period) = view.non_negative_f64(key)? {
             if is_moving {
                 return Err(format!(
@@ -729,7 +723,7 @@ fn parse_trendline(
             }
         }
     }
-    if let Some(intercept) = view.short_f64("intercept")? {
+    if let Some(intercept) = view.finite_f64("intercept")? {
         if !matches!(type_name.as_str(), "linear" | "exponential" | "polynomial") {
             return Err(format!(
                 "{}: 'intercept' applies only to a linear, exponential or polynomial trendline",
@@ -770,9 +764,11 @@ fn parse_trendline(
             sub_context(&view, "label_format"),
             &["fill", "line", "border"],
         )?;
-        // The writer writes the format, and the font, with the equation only.
-        if !equation {
-            return Err(format!("{}: 'label_format' needs 'display_equation'", ctx));
+        if !(equation || r_squared) {
+            return Err(format!(
+                "{}: 'label_format' needs 'display_equation' or 'display_r_squared'",
+                ctx
+            ));
         }
         trendline.set_label_format(&mut format);
     }
@@ -815,7 +811,7 @@ fn parse_error_bars(
         type_name.as_str(),
         "fixed" | "percentage" | "standard_deviation"
     );
-    let value = view.short_f64("value")?;
+    let value = view.finite_f64("value")?;
     if !needs_value && value.is_some() {
         return Err(format!(
             "{}: 'value' does not apply to '{}' error bars",

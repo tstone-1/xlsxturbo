@@ -279,11 +279,29 @@ pub(crate) struct SheetView {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct FormulaColumn {
     pub(crate) formula: String,
-    /// The stored result per data row, spelled as the writer takes it (see
-    /// `extract::formula_result`). `None` leaves the writer's 0.
-    pub(crate) results: Option<Vec<String>>,
+    /// The stored result per data row. `None` leaves the writer's 0.
+    pub(crate) results: Option<Vec<StoredResult>>,
     /// Whether the column belongs to the frame's Excel table.
     pub(crate) in_table: bool,
+}
+
+/// One stored formula result, as `extract::formula_result` reads it.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum StoredResult {
+    /// A number, a Boolean or an error code, in the spelling from which the
+    /// writer finds its type.
+    Inferred(String),
+    /// A text, also one that reads as a number or a Boolean, such as "007".
+    Text(String),
+}
+
+impl StoredResult {
+    /// The result as its cell shows it, for the width of the column.
+    pub(crate) fn as_str(&self) -> &str {
+        match self {
+            Self::Inferred(text) | Self::Text(text) => text,
+        }
+    }
 }
 
 /// A declared array output rectangle; dynamic arrays may spill further in Excel.
@@ -535,27 +553,19 @@ pub(crate) fn reject_array_constant(
     Ok(())
 }
 
-/// The longest number Excel reads in a cell or a chart, in characters.
-const MAX_NUMBER_LENGTH: usize = 254;
+/// Excel's largest number, as Excel itself displays it.
+pub(crate) const EXCEL_MAX_NUMBER: f64 = 9.99999999999999e307;
 
-/// Refuse a number that makes Excel reject the whole file.
+/// `number`, with a denormal (closer to zero than about 2.2e-308) replaced by 0.
 ///
-/// rust_xlsxwriter writes every digit of a number, 1e300 as 301 of them, and
-/// Excel does not open a file with one of more than 254 characters, the sign
-/// and the decimal point included (rust_xlsxwriter #253).
-pub(crate) fn reject_long_number(number: f64) -> Result<(), String> {
-    // Runs for every cell: at most 17 digits after 200 zeros is short enough.
-    if number == 0.0 || (1e-200..1e200).contains(&number.abs()) {
-        return Ok(());
+/// Excel has no denormals: it reads one in a cell as 0, and does not open a file
+/// with one in a cell rule, a validation or a sparkline (measured 2026-12-30).
+pub(crate) fn flush_denormal(number: f64) -> f64 {
+    if number.is_subnormal() {
+        0.0
+    } else {
+        number
     }
-    let length = number.to_string().len();
-    if length > MAX_NUMBER_LENGTH {
-        return Err(format!(
-            "the number {number:e} takes {length} characters written out, and Excel does not \
-             open a file with a number of more than {MAX_NUMBER_LENGTH}"
-        ));
-    }
-    Ok(())
 }
 
 /// Infallible variant of `PyAny::get_type().name()` returning "unknown" on failure.
@@ -738,17 +748,6 @@ impl<'py, 'm> OptionMap<'py, 'm> {
                 "{}: '{}' must be a finite number, got {}",
                 self.context, key, v
             ));
-        }
-        Ok(value)
-    }
-
-    /// [`Self::finite_f64`], also refusing a number Excel does not open (see
-    /// [`reject_long_number`]). For a value that reaches a chart, a cell or a
-    /// font; Excel reads a long number in a rule, a validation or a sparkline.
-    pub(crate) fn short_f64(&self, key: &str) -> Result<Option<f64>, String> {
-        let value = self.finite_f64(key)?;
-        if let Some(v) = value {
-            reject_long_number(v).map_err(|e| format!("{}: '{}': {}", self.context, key, e))?;
         }
         Ok(value)
     }

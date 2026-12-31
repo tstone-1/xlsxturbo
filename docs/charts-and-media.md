@@ -140,8 +140,8 @@ xlsxturbo.df_to_xlsx(df, "styled_series.xlsx",
   less than the number of points for a plain cell range), `name`,
   `forward`, `backward` (not for a moving average), `intercept` (linear, exponential above 0,
   or polynomial), `display_equation`, `display_r_squared` (not for a moving average),
-  `label_font` (font) and `label_format` (dict with `fill`, `line`/`border`) of the equation
-  label, which `display_r_squared` alone leaves in Excel's own look, `line`, `show_in_legend`
+  `label_font` (font) and `label_format` (dict with `fill`, `line`/`border`) for the label
+  showing the equation, R-squared or both, `line`, `show_in_legend`
 - `y_error_bars` (area, column, line, scatter and stock charts) and `x_error_bars` (bar and
   scatter charts), dicts: `type` (required: `fixed`, `percentage`, `standard_deviation`,
   `standard_error`, `custom`), `value` (required for the first three; above 0 for `fixed`),
@@ -462,7 +462,7 @@ xlsxturbo.df_to_xlsx(df, "sparklines.xlsx",
 - `show_axis` (bool): Show a horizontal axis line
 - `color` (str): Sparkline series color (`'#RRGGBB'` or named)
 - `high_point_color`, `low_point_color`, `first_point_color`, `last_point_color`, `negative_points_color`, `markers_color` (str): Per-feature colors
-- `line_weight` (float): Line weight in points (line sparklines)
+- `line_weight` (float, at most 1584): Line weight in points (line sparklines)
 - `custom_max`, `custom_min` (float): Fixed vertical-axis bounds
 - `group_max`, `group_min` (bool): Share a common max/min across a grouped sparkline
 - `date_range` (str): Sheet-qualified range supplying X-axis date values
@@ -595,10 +595,8 @@ xlsxturbo.df_to_xlsx(df, "catalog.xlsx",
 - The size, offset, `fit_to_cell` and `object_movement` keys are refused, because the cell
   decides the size.
 - It cannot go into the header or the total row of an Excel table, or into an array range.
-- A workbook stores the same image once, with one `alt_text` and one `decorative` setting.
-  Two entries with the same image and different settings are refused.
-- Give every image in a cell an `alt_text` or none of them. Once one has a text, the file
-  must hold one for each, and an image without is stored with a blank.
+- The same image can be used several times, each with its own `alt_text`, `decorative` and
+  `url`. The file holds the picture once.
 
 ## Textboxes
 

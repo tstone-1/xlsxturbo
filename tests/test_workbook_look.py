@@ -153,8 +153,16 @@ class TestDefaultFont:
         """Runs with a format of their own and runs without one."""
         path = tmp_path / "o.xlsx"
         _write(path, default_font=ARIAL, rich_text={"F1": ["plain ", ("bold", {"bold": True}), " end"]})
-        fonts = re.findall(rb'<rFont val="([^"]*)"', _parts(path)["xl/sharedStrings.xml"])
-        assert fonts == [b"Arial"] * 3
+        sheet = active_ws(load_workbook(path, rich_text=True))
+        cell = sheet["F1"]
+        # A plain run inherits the cell font. The writer may omit the first run's rPr.
+        runs = []
+        for run in cell.value:
+            if isinstance(run, str):
+                runs.append((run, cell.font.name, cell.font.sz, bool(cell.font.b)))
+            else:
+                runs.append((run.text, run.font.rFont, run.font.sz, bool(run.font.b)))
+        assert runs == [("plain ", "Arial", 10, False), ("bold", "Arial", 10, True), (" end", "Arial", 10, False)]
 
     def test_a_link_on_an_image_in_a_cell(self, tmp_path: Path) -> None:
         """The cell of the image is a link, and its style names the font."""
@@ -188,6 +196,19 @@ class TestDefaultFont:
         end = _parts(path)["xl/drawings/drawing1.xml"].decode().split("<xdr:to>")[1]
         numbers = re.findall(r">(\d+)</xdr:", end)[:4]
         assert numbers == ["4", str(12 * 9525), "10", str(10 * 9525)]
+
+    @pytest.mark.parametrize(
+        ("name", "size", "column"),
+        [("Calibri", 11, 64), ("Calibri", 14, 88), ("Calibri", 20, 128), ("Arial", 20, 136)],
+    )
+    def test_a_text_box_keeps_its_width(self, tmp_path: Path, name: str, size: int, column: int) -> None:
+        """The default column widths Excel shows, measured with Excel 16.0 on 2026-12-29."""
+        path = tmp_path / "o.xlsx"
+        box: Any = {"text": "box", "width": 300, "height": 150}
+        xlsxturbo.df_to_xlsx(_frame(), path, default_font={"name": name, "size": size}, textboxes={"A1": box})
+        end = _parts(path)["xl/drawings/drawing1.xml"].decode().split("<xdr:to>")[1]
+        column_and_offset = [int(n) for n in re.findall(r">([0-9]+)</xdr:", end)[:2]]
+        assert column_and_offset == [300 // column, 300 % column * 9525]
 
     @pytest.mark.parametrize(
         ("value", "error", "message"),
@@ -287,6 +308,8 @@ class TestAutofit:
             ({"name": "Courier New", "size": 10}, 8, 7),
             ({"size": 9}, 6, 7),
             ({"name": "Arial", "size": 14}, 11, 9),
+            ({"size": 14}, 10, 9),
+            ({"size": 20}, 14, 11),
         ],
     )
     def test_numbers_fit_in_the_default_font(self, tmp_path: Path, font: Any, digit: int, margin: int) -> None:

@@ -22,7 +22,7 @@ import xlsxturbo
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from xlsxturbo.types import ChartOptions
+    from xlsxturbo.types import ChartOptions, RichTextFormat
 
 DF = pd.DataFrame(
     {
@@ -1061,11 +1061,7 @@ REFUSED: dict[str, tuple[dict[str, Any], str]] = {
     ),
     "trendline_label_format_without_label": (
         series_chart("line", trendline={"type": "linear", "label_format": {}}),
-        r"'trendline': 'label_format' needs 'display_equation'",
-    ),
-    "trendline_label_format_with_r_squared_alone": (
-        series_chart("line", trendline={"type": "linear", "display_r_squared": True, "label_format": {}}),
-        r"'trendline': 'label_format' needs 'display_equation'",
+        r"'trendline': 'label_format' needs 'display_equation' or 'display_r_squared'",
     ),
     "trendline_label_font_is_read_before_the_label": (
         series_chart("line", trendline={"type": "linear", "label_font": {"foo": 1}}),
@@ -1714,6 +1710,23 @@ class TestRefusedValues:
 class TestCombinations:
     """Behaviour that a single fragment cannot show."""
 
+    def test_r_squared_label_without_equation(self, tmp_xlsx: str) -> None:
+        """Both font and fill belong to the label even without an equation."""
+        chart = series_chart("line", trendline={
+            "type": "linear",
+            "display_r_squared": True,
+            "label_font": {"size": 20},
+            "label_format": {"fill": {"color": "#ABCDEF"}},
+        })
+        _write(tmp_xlsx, chart)
+        xml = _part(tmp_xlsx, CHART)
+        assert '<c:dispRSqr val="1"/>' in xml
+        assert "<c:dispEq" not in xml
+        label = re.search(r"<c:trendlineLbl>(.*?)</c:trendlineLbl>", xml)
+        assert label is not None
+        assert 'sz="2000"' in label[1]
+        assert '<a:srgbClr val="ABCDEF"/>' in label[1]
+
     @pytest.mark.parametrize("chart", [
         series_chart("line", line={"transparency": 50}),
         plain_chart("line", y_axis={"major_gridlines_line": {"transparency": 50}}),
@@ -1950,14 +1963,16 @@ class TestCustomDataLabels:
 
     @pytest.mark.parametrize("fmt", [{"font": {"bold": True}}, {"fill": {"color": "red"}}, {"border": {"width": 1}}])
     def test_formatted_text_has_paragraph_properties(self, fmt: dict[str, Any], tmp_xlsx: str) -> None:
-        """Without ``a:pPr`` Excel draws the text of a formatted label in large Arial.
+        """Beside a ``c:spPr``, Excel draws a text without ``a:pPr`` in large Arial.
 
         Args:
             fmt: The format keys beside ``text``.
             tmp_xlsx: Temporary workbook path.
         """
         _write(tmp_xlsx, custom_chart({"text": "Best", **fmt}))
-        assert "<a:p><a:pPr><a:defRPr" in self._labels(tmp_xlsx)[0]
+        label = self._labels(tmp_xlsx)[0]
+        assert ("<c:spPr" in label) == ("font" not in fmt)
+        assert ("<a:p><a:pPr><a:defRPr" in label) == ("<c:spPr" in label)
 
     def test_item_takes_the_other_keys_from_the_series(self, tmp_xlsx: str) -> None:
         """A key the item leaves out comes from ``data_labels``; one it gives replaces it."""
@@ -2157,3 +2172,24 @@ def test_empty_sheet_prefix_is_literal(tmp_xlsx: str, title: str) -> None:
     """No sheet means the writer displays the title as plain text."""
     _write(tmp_xlsx, plain_chart("column", title=title))
     assert f"<a:t>{title}</a:t>" in _part(tmp_xlsx, CHART)
+
+
+def test_rich_text_cells_name_a_series_and_its_categories(tmp_path: Path) -> None:
+    """The names a chart stores for programs that do not calculate; 0.107.0 left these empty."""
+    path = str(tmp_path / "rich.xlsx")
+    bold: RichTextFormat = {"bold": True}
+    xlsxturbo.df_to_xlsx(
+        pd.DataFrame({"name": ["n1", "n2"], "v": [1, 2]}),
+        path,
+        rich_text={"B1": [("Rich", bold), " head"], "A2": [("Bold", bold), " one"]},
+        charts={
+            "D2": {
+                "type": "column",
+                "data_range": "Sheet1!B2:B3",
+                "categories_range": "Sheet1!A2:A3",
+                "series_name": "=Sheet1!$B$1",
+            }
+        },
+    )
+    cached = re.findall(r"<c:strCache>.*?</c:strCache>", _part(path, "xl/charts/chart1.xml"))
+    assert [re.findall(r"<c:v>(.*?)</c:v>", cache) for cache in cached] == [["Rich head"], ["Bold one", "n2"]]

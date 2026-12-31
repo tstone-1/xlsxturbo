@@ -16,7 +16,6 @@ use rust_xlsxwriter::{
     ShapeTextHorizontalAlignment, ShapeTextVerticalAlignment, Url, Worksheet, XlsxError,
 };
 use std::collections::HashMap;
-use std::hash::{DefaultHasher, Hash, Hasher};
 
 /// Load an image given as a path or as bytes.
 pub(super) fn load_image(source: &ImageSource) -> Result<Image, XlsxError> {
@@ -165,7 +164,7 @@ pub(super) fn pixel_size(view: &OptionMap<'_, '_>, key: &str) -> Result<Option<u
 
 /// A finite number above zero (a font size).
 pub(super) fn positive_f64(view: &OptionMap<'_, '_>, key: &str) -> Result<Option<f64>, String> {
-    let value = view.short_f64(key)?;
+    let value = view.finite_f64(key)?;
     if let Some(v) = value.filter(|&v| v <= 0.0) {
         return Err(format!(
             "{}: '{}' must be greater than 0, got {}",
@@ -305,53 +304,12 @@ const IN_CELL_KEYS: &[&str] = &[
     "format",
 ];
 
-/// What the in-cell images of one workbook share.
-pub(crate) struct InCellImages {
-    /// The images placed so far, by the hash of their file contents: the option
-    /// that placed each, its alt text and its decorative flag.
-    ///
-    /// The writer stores each distinct picture once per workbook, together with
-    /// the alt text and the flag of its first use, and drops those of every
-    /// later use without a message (rust_xlsxwriter #250).
-    placed: HashMap<u64, (String, Option<String>, bool)>,
-    /// Whether any in-cell image of the workbook has an alt text.
-    ///
-    /// The writer then declares a text for every image but writes none for an
-    /// image without one, and Excel refuses the workbook (rust_xlsxwriter
-    /// #249). Such an image gets [`NO_ALT_TEXT`].
-    any_alt_text: bool,
-}
-
-/// The alt text of an in-cell image that has none beside one that has.
-const NO_ALT_TEXT: &str = " ";
-
-impl InCellImages {
-    /// `images` are the `images` options of every entry of the workbook.
-    pub(crate) fn for_workbook<'a>(
-        py: Python<'_>,
-        images: impl IntoIterator<Item = &'a IndexMap<String, ImageConfig>>,
-    ) -> Self {
-        let has_alt_text = |image: &ImageConfig| {
-            let text = image.options.as_ref().and_then(|o| o.get("alt_text"));
-            image.in_cell && text.is_some_and(|t| t.bind(py).is_truthy().unwrap_or(false))
-        };
-        Self {
-            placed: HashMap::new(),
-            any_alt_text: images
-                .into_iter()
-                .flat_map(IndexMap::values)
-                .any(has_alt_text),
-        }
-    }
-}
-
 /// Place an image in its cell, as the cell's value.
 fn place_in_cell(
     worksheet: &mut Worksheet,
     config: &ImageConfig,
     view: &OptionMap<'_, '_>,
     (row, col): (u32, u16),
-    shared: &mut InCellImages,
     base: &Format,
 ) -> Result<(), String> {
     let context = view.context();
@@ -368,45 +326,19 @@ fn place_in_cell(
     };
     let mut image = Image::new_from_buffer(&bytes)
         .map_err(|e| format!("{context}: Failed to load image {source}: {e}"))?;
-    let mut hasher = DefaultHasher::new();
-    bytes.hash(&mut hasher);
-    let content = hasher.finish();
-    let alt = alt_text(view)?.filter(|text| !text.is_empty());
-    if let Some(text) = alt
-        .as_deref()
-        .or(shared.any_alt_text.then_some(NO_ALT_TEXT))
-    {
+    if let Some(text) = alt_text(view)?.filter(|text| !text.is_empty()) {
         image = image.set_alt_text(text);
     }
-    let decorative = view.bool("decorative")?.unwrap_or(false);
-    image = image.set_decorative(decorative);
-    match shared.placed.get(&content) {
-        Some((first, first_alt, first_decorative)) => {
-            if (first_alt, *first_decorative) != (&alt, decorative) {
-                return Err(format!(
-                    "{context}: {first} places the same image in a cell with a different 'alt_text' \
-                     or 'decorative', and a workbook stores one of each per image. Give both the same"
-                ));
-            }
-        }
-        None => {
-            let first = format!("{context} (sheet '{}')", worksheet.name());
-            shared.placed.insert(content, (first, alt, decorative));
-        }
+    image = image.set_decorative(view.bool("decorative")?.unwrap_or(false));
+    if let Some(link) = object_url(view)? {
+        image = image
+            .set_url(link)
+            .map_err(|e| format!("{context}: 'url': {e}"))?;
     }
-    let mut format = view
+    let format = view
         .dict("format")?
         .map(|format| parse_column_format(view.py(), &format, context, base))
         .transpose()?;
-    if let Some(link) = object_url(view)? {
-        // The link is written as a cell link, and the image then replaces the
-        // cell's text. `Image::set_url` prepares a link for a drawing, which
-        // keeps a `#Sheet1!A1` in the file name (rust_xlsxwriter #251).
-        let format = format.get_or_insert_with(|| base.clone().set_hyperlink());
-        worksheet
-            .write_url_with_format(row, col, link, format)
-            .map_err(|e| format!("{context}: 'url': {e}"))?;
-    }
     match &format {
         Some(format) => worksheet.embed_image_with_format(row, col, &image, format),
         None => worksheet.embed_image(row, col, &image),
@@ -420,7 +352,6 @@ pub(crate) fn apply_images(
     py: Python<'_>,
     worksheet: &mut Worksheet,
     images: &IndexMap<String, ImageConfig>,
-    shared: &mut InCellImages,
     base: &Format,
 ) -> Result<(), String> {
     for (cell_ref, config) in images {
@@ -434,7 +365,7 @@ pub(crate) fn apply_images(
         if let Some(view) = &view {
             view.reject_unknown(IMAGE_KEYS)?;
             if config.in_cell {
-                place_in_cell(worksheet, config, view, (row, col), shared, base)?;
+                place_in_cell(worksheet, config, view, (row, col), base)?;
                 continue;
             }
             if view.dict("format")?.is_some() {

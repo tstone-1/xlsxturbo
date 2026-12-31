@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.21.0] - 2026-12-31
 
 ### Added
 
@@ -21,6 +21,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with a warning, raise `ConfigurationError`. A failed export to a path keeps the old file. **A
   failed export to a file-like output leaves an incomplete workbook in it**: see
   [When a streamed export fails](https://tstone-1.github.io/xlsxturbo/constant-memory/#when-a-streamed-export-fails).
+
+- Trendline labels that show only R-squared now use `label_font` and accept `label_format`.
+
+### Changed
+
+- The same picture can be placed in several cells with a different `alt_text` or `decorative`
+  each. That raised `ConfigurationError` before.
+- An image in a cell without `alt_text` stays without one beside images that have a text. It got
+  a blank before.
+- The `results` of a formula column take every text. `'007'`, `'1e5'` or `'TRUE'` is stored as a
+  text; these raised `ConfigurationError` before.
+- Cells accept extreme finite numbers such as `1e300` or a p-value of `1e-300`. These raised
+  `ConfigurationError` in 1.20.0, because Excel could not open the file. The same goes for the
+  numbers of a chart, a page margin and the font size of a rich text or a comment.
+
+### Fixed
+
+- Pictures, charts and text boxes keep their width in a `default_font` whose digits are 10, 14 or
+  15 pixels wide, such as Calibri 14, Calibri 20 and Arial 20. A text box of 300 pixels came out
+  324, 316 and 332 pixels wide. `autofit` makes columns in these fonts 1 or 2 pixels narrower,
+  as wide as Excel makes them.
+- The link of a textbox keeps its `#anchor`, and images that link to different places of one page
+  keep their own link each. The images all got the link of the first one.
+- A `conditional_formats` threshold beyond Excel's largest number (9.99999999999999E+307) and a
+  sparkline `line_weight` over 1584 points raise `ConfigurationError`. Excel could not open the
+  file.
+- A number closer to zero than about 2.2e-308 is written as 0 in a conditional format cell rule
+  and a `decimal` validation. Excel could not open the file; in a cell it reads such a number as 0.
+- The link of an image or a textbox to a place in another workbook, such as
+  `file:///C:/data/other.xlsx#Sheet1!A3`, opens that place. An image link with an absolute path
+  could not be opened, and the other links opened the file without going to the place.
+- A chart shows the text of a `rich_text` cell as the name of a series or a category in programs
+  that do not read the cells themselves. The name was empty there.
 
 ## [1.20.0] - 2026-12-26
 

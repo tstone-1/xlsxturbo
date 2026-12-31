@@ -338,6 +338,11 @@ REFUSED: list[tuple[Any, type[Exception], str]] = [
         "Plane, such as an emoji, as two, and a table takes at most 255",
     ),
     (
+        {"alt_text_title": "before_x0042_after"},
+        xlsxturbo.ConfigurationError,
+        ": 'alt_text_title' holds '_x' with four hex digits and '_', which Excel reads as an escaped character",
+    ),
+    (
         {"alt_text": "a_x000D_b"},
         xlsxturbo.ConfigurationError,
         ": 'alt_text' holds '_x' with four hex digits and '_', which Excel reads as an escaped character",
@@ -397,6 +402,12 @@ REFUSED: list[tuple[Any, type[Exception], str]] = [
         xlsxturbo.ConfigurationError,
         "['columns']['q1']: 'total_function' holds '@' outside a string and a quoted sheet name, which Excel "
         "does not store in a formula; write '@ for an '@' in a column name",
+    ),
+    (
+        {"total_row": True, "columns": {"q1": {"total_function": "=SUM([q1])", "total_label": "Total"}}},
+        xlsxturbo.ConfigurationError,
+        "['columns']['q1']: 'total_function' and 'total_label' are both set, and a total-row cell shows one "
+        "of them. Set one",
     ),
     (
         {"total_row": True, "columns": {"q1": {"total_function": "sum", "total_label": "x"}}},

@@ -5,15 +5,6 @@ feature gaps and milestones; this file holds the follow-ups behind them. The ups
 numbers refer to jmcnamara/rust_xlsxwriter, and the full account of each is in
 `dev-docs/upstream-rust-xlsxwriter.md`.
 
-## When rust_xlsxwriter 0.108.0 is released
-
-- [ ] Rebase `rust-xlsxwriter-0.108`, replace the pin to cc505e5 with the release, run
-  `cargo update`, regenerate `THIRD-PARTY-LICENSES.md` and repeat all gates and Excel checks.
-  Keep `src/apply/filters.rs` for the remaining differences from Excel (#259). Check the wider
-  default columns, typed formula results (#256), relative and absolute cell and image links
-  to `a%23b.xlsx#Second!C7` (#262), and the three font cases (#263-#265). See
-  `dev-docs/upstream-rust-xlsxwriter.md`, "The check of #249-#254" and "Font fixes at cc505e5".
-
 ## Features not exposed yet
 
 - [ ] Not possible today: workbook structure protection (the crate writes no
@@ -37,6 +28,5 @@ numbers refer to jmcnamara/rust_xlsxwriter, and the full account of each is in
 
 ## Housekeeping
 
-- [ ] File the upstream findings that have no visible fault yet, once one is shown: the two
-  silent sheet-state fixes, the unescaped alt texts of a table, a total label written beside a
-  total function.
+- [ ] Consider an upstream diagnostic for combining page layout and frozen panes.
+  Excel drops page layout. The other conflicting sheet settings open without a repair.

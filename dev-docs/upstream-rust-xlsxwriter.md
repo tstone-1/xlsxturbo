@@ -1131,6 +1131,43 @@ when removing the font workaround for #264. A solid label fill of `ABCDEF` also 
 workbook font, the writer can omit its `rPr`. Excel showed Arial 10 for all three
 runs with only the middle one bold. Count inherited fonts as well as explicit ones.
 
+## rust_xlsxwriter 0.108.0
+
+On 2026-12-31 the crates.io archive matched the registry SHA-256. All 83 files in
+`src/` and the original manifest matched the [release tag](https://github.com/jmcnamara/rust_xlsxwriter/releases/tag/v0.108.0)
+at `23d12b3`. The source diff from the tested `cc505e5` pin changed copyright years
+and one comment. The release has no build script. Only the writer changed in Cargo.lock.
+
+Excel on Windows gave these results with the published crate.
+
+- A 300 px text box measured 300 px with Calibri 14, Calibri 20 and Arial 20.
+- With calculation set to manual, the three cached strings were `007`, `1e5` and `TRUE`.
+- Relative and absolute cell and image links to `a%23b.xlsx#Second!C7` all opened
+  `a#b.xlsx` at `Second!C7`. Keep the filename escape separate from the location.
+- The trendline label was 20 pt both with and without the equation. The table data,
+  total label and sum were 20 pt. The rich text runs were 11, 20 and 11 pt.
+  Keep the number formats on totals and the filter decisions in `src/apply/filters.rs`.
+
+### Table and sheet checks in Excel 16.0 build 20729, 2026-12-31
+
+Both table cases are rejected by xlsxturbo and tracked in
+[rust_xlsxwriter #266](https://github.com/jmcnamara/rust_xlsxwriter/issues/266).
+
+Direct Rust exports with 0.108.0, without the Python guards:
+
+- A one-column table with a header, 42 and a totals row opened with either
+  `set_total_label("Total")` or `set_total_function(TableFunction::Custom(Formula::new("SUM([Item])")))`.
+  With both, in either setter order, Excel asked to repair the workbook.
+  The built-in sum plus a label opened with only the label. Keep rejecting
+  both combinations.
+- `set_alt_text("left_x0041_right")` became `leftAright` in the table's
+  `Summary`. `set_alt_text_title("before_x0042_after")` became `beforeBafter`
+  in `AlternativeText`. Plain text survived in both properties.
+- Hiding the first of two sheets without activating another made the first visible.
+  Activating both selected both with the second active. Page layout alone opened
+  in page layout view. Freezing the first row as well opened in normal view with
+  the row frozen. Keep refusing the ambiguous sheet settings.
+
 ## Pivot table preflight
 
 - *Pivot tables are `pivot_tables`, on rust_xlsxwriter 0.103.0's `PivotTable`: read the branch findings before changing `src/apply/pivot.rs`* -- the field names are always passed with `set_field_names()` (wrong ones give an empty table), and the crate checks placement in the first column only. The crate compares names and captions with the header cells only at the save, which would surface as `FileError`: `plan_pivot_tables` therefore refuses a cell-addressed write into a pivot source's header row and a caption equal to a column name; a new save-time pivot rule upstream needs the same pre-check.

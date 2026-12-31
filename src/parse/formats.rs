@@ -674,7 +674,6 @@ fn parse_format_dict(
         format = format.set_font_color(parse_color(&color_str).in_field(context, "font_color")?);
     }
 
-    view.short_f64("font_size")?;
     if let Some(size) = view.non_negative_f64("font_size")? {
         // Excel opens a rich text run of any size, but no file with a cell
         // format outside this range.

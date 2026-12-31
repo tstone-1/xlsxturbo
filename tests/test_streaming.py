@@ -468,7 +468,7 @@ class CountingWriter:
 
 _NOISE = [i * 7919 % 100_003 / 7 for i in range(120_000)]  # does not compress well, so it fills blocks
 BIG = pl.DataFrame({"a": range(120_000), "b": _NOISE})
-LATE_ERROR = pl.DataFrame({"a": [0.5] * 119_999 + [1e300], "b": _NOISE})
+LATE_ERROR = pl.DataFrame({"a": ["x"] * 119_999 + ["y" * 32_768], "b": _NOISE})  # the last text is too long
 
 
 class TestOutputObject:
@@ -536,7 +536,7 @@ class TestOutputObject:
     def test_failed_export_leaves_an_unreadable_part(self) -> None:
         """What was sent stays, and is no complete archive that could pass for the export."""
         writer = CountingWriter()
-        with pytest.raises(xlsxturbo.ConfigurationError, match="cell A120001"):
+        with pytest.raises(xlsxturbo.ConfigurationError, match="row 120000, col 0"):
             xlsxturbo.df_to_xlsx(LATE_ERROR, writer, streaming=True)
         assert writer.blocks
         assert not zipfile.is_zipfile(io.BytesIO(b"".join(writer.blocks)))
@@ -646,7 +646,7 @@ class TestPath:
         """An error in the last row leaves the old file and no temporary one."""
         target = tmp_path / "report.xlsx"
         target.write_bytes(b"old")
-        with pytest.raises(xlsxturbo.ConfigurationError, match="cell A120001"):
+        with pytest.raises(xlsxturbo.ConfigurationError, match="row 120000, col 0"):
             export(LATE_ERROR, target, streaming=True)
         assert target.read_bytes() == b"old"
         assert [p.name for p in tmp_path.iterdir()] == ["report.xlsx"]
