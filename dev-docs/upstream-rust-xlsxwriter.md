@@ -994,7 +994,7 @@ relative and absolute links to `a%23b.xlsx#Second!C7`, the cell and image target
 saved XML contain `%23` at 948492d and `%2523` at 8aab3c8. Both keep `Second!C7` and
 the control link to `other.xlsx` unchanged. Recheck these paths on the release build.
 
-The branch `rust-xlsxwriter-0.108` pins this commit. It had handed the crate an upper-case `FILE:///`
+The branch `rust-xlsxwriter-0.108` used 8aab3c8 before moving to cc505e5. It had handed the crate an upper-case `FILE:///`
 for absolute paths, which kept the `#`; that workaround is removed, and 48 links written by xlsxturbo
 without it all reached their cells. `tests/test_object_links.py` pins the stored targets.
 
@@ -1113,6 +1113,23 @@ Measured in Excel on 2026-12-26 with 0.107.0, 16 variants on ten chart types:
 - A text width scales with the digit width closely enough. Not so capitals in serif fonts:
   `INVOICE NUMBER WWW` in Times New Roman 11 gets 158 pixels and needs 187. `FALSE` is cut the same
   way and then shows `####`, so `content_px` gives Booleans more room.
+
+**Font fixes at cc505e5.** All three issues are closed. On 2026-12-31 the same
+Rust examples from the reports gave these font sizes in Excel 16.0, in points,
+without any xlsxturbo workarounds.
+
+| Example | 0.107.0 | [cc505e5](https://github.com/jmcnamara/rust_xlsxwriter/commit/cc505e573d15a7cb985ed4f6bb38ee0431a56f8f) |
+| --- | --- | --- |
+| #263 R-squared alone, then with the equation | 10, 20 | 20, 20 |
+| #264 Data cell A2, total label A3, sum B3 | 20, 11, 11 | 20, 20, 20 |
+| #265 First, middle and last rich text runs | 20, 20, 11 | 11, 20, 11 |
+
+The same three checks on files written by `df_to_xlsx` with cc505e5 gave the same
+sizes as the fixed Rust examples. Keep the pass that applies column number formats to totals
+when removing the font workaround for #264. A solid label fill of `ABCDEF` also appears under
+`c:trendlineLbl` with R-squared alone. When the first rich text run matches the
+workbook font, the writer can omit its `rPr`. Excel showed Arial 10 for all three
+runs with only the middle one bold. Count inherited fonts as well as explicit ones.
 
 ## Pivot table preflight
 
