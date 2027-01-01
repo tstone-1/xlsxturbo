@@ -5,6 +5,15 @@ feature gaps and milestones; this file holds the follow-ups behind them. The ups
 numbers refer to jmcnamara/rust_xlsxwriter, and the full account of each is in
 `dev-docs/upstream-rust-xlsxwriter.md`.
 
+## With rust_xlsxwriter 0.110.0
+
+- [ ] Accept literal `_xHHHH_` in `alt_text`, `alt_text_title` and `total_label` of
+  `table_options` (#266). Remove the `holds_excel_escape` check from `table_text()` and correct
+  its comment, turn the two refusal cases in `tests/test_table_options.py` into tests that read
+  the escaped XML back, add one for `total_label`, and update `docs/tables.md`. Repeat the Excel
+  check on files written by `df_to_xlsx`. Keep refusing `total_label` together with
+  `total_function`: the crate now drops the formula without an error.
+
 ## Features not exposed yet
 
 - [ ] Not possible today: workbook structure protection (the crate writes no

@@ -1178,6 +1178,26 @@ warning, check the final view and nonzero split at save time. Excel opens the
 file without repair, so treat this as a compatibility note, not a corruption
 report. The existing xlsxturbo check already covers the final effective split.
 
+### Fixes for #266
+
+Upstream fixed both table cases in `c3c14a8` (label plus custom formula) and `6434336`
+(alt texts). The changelog lists them under 0.110.0, unreleased on that day. 0.109.0 does not have them.
+
+On 2027-01-01, direct Rust exports pinned to `6434336`, opened in Excel 16.0 build 20729:
+
+- A label plus a custom total formula opens without repair and shows the label. The formula is
+  dropped without an error. Keep refusing the pair, now because a requested sum would be lost.
+- `_xHHHH_` came back unchanged from `AlternativeText`, `Summary` and the total label's cell. The
+  texts were `before_x0042_after`, `a_x000D_b`, `a_x000d_b`, `a_x0041_x0042_b`, `a_x005F_x0041_b`
+  and 255 characters made of 36 escapes plus `abc`, whose escaped attribute is longer than 255.
+- The label also survived switching `ShowTotals` off and on. The file Excel saved afterwards held
+  the same `totalsRowLabel` text as ours.
+
+So the `holds_excel_escape` check in `table_text()` can go for all three texts after the
+update, with no split between alt text and label. 0.108.0 already escapes `totalsRowLabel`; only
+the alt texts need 0.110.0. Keep the checks for control characters, empty text and 255 UTF-16 units:
+control characters in a label were not tested.
+
 ## Pivot table preflight
 
 - *Pivot tables are `pivot_tables`, on rust_xlsxwriter 0.103.0's `PivotTable`: read the branch findings before changing `src/apply/pivot.rs`* -- the field names are always passed with `set_field_names()` (wrong ones give an empty table), and the crate checks placement in the first column only. The crate compares names and captions with the header cells only at the save, which would surface as `FileError`: `plan_pivot_tables` therefore refuses a cell-addressed write into a pivot source's header row and a caption equal to a column name; a new save-time pivot rule upstream needs the same pre-check.
